@@ -221,44 +221,34 @@ func scanPackageInstrs(ssaPkg *ssa.Package, visit func(ssa.Instruction)) {
 
 // indexGlobalStores records the values written into package-level variables.
 // SSA does not maintain referrers for a *ssa.Global, so the writes have to be
-// collected by walking the package's functions once.
+// collected by walking the package's functions once. A package-level variable
+// is filled by whichever function owns the write, and a method body is not a
+// package member, so the walk covers methods and their anonymous functions as
+// well.
 func (ri *reflectInspector) indexGlobalStores(ssaPkg *ssa.Package) {
 	if ri.globalStores != nil {
 		return
 	}
 	ri.globalStores = make(map[*ssa.Global][]ssa.Value)
-	var scan func(fn *ssa.Function)
-	scan = func(fn *ssa.Function) {
-		for _, anon := range fn.AnonFuncs {
-			scan(anon)
-		}
-		for _, block := range fn.Blocks {
-			for _, inst := range block.Instrs {
-				// A map and a channel are reference types, so a write into a
-				// package-level one never stores to the global's address and
-				// would otherwise be invisible here.
-				switch inst := inst.(type) {
-				case *ssa.Store:
-					if global := globalOfAddr(inst.Addr); global != nil {
-						ri.globalStores[global] = append(ri.globalStores[global], inst.Val)
-					}
-				case *ssa.MapUpdate:
-					if global := globalOfAddr(inst.Map); global != nil {
-						ri.globalStores[global] = append(ri.globalStores[global], inst.Value)
-					}
-				case *ssa.Send:
-					if global := globalOfAddr(inst.Chan); global != nil {
-						ri.globalStores[global] = append(ri.globalStores[global], inst.X)
-					}
-				}
+	// A map and a channel are reference types, so a write into a
+	// package-level one never stores to the global's address and would
+	// otherwise be invisible here.
+	scanPackageInstrs(ssaPkg, func(inst ssa.Instruction) {
+		switch inst := inst.(type) {
+		case *ssa.Store:
+			if global := globalOfAddr(inst.Addr); global != nil {
+				ri.globalStores[global] = append(ri.globalStores[global], inst.Val)
+			}
+		case *ssa.MapUpdate:
+			if global := globalOfAddr(inst.Map); global != nil {
+				ri.globalStores[global] = append(ri.globalStores[global], inst.Value)
+			}
+		case *ssa.Send:
+			if global := globalOfAddr(inst.Chan); global != nil {
+				ri.globalStores[global] = append(ri.globalStores[global], inst.X)
 			}
 		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(ssaPkg.Members)) {
-		if fn, ok := ssaPkg.Members[name].(*ssa.Function); ok {
-			scan(fn)
-		}
-	}
+	})
 }
 
 // indexFieldStores records the interface-carrying values this package writes
@@ -271,23 +261,19 @@ func (ri *reflectInspector) indexFieldStores(ssaPkg *ssa.Package) {
 		return
 	}
 	ri.fieldStores = make(map[fieldStoreKey][]ssa.Value)
-	for _, fn := range packageFunctions(ssaPkg) {
-		for _, block := range fn.Blocks {
-			for _, inst := range block.Instrs {
-				store, ok := inst.(*ssa.Store)
-				if !ok || !hasInterfaceData(store.Val.Type()) {
-					continue
-				}
-				field, ok := store.Addr.(*ssa.FieldAddr)
-				if !ok {
-					continue
-				}
-				if key, ok := fieldStoreKeyOf(field); ok {
-					ri.fieldStores[key] = append(ri.fieldStores[key], store.Val)
-				}
-			}
+	scanPackageInstrs(ssaPkg, func(inst ssa.Instruction) {
+		store, ok := inst.(*ssa.Store)
+		if !ok || !hasInterfaceData(store.Val.Type()) {
+			return
 		}
-	}
+		field, ok := store.Addr.(*ssa.FieldAddr)
+		if !ok {
+			return
+		}
+		if key, ok := fieldStoreKeyOf(field); ok {
+			ri.fieldStores[key] = append(ri.fieldStores[key], store.Val)
+		}
+	})
 }
 
 // indexCallSites records the method calls of the package by receiver. A
@@ -299,22 +285,18 @@ func (ri *reflectInspector) indexCallSites(ssaPkg *ssa.Package) {
 		return
 	}
 	ri.callSites = make(map[receiverPath][]*ssa.CallCommon)
-	for _, fn := range packageFunctions(ssaPkg) {
-		for _, block := range fn.Blocks {
-			for _, inst := range block.Instrs {
-				call, ok := inst.(ssa.CallInstruction)
-				if !ok {
-					continue
-				}
-				recv := callReceiver(call.Common())
-				if recv == nil {
-					continue
-				}
-				key := receiverPathOf(recv)
-				ri.callSites[key] = append(ri.callSites[key], call.Common())
-			}
+	scanPackageInstrs(ssaPkg, func(inst ssa.Instruction) {
+		call, ok := inst.(ssa.CallInstruction)
+		if !ok {
+			return
 		}
-	}
+		recv := callReceiver(call.Common())
+		if recv == nil {
+			return
+		}
+		key := receiverPathOf(recv)
+		ri.callSites[key] = append(ri.callSites[key], call.Common())
+	})
 }
 
 // receiverPath names the storage a call receives: a root value and the field
@@ -350,39 +332,6 @@ func receiverPathOf(value ssa.Value) receiverPath {
 	}
 	slices.Reverse(steps)
 	return receiverPath{root: value, path: strings.Join(steps, ".")}
-}
-
-// packageFunctions returns the functions of a package, including its methods
-// and the anonymous functions they declare.
-func packageFunctions(ssaPkg *ssa.Package) []*ssa.Function {
-	var funcs []*ssa.Function
-	seen := make(map[*ssa.Function]bool)
-	var add func(fn *ssa.Function)
-	add = func(fn *ssa.Function) {
-		if seen[fn] {
-			return
-		}
-		seen[fn] = true
-		funcs = append(funcs, fn)
-		for _, anon := range fn.AnonFuncs {
-			add(anon)
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(ssaPkg.Members)) {
-		switch memb := ssaPkg.Members[name].(type) {
-		case *ssa.Function:
-			add(memb)
-		case *ssa.Type:
-			for _, typ := range []types.Type{memb.Type(), types.NewPointer(memb.Type())} {
-				for method := range ssaPkg.Prog.MethodSets.MethodSet(typ).Methods() {
-					if fn := ssaPkg.Prog.MethodValue(method); fn != nil {
-						add(fn)
-					}
-				}
-			}
-		}
-	}
-	return funcs
 }
 
 // fieldStoreKeyOf returns the field a struct field address names. A field of
@@ -1398,10 +1347,15 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 		ri.recursivelyRecordUsedForReflect(val.Type())
 
 		// A global's content is what reflection sees. SSA has no referrers for
-		// a global, so follow the values the package's initialization writes
-		// into it; a table of interface values is only reachable this way.
+		// a global, so follow the values the package writes into it; a table
+		// of interface values is only reachable this way.
 		for _, stored := range ri.globalStores[val] {
-			ri.recordArgReflected(fun, stored, visited)
+			// The value can be a parameter of the function which stores it,
+			// and the concrete type behind it then only exists at that
+			// function's call sites.
+			if param := ri.recordArgReflected(fun, stored, visited); param != nil {
+				ri.markReflectedParam(param.Parent(), param)
+			}
 		}
 	case *ssa.Parameter:
 		// this only finds the parameters who want to be found,
