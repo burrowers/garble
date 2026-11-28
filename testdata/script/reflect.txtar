@@ -1368,6 +1368,44 @@ func sendGlobalAnyChan() {
 	globalAnyChan <- &globalChanRow{GlobalChanAlpha: "a", GlobalChanBeta: 1}
 }
 
+var (
+	globalStoreAny       any
+	globalStoreMap       = map[string]any{}
+	funcGlobalParamAny   any
+	methodGlobalParamAny any
+)
+
+type globalStoreRow struct {
+	MethodGlobalAlpha string
+	MethodGlobalBeta  int
+}
+
+type globalStoreMapRow struct {
+	MethodGlobalMapAlpha string
+	MethodGlobalMapBeta  int
+}
+
+type funcGlobalParamRow struct {
+	FuncGlobalParamAlpha string
+	FuncGlobalParamBeta  uint16
+}
+
+type methodGlobalParamRow struct {
+	MethodGlobalParamAlpha string
+	MethodGlobalParamBeta  int64
+}
+
+type globalStoreWriter struct{}
+
+func (globalStoreWriter) store() {
+	globalStoreAny = &globalStoreRow{MethodGlobalAlpha: "a", MethodGlobalBeta: 1}
+	globalStoreMap["row"] = &globalStoreMapRow{MethodGlobalMapAlpha: "b", MethodGlobalMapBeta: 2}
+}
+
+func (globalStoreWriter) storeParam(v any) { methodGlobalParamAny = v }
+
+func storeGlobalParam(v any) { funcGlobalParamAny = v }
+
 func reportField(label string, value any, name string) {
 	out, err := json.Marshal(value)
 	field := reflect.ValueOf(value).Elem().FieldByName(name)
@@ -1576,6 +1614,20 @@ func checkProducerAny() {
 	funcHolder := &paramFuncHolder{}
 	fillParamFunc(funcHolder, &paramFuncRow{ParamFuncAlpha: "b", ParamFuncBeta: 2})
 	reportField("param func store any", funcHolder.field, "ParamFuncAlpha")
+
+	// A package-level variable is filled by whichever function owns the write.
+	// A method body is not a package member, so a value it constructs is lost
+	// to the member-function walk; when the value is a callee's own parameter,
+	// the concrete type exists only at the caller's argument.
+	globalStoreWriter{}.store()
+	reportField("method global any", globalStoreAny, "MethodGlobalAlpha")
+	reportField("method global map any", globalStoreMap["row"], "MethodGlobalMapAlpha")
+
+	storeGlobalParam(&funcGlobalParamRow{FuncGlobalParamAlpha: "c", FuncGlobalParamBeta: 3})
+	reportField("func global param any", funcGlobalParamAny, "FuncGlobalParamAlpha")
+
+	globalStoreWriter{}.storeParam(&methodGlobalParamRow{MethodGlobalParamAlpha: "d", MethodGlobalParamBeta: 4})
+	reportField("method global param any", methodGlobalParamAny, "MethodGlobalParamAlpha")
 }
 
 -- importedpkg/imported.go --
@@ -2064,6 +2116,10 @@ map key any: mapKeyRow
 context value any: {"ContextAlpha":"a","ContextBeta":1} <nil> true "a"
 param store any: {"ParamStoreAlpha":"a","ParamStoreBeta":1} <nil> true "a"
 param func store any: {"ParamFuncAlpha":"b","ParamFuncBeta":2} <nil> true "b"
+method global any: {"MethodGlobalAlpha":"a","MethodGlobalBeta":1} <nil> true "a"
+method global map any: {"MethodGlobalMapAlpha":"b","MethodGlobalMapBeta":2} <nil> true "b"
+func global param any: {"FuncGlobalParamAlpha":"c","FuncGlobalParamBeta":3} <nil> true "c"
+method global param any: {"MethodGlobalParamAlpha":"d","MethodGlobalParamBeta":4} <nil> true "d"
 range defer 2
 range defer 1
 range defer 0
