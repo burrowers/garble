@@ -18,15 +18,17 @@ func foreign(c chan any) {
 	ri := reflectInspector{pkg: pkg.Pkg, result: pkgCache{
 		ReflectedObjects: map[string]bool{}, ReflectObjectNames: map[string]string{},
 	}}
-	ri.checkFunction(pkg.Func("local"))
-	if len(ri.result.ReflectObjectNames) != 0 {
-		t.Errorf("local send recorded %v", ri.result.ReflectObjectNames)
-	}
-	ri.checkFunction(pkg.Func("foreign"))
+	ri.recordReflection(pkg)
+	shared := false
 	for _, name := range ri.result.ReflectObjectNames {
-		if name == "Shared" {
-			return
+		switch name {
+		case "Private":
+			t.Error("local send recorded the private field")
+		case "Shared":
+			shared = true
 		}
 	}
-	t.Error("send on caller's channel lost the field name")
+	if !shared {
+		t.Error("send on caller's channel lost the field name")
+	}
 }
