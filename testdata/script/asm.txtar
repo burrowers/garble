@@ -128,6 +128,11 @@ func allOffsets() int64
 // reaches through another header.
 func nestedOffset() int64
 
+// spacedOffset reads a go_asm.h constant from a header the .s file reaches
+// through an include directive with a space after the hash, which cmd/asm
+// accepts and which is therefore a local include like any other.
+func spacedOffset() int64
+
 // nestedAdd writes to goData through a macro from the same nested header.
 func nestedAdd()
 
@@ -153,6 +158,7 @@ func main() {
 	println(argsSize())
 	println(allOffsets())
 	println(nestedOffset())
+	println(spacedOffset())
 	nestedAdd()
 	println(goData[2])
 	println(dupValues())
@@ -165,6 +171,7 @@ func main() {
 #include "garble_define_amd64.h"
 #include "extra//garble_define2_amd64.h" // Inline: many·special∕asm·runes.
 #include "nested_amd64.h"
+# include "spaced_amd64.h"
 #include "one/shared.h"
 #include "two/shared.h"
 
@@ -265,6 +272,11 @@ TEXT ·nestedOffset(SB), $0-8
 	MOVQ AX, ret+0(FP)
 	RET
 
+TEXT ·spacedOffset(SB), $0-8
+	MOVQ $SPACED_OFFSET, AX
+	MOVQ AX, ret+0(FP)
+	RET
+
 TEXT ·nestedAdd(SB), $0-0
 	NESTED_ADD
 	RET
@@ -283,6 +295,12 @@ TEXT ·dupValues(SB), $0-8
 #define NESTED_OFFSET Args_a1
 #define NESTED_ADD \
 	ADDL $7, ·goData+16(SB)
+
+-- spaced_amd64.h --
+// cmd/asm reads '#' and then the directive word, so whitespace between them is
+// legal; this header names a go_asm.h constant and is reached that way, so the
+// constant still has to be rewritten in the copy the assembler reads.
+#define SPACED_OFFSET Args_a1
 
 -- one/shared.h --
 #define ONE_VALUE 5
@@ -365,6 +383,7 @@ TEXT ·AddImpl(SB),$0-16
 35
 24
 144
+8
 8
 10
 11

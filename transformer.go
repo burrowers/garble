@@ -1038,6 +1038,28 @@ func (ai *asmIncludes) copy(includePath string) (string, bool, error) {
 	return name, false, nil
 }
 
+// asmIncludeOperand returns the operand of an include directive, or false when
+// the line is not one. cmd/asm/internal/lex reads '#' and then the next token,
+// so whitespace between the hash and the directive word is legal and has to be
+// accepted here too; without it the header is neither copied nor rewritten and
+// the assembler falls back to the plaintext file in the package directory.
+func asmIncludeOperand(line string) (string, bool) {
+	rest, ok := strings.CutPrefix(line, "#")
+	if !ok {
+		return "", false
+	}
+	rest = strings.TrimLeft(rest, " \t")
+	operand, ok := strings.CutPrefix(rest, "include")
+	if !ok {
+		return "", false
+	}
+	// The directive word ends at whitespace or at the quoted file name.
+	if operand != "" && operand[0] != ' ' && operand[0] != '\t' && operand[0] != '"' {
+		return "", false
+	}
+	return operand, true
+}
+
 // rewrite copies the headers which src includes, rewrites the names in src and
 // in those copies, and returns the result. A header may include another header
 // which names package symbols or go_asm.h constants; it has to be copied and
@@ -1065,9 +1087,10 @@ func (ai *asmIncludes) rewrite(src []byte) ([]byte, error) {
 		} else if i > 0 {
 			bare = text[:i]
 		}
-		// Preprocessor lines to include another file.
-		// For example: #include "foo.h"
-		if quoted, ok := strings.CutPrefix(bare, "#include"); ok {
+		// Preprocessor lines to include another file, with or without
+		// whitespace between '#' and the directive word.
+		// For example: #include "foo.h" or # include "foo.h"
+		if quoted, ok := asmIncludeOperand(bare); ok {
 			name, found, err := ai.include(quoted)
 			if err != nil {
 				return nil, err
