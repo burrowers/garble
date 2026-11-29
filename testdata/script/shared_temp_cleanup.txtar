@@ -1,0 +1,20 @@
+# A nested invocation can inherit the parent build's shared directory.
+# TODO: Failed setup currently removes that directory.
+env GARBLE_SHARED=$WORK/build-shared
+! exec garble build -debug
+stderr 'garble flags must precede command'
+! exists $WORK/build-shared/marker
+
+env GARBLE_SHARED=$WORK/map-shared
+! exec garble map -debug=true .
+stderr 'garble flags must precede command'
+! exists $WORK/map-shared/marker
+
+env GARBLE_SHARED=$WORK/reverse-shared
+! exec garble reverse -debug=true .
+stderr 'garble flags must precede command'
+! exists $WORK/reverse-shared/marker
+
+-- build-shared/marker --
+-- map-shared/marker --
+-- reverse-shared/marker --
