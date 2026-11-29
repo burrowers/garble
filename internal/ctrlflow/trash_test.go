@@ -67,7 +67,7 @@ func Test_generateTrashBlock(t *testing.T) {
 	beforeSsaPkg := buildPkg(file)
 
 	imports := make(map[string]string)
-	gen := newTrashGenerator(beforeSsaPkg.Prog, func(pkg *types.Package) *ast.Ident {
+	gen := newTrashGenerator(beforeSsaPkg, func(pkg *types.Package) *ast.Ident {
 		if pkg == nil || pkg.Path() == beforeSsaPkg.Pkg.Path() {
 			return nil
 		}

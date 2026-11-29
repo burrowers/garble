@@ -143,9 +143,15 @@ func canConvert(from, to types.Type) bool {
 }
 
 // isSupportedType checks that it is possible to generate a compatible value using valueGenerators
-func isSupportedType(v types.Type) bool {
-	for t := range valueGenerators {
-		if canConvert(t, v) {
+// and that the generated file can write the type itself. A compatible value that needs a
+// conversion cannot be passed to a parameter whose type Convert substitutes, since the substitute
+// is an emulated interface that the argument position does not accept.
+func (t *trashGenerator) isSupportedType(v types.Type) bool {
+	if !t.typeConverter.Writable(t.pkg, v) {
+		return false
+	}
+	for typ := range valueGenerators {
+		if canConvert(typ, v) {
 			return true
 		}
 	}
@@ -163,13 +169,13 @@ func isGenericType(p types.Type) bool {
 }
 
 // isSupportedSig checks that the function is not generic and all parameters can be generated using valueGenerators
-func isSupportedSig(m *types.Func) bool {
+func (t *trashGenerator) isSupportedSig(m *types.Func) bool {
 	sig := m.Signature()
 	if isGenericType(sig) {
 		return false
 	}
 	for i := range sig.Params().Len() {
-		if !isSupportedType(sig.Params().At(i).Type()) {
+		if !t.isSupportedType(sig.Params().At(i).Type()) {
 			return false
 		}
 	}
@@ -178,6 +184,7 @@ func isSupportedSig(m *types.Func) bool {
 
 type trashGenerator struct {
 	importNameResolver ssa2ast.ImportNameResolver
+	pkg                *types.Package
 	rand               *mathrand.Rand
 	typeConverter      *ssa2ast.TypeConverter
 	globals            []*types.Var
@@ -185,14 +192,15 @@ type trashGenerator struct {
 	methodCache        map[types.Type][]*types.Func
 }
 
-func newTrashGenerator(ssaProg *ssa.Program, importNameResolver ssa2ast.ImportNameResolver, rand *mathrand.Rand) *trashGenerator {
+func newTrashGenerator(ssaPkg *ssa.Package, importNameResolver ssa2ast.ImportNameResolver, rand *mathrand.Rand) *trashGenerator {
 	t := &trashGenerator{
 		importNameResolver: importNameResolver,
+		pkg:                ssaPkg.Pkg,
 		rand:               rand,
 		typeConverter:      ssa2ast.NewTypeConverted(importNameResolver),
 		methodCache:        make(map[types.Type][]*types.Func),
 	}
-	t.initialize(ssaProg)
+	t.initialize(ssaPkg.Prog)
 	return t
 }
 
@@ -242,7 +250,7 @@ func (t *trashGenerator) initialize(ssaProg *ssa.Program) {
 					t.globals = append(t.globals, m.Object().(*types.Var))
 				}
 			case *ssa.Function:
-				if m.Signature.Recv() != nil || !isSupportedSig(m.Object().(*types.Func)) {
+				if m.Signature.Recv() != nil || !t.isSupportedSig(m.Object().(*types.Func)) {
 					continue
 				}
 
@@ -370,7 +378,7 @@ func (t *trashGenerator) cacheMethods(vars map[string]*definedVar) {
 		switch typ := typ.(type) {
 		case methodSet:
 			for i := range typ.NumMethods() {
-				if m := typ.Method(i); token.IsExported(m.Name()) && isSupportedSig(m) {
+				if m := typ.Method(i); token.IsExported(m.Name()) && t.isSupportedSig(m) {
 					methods = append(methods, m)
 					if len(methods) > limitFunctionCount {
 						break
@@ -517,7 +525,7 @@ func (t *trashGenerator) generateCall(vars map[string]*definedVar) ast.Stmt {
 func (t *trashGenerator) generateAssign(vars map[string]*definedVar) ast.Stmt {
 	var varNames []string
 	for name, d := range vars {
-		if d.HasRefs() && isSupportedType(d.Type) {
+		if d.HasRefs() && t.isSupportedType(d.Type) {
 			varNames = append(varNames, name)
 		}
 	}

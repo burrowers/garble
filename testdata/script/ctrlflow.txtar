@@ -46,6 +46,14 @@ stderr 'type test/main/unwritable/other\.rank: type cannot be written from anoth
 stderr 'controlflow directive on test/main/mixed\.main: variable _s2a_[0-9]+'
 stderr 'type test/main/mixed/other\.blob: type cannot be written from another package, and no unnamed equivalent is assignable'
 
+# The trash generator synthesizes arguments for dependency functions it picks.
+# It must skip a function whose parameter type the generated file cannot write:
+# an unexported named type of another package converts into the emulated
+# interface of its exported methods, which the argument position rejects.
+exec garble -seed=0002deadbeef build -o=trashforeign-bin$exe ./trashforeign
+exec ./trashforeign-bin$exe
+stdout 'trash ok 46'
+
 -- go.mod --
 module test/main
 
@@ -698,3 +706,65 @@ type blob []byte
 func (b blob) Size() int { return len(b) }
 
 func MakeBlob(n int) blob { return blob{byte(n), 2, 3, 4} }
+-- trashforeign/main.go --
+package main
+
+import (
+	"fmt"
+
+	"test/main/trashforeign/other"
+)
+
+// The trash generator picks dependency functions to call and synthesizes their
+// arguments. It must not pick one whose parameter type this file cannot write.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=64
+func work(n int) int {
+	acc := 0
+	name := "x"
+	flag := true
+	ratio := 1.5
+	box := other.NewBox(n)
+	buf := []byte{1, 2, 3}
+	for i := 0; i < n; i++ {
+		acc += i
+		if flag {
+			acc += len(name)
+		}
+		ratio *= 1.0
+		buf[0] = byte(acc)
+	}
+	return acc + int(ratio) + int(buf[0]) + other.Plain(n) + box.Get()
+}
+
+func main() { fmt.Println("trash ok", work(5)) }
+-- trashforeign/other/other.go --
+package other
+
+// rank is an unexported named basic type with no methods.
+type rank int
+
+// TakeRank takes the unexported named integer.
+func TakeRank(v rank) int { return int(v) }
+
+// Level is exported, so another package can write its name.
+type Level int
+
+// TakeLevel takes the exported named integer.
+func TakeLevel(v Level) int { return int(v) }
+
+// Box is exported, so its name can be written from another package, while one
+// of its methods takes an unexported named type of this package.
+type Box struct{ N int }
+
+// Get returns the stored value.
+func (b *Box) Get() int { return b.N }
+
+// Set stores the unexported named integer.
+func (b *Box) Set(v rank) { b.N = int(v) }
+
+// NewBox returns a Box.
+func NewBox(n int) *Box { return &Box{N: n} }
+
+// Plain is an ordinary exported function with a basic signature.
+func Plain(n int) int { return n * 2 }
