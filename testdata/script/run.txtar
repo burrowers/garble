@@ -1,4 +1,7 @@
+stdin input.txt
 exec garble run garble_main.go
+# TODO: forward standard input to the program.
+stdout '^stdin=""$'
 ! stdout '^garble_main\.go 9$'
 stdout '\.go \d'
 
@@ -21,6 +24,8 @@ stdout '\.go \d'
 
 go run garble_main.go
 stdout 'garble_main\.go 10$'
+-- input.txt --
+hello
 -- extra.go --
 package main
 
@@ -41,5 +46,8 @@ import (
 func main() {
 	_, file, line, _ := runtime.Caller(0)
 	fmt.Println(file, line)
+	var input string
+	fmt.Scanln(&input)
+	fmt.Printf("stdin=%q\n", input)
 	fmt.Printf("args=%q\n", os.Args[1:])
 }
