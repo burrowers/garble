@@ -33,7 +33,9 @@ func TestCheckThirdParty(t *testing.T) {
 				t.Fatalf("expected builds for multiple modules:\n%s", out)
 			}
 			wantStatus := 0
-			// TODO: return a failing status when the baseline build fails.
+			if failBuild == "yes" {
+				wantStatus = 1
+			}
 			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != wantStatus {
 				t.Fatalf("wanted exit status %d, got %v:\n%s", wantStatus, err, out)
 			}
