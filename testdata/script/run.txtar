@@ -1,7 +1,6 @@
 stdin input.txt
 exec garble run garble_main.go
-# TODO: forward standard input to the program.
-stdout '^stdin=""$'
+stdout '^stdin="hello"$'
 ! stdout '^garble_main\.go 9$'
 stdout '\.go \d'
 

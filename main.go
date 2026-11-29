@@ -277,6 +277,7 @@ func mainErr(args []string) error {
 		if err != nil {
 			return err
 		}
+		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		log.Printf("calling via toolexec: %s", cmd)
