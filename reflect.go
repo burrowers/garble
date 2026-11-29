@@ -206,8 +206,12 @@ func (ri *reflectInspector) recordedCount() int {
 // scanPackageInstrs calls visit for every instruction of every function body in
 // the package. A method body is not a package member, so the declared types'
 // value and pointer method sets are scanned too, and a function nested in a body
-// is reached through AnonFuncs rather than through Members.
-func scanPackageInstrs(ssaPkg *ssa.Package, visit func(ssa.Instruction)) {
+// is reached through AnonFuncs rather than through Members. The owning function
+// is passed along because an instruction's own parent cannot be asked for: a
+// dead φ-node whose block has already been cleared can still sit in a block's
+// instruction list, and [ssa.Instruction.Parent] would dereference that nil
+// block.
+func scanPackageInstrs(ssaPkg *ssa.Package, visit func(*ssa.Function, ssa.Instruction)) {
 	var scan func(fn *ssa.Function)
 	scan = func(fn *ssa.Function) {
 		for _, anon := range fn.AnonFuncs {
@@ -215,7 +219,7 @@ func scanPackageInstrs(ssaPkg *ssa.Package, visit func(ssa.Instruction)) {
 		}
 		for _, block := range fn.Blocks {
 			for _, inst := range block.Instrs {
-				visit(inst)
+				visit(fn, inst)
 			}
 		}
 	}
@@ -253,7 +257,7 @@ func (ri *reflectInspector) indexGlobalStores(ssaPkg *ssa.Package) {
 	// A map and a channel are reference types, so a write into a
 	// package-level one never stores to the global's address and would
 	// otherwise be invisible here.
-	scanPackageInstrs(ssaPkg, func(inst ssa.Instruction) {
+	scanPackageInstrs(ssaPkg, func(_ *ssa.Function, inst ssa.Instruction) {
 		switch inst := inst.(type) {
 		case *ssa.Store:
 			if global := globalOfAddr(inst.Addr); global != nil {
@@ -281,7 +285,7 @@ func (ri *reflectInspector) indexFieldStores(ssaPkg *ssa.Package) {
 		return
 	}
 	ri.fieldStores = make(map[fieldStoreKey][]ssa.Value)
-	scanPackageInstrs(ssaPkg, func(inst ssa.Instruction) {
+	scanPackageInstrs(ssaPkg, func(_ *ssa.Function, inst ssa.Instruction) {
 		store, ok := inst.(*ssa.Store)
 		if !ok || !hasInterfaceData(store.Val.Type()) {
 			return
@@ -306,7 +310,7 @@ func (ri *reflectInspector) indexCallSites(ssaPkg *ssa.Package) {
 	}
 	ri.callSites = make(map[receiverPath][]*ssa.CallCommon)
 	ri.calleeCallSites = make(map[string][]*ssa.CallCommon)
-	scanPackageInstrs(ssaPkg, func(inst ssa.Instruction) {
+	scanPackageInstrs(ssaPkg, func(_ *ssa.Function, inst ssa.Instruction) {
 		call, ok := inst.(ssa.CallInstruction)
 		if !ok {
 			return
@@ -406,11 +410,7 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 		return
 	}
 	ri.paramStoresDone = true
-	scanPackageInstrs(ssaPkg, func(inst ssa.Instruction) {
-		fun := inst.Parent()
-		if fun == nil {
-			return
-		}
+	scanPackageInstrs(ssaPkg, func(fun *ssa.Function, inst ssa.Instruction) {
 		name := declaredFuncName(fun)
 		switch inst := inst.(type) {
 		case *ssa.Store:
@@ -719,7 +719,7 @@ func (ri *reflectInspector) indexClosureBindings(ssaPkg *ssa.Package) {
 		return
 	}
 	ri.closureBindings = make(map[*ssa.Function][][]ssa.Value)
-	scanPackageInstrs(ssaPkg, func(inst ssa.Instruction) {
+	scanPackageInstrs(ssaPkg, func(_ *ssa.Function, inst ssa.Instruction) {
 		mc, ok := inst.(*ssa.MakeClosure)
 		if !ok {
 			return
@@ -748,7 +748,7 @@ func (ri *reflectInspector) indexChannelPositions(ssaPkg *ssa.Package) {
 		}
 		ri.channelPositions[key] = append(ri.channelPositions[key], value)
 	}
-	scanPackageInstrs(ssaPkg, func(inst ssa.Instruction) {
+	scanPackageInstrs(ssaPkg, func(_ *ssa.Function, inst ssa.Instruction) {
 		switch inst := inst.(type) {
 		case *ssa.Store:
 			// The address names the position, whether the channel is
