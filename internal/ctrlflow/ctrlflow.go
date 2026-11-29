@@ -202,7 +202,7 @@ func Obfuscate(fset *token.FileSet, ssaPkg *ssa.Package, files []*ast.File, obfR
 			return "", nil, nil, fmt.Errorf("controlflow directive on %s: %w", ssaFunc, err)
 		}
 		if trashBlockCount > 0 && trashGen == nil {
-			trashGen = newTrashGenerator(ssaPkg.Prog, funcConfig.ImportNameResolver, obfRand)
+			trashGen = newTrashGenerator(ssaPkg, funcConfig.ImportNameResolver, obfRand)
 		}
 
 		applyObfuscation := func(ssaFunc *ssa.Function) []dispatcherInfo {
