@@ -46,7 +46,7 @@ Use -test to reverse frames from a binary built with "garble test":
 	// We don't actually run `go list -toolexec=garble`; we only use toolexecCmd
 	// to ensure that sharedCache.ListedPackages is filled.
 	_, err := toolexecCmd("list", append(flags, pkg))
-	defer os.RemoveAll(os.Getenv("GARBLE_SHARED"))
+	defer os.RemoveAll(sharedTempDir)
 	if err != nil {
 		return err
 	}
