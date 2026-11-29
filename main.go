@@ -417,12 +417,19 @@ func mainErr(args []string) error {
 		if err := runTool(cmd); err != nil {
 			return err
 		}
-		if tool == "compile" && len(tf.curPkgCache.ReflectObjectNames) > 0 {
+		if tool == "compile" && (len(tf.curPkgCache.ReflectObjectNames) > 0 || len(tf.linkerVarsKept) > 0) {
 			archive := flagValue(transformed, "-linkobj")
 			if archive == "" {
 				archive = flagValue(transformed, "-o")
 			}
-			return appendReflectArchiveMember(archive, tf.curPkgCache.ReflectObjectNames)
+			if len(tf.curPkgCache.ReflectObjectNames) > 0 {
+				if err := appendReflectArchiveMember(archive, tf.curPkgCache.ReflectObjectNames); err != nil {
+					return err
+				}
+			}
+			if len(tf.linkerVarsKept) > 0 {
+				return appendKeptVarsArchiveMember(archive, tf.linkerVarsKept)
+			}
 		}
 		return nil
 	default:

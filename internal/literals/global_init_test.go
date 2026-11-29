@@ -292,7 +292,7 @@ var unknown = indirect("must retain an indirect constructor")
 func effect() string { return "a user call is not pure" }
 `, long, long), 0, info)
 			useObfuscator(t, file.Name.Name, obf)
-			file, inits := ObfuscateWithGlobalInits(rand.New(rand.NewSource(1)), file, info, nil, nil, nil, func(r *rand.Rand, base string) string { return fmt.Sprintf("hidden_%s_%x", base, r.Uint64()) })
+			file, inits, _ := ObfuscateWithGlobalInits(rand.New(rand.NewSource(1)), file, info, nil, nil, nil, func(r *rand.Rand, base string) string { return fmt.Sprintf("hidden_%s_%x", base, r.Uint64()) })
 			want := []string{"late", "scalarDead", "scalarLive", "dead", "live", "oversized", "deadMap", "liveMap", "constructor"}
 			if len(inits) != len(want) {
 				t.Fatalf("unexpected certificates: %v", inits)
