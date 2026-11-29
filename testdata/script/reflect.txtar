@@ -729,6 +729,7 @@ func main() {
 	checkMapAndChanAny()
 	checkChanTransportAny()
 	checkProducerAny()
+	checkForeignStores()
 }
 
 func rangeFuncSequence(yield func(int) bool) {
@@ -2060,6 +2061,119 @@ type Inspector struct{}
 func (Inspector) Merge(a, b any) { _ = reflect.TypeOf(a) }
 
 var _ ormapi.Merger = Inspector{}
+-- foreignstore/foreign.go --
+package foreignstore
+
+// Box is this package's own struct type. Its Value field carries an interface
+// value, so the concrete type behind it is only known at the caller which
+// stored into it.
+type Box struct {
+	Value any
+	Note  string
+}
+
+// Set stores the value through a method receiver.
+func (b *Box) Set(v any) { b.Value = v }
+
+// Cache is this package's own slice of interface values.
+var Cache []any
+
+// Index holds interface values in this package's own map.
+var Index = map[string]any{}
+
+// Push appends the value to the package's slice.
+func Push(v any) { Cache = append(Cache, v) }
+
+// Put stores the value in the package's map.
+func Put(v any) { Index["k"] = v }
+
+// Identity returns its argument unchanged.
+func Identity(v any) any { return v }
+
+// Wrap returns a struct whose field carries the value it was given.
+func Wrap(v any) Box { return Box{Value: v} }
+
+// HolderBox is a second struct type of this package, so a value stored into
+// its field is a different position than Box.Value.
+type HolderBox struct {
+	Value any
+	Note  string
+}
+
+// Holder is a package-level struct this package fills through a function.
+var Holder HolderBox
+
+// SetHolder stores the value in the package-level struct.
+func SetHolder(v any) { Holder.Value = v }
+
+-- foreign_store.go --
+package main
+
+import (
+	"fmt"
+	"reflect"
+
+	"test/main/foreignstore"
+)
+
+// These types are declared here, but only another package stores them, so the
+// package that reflects on them has to learn the store from that package's
+// summary.
+type foreignFieldPayload struct {
+	ForeignAlpha string
+	ForeignBeta  int
+}
+
+type foreignSlicePayload struct {
+	ForeignGamma string
+	ForeignDelta int
+}
+
+type foreignMapPayload struct {
+	ForeignEpsilon string
+	ForeignZeta    int
+}
+
+type foreignPassPayload struct {
+	ForeignIota  string
+	ForeignKappa int
+}
+
+type foreignWrapPayload struct {
+	ForeignWrapAlpha string
+	ForeignWrapBeta  int
+}
+
+type foreignHolderPayload struct {
+	ForeignHolderAlpha string
+	ForeignHolderBeta  int
+}
+
+func checkForeignStores() {
+	box := &foreignstore.Box{}
+	box.Set(foreignFieldPayload{ForeignAlpha: "a", ForeignBeta: 1})
+	reportForeign("field", box.Value, "ForeignAlpha")
+
+	foreignstore.Push(foreignSlicePayload{ForeignGamma: "g", ForeignDelta: 2})
+	reportForeign("slice", foreignstore.Cache[0], "ForeignGamma")
+
+	foreignstore.Put(foreignMapPayload{ForeignEpsilon: "e", ForeignZeta: 3})
+	reportForeign("map", foreignstore.Index["k"], "ForeignEpsilon")
+
+	reportForeign("pass", foreignstore.Identity(foreignPassPayload{ForeignIota: "i", ForeignKappa: 4}), "ForeignIota")
+
+	reportForeign("wrap", foreignstore.Wrap(foreignWrapPayload{ForeignWrapAlpha: "w", ForeignWrapBeta: 5}).Value, "ForeignWrapAlpha")
+
+	foreignstore.SetHolder(foreignHolderPayload{ForeignHolderAlpha: "h", ForeignHolderBeta: 6})
+	reportForeign("holder", foreignstore.Holder.Value, "ForeignHolderAlpha")
+}
+
+func reportForeign(route string, value any, field string) {
+	t := reflect.TypeOf(value)
+	f, ok := t.FieldByName(field)
+	fmt.Printf("foreign store %s: type=%s field=%s ok=%v\n", route, t.Name(), f.Name, ok)
+}
+
 -- main.stdout --
 M called
 ok MakeFunc
@@ -2158,6 +2272,12 @@ method global any: {"MethodGlobalAlpha":"a","MethodGlobalBeta":1} <nil> true "a"
 method global map any: {"MethodGlobalMapAlpha":"b","MethodGlobalMapBeta":2} <nil> true "b"
 func global param any: {"FuncGlobalParamAlpha":"c","FuncGlobalParamBeta":3} <nil> true "c"
 method global param any: {"MethodGlobalParamAlpha":"d","MethodGlobalParamBeta":4} <nil> true "d"
+foreign store field: type=foreignFieldPayload field=ForeignAlpha ok=true
+foreign store slice: type=foreignSlicePayload field=ForeignGamma ok=true
+foreign store map: type=foreignMapPayload field=ForeignEpsilon ok=true
+foreign store pass: type=foreignPassPayload field=ForeignIota ok=true
+foreign store wrap: type=foreignWrapPayload field=ForeignWrapAlpha ok=true
+foreign store holder: type=foreignHolderPayload field=ForeignHolderAlpha ok=true
 range defer 2
 range defer 1
 range defer 0
