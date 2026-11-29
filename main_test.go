@@ -731,6 +731,30 @@ func TestStructsHostLayoutToolchainDependency(t *testing.T) {
 	}
 }
 
+func TestAsmIncludeOperand(t *testing.T) {
+	tests := []struct {
+		line string
+		want string
+		ok   bool
+	}{
+		{`#include "foo.h"`, ` "foo.h"`, true},
+		{`# include "foo.h"`, ` "foo.h"`, true},
+		{`#  include "foo.h"`, ` "foo.h"`, true},
+		{"#\tinclude \"foo.h\"", " \"foo.h\"", true},
+		{`#include"foo.h"`, `"foo.h"`, true},
+		{`#include_next "foo.h"`, "", false},
+		{`#includedir "foo.h"`, "", false},
+		{`#define foo "bar.h"`, "", false},
+		{`MOVD $x, R3`, "", false},
+	}
+	for _, test := range tests {
+		got, ok := asmIncludeOperand(test.line)
+		if got != test.want || ok != test.ok {
+			t.Errorf("asmIncludeOperand(%q) = %q, %v; want %q, %v", test.line, got, ok, test.want, test.ok)
+		}
+	}
+}
+
 func TestReplaceGoAsmNamesPreservesOtherIdentifiers(t *testing.T) {
 	nameMap := map[string]string{
 		"asm__size": "obfuscated__size",
