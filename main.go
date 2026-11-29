@@ -762,16 +762,12 @@ This command wraps "go %s". Below is its help:
 	if flagControlFlow {
 		goArgs = append(goArgs, "-debug-actiongraph", filepath.Join(sharedTempDir, actionGraphFileName))
 	}
-	if flagDebugDir != "" {
-		needsRebuild, err := debugDirNeedsRebuild()
-		if err != nil {
-			return nil, err
-		}
-		if needsRebuild {
-			// Warm up debugdir cache entries on first run.
-			// Subsequent runs can reuse cache and avoid forcing rebuilds.
-			goArgs = append(goArgs, "-a")
-		}
+	needsRebuild, err := debugDirNeedsRebuild()
+	if err != nil {
+		return nil, err
+	}
+	if needsRebuild {
+		goArgs = append(goArgs, "-a")
 	}
 	if command == "test" {
 		// vet is generally not useful on obfuscated code; keep it
