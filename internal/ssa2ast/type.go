@@ -180,59 +180,89 @@ func exportedMethodInterface(named *types.Named) *types.Interface {
 	return types.NewInterfaceType(methods, nil).Complete()
 }
 
+// Writable reports whether Convert writes typ as itself when the converted file
+// belongs to pkg. The answer decides whether an expression of that type can
+// keep an explicit conversion: where Convert substitutes an emulated interface
+// or an underlying type, the substitute is not assignable back to the type it
+// replaces, so a caller that needs the value to keep its type has to write the
+// expression without a conversion instead.
+//
+// Unlike spellable it answers from pkg rather than from the import resolver, so
+// asking whether a value is usable does not add an import to the generated file.
+// A nil pkg treats every package-scoped name as foreign, which is the
+// conservative answer: it reports more types as unwritable, never fewer.
+func (tc *TypeConverter) Writable(pkg *types.Package, typ types.Type) bool {
+	return spellableAs(typ, func(typ types.Type) bool {
+		named, ok := typ.(*types.Named)
+		if !ok {
+			return false
+		}
+		obj := named.Obj()
+		if obj.Pkg() != nil && obj.Parent() != obj.Pkg().Scope() {
+			// A local declaration is written as its underlying type.
+			return false
+		}
+		return obj.Pkg() == nil || obj.Pkg() == pkg || token.IsExported(obj.Name())
+	})
+}
+
 // spellable reports whether Convert writes typ as itself, without substituting
 // an underlying type or an emulated interface anywhere inside it.
 func (tc *TypeConverter) spellable(typ types.Type) bool {
+	return spellableAs(typ, tc.canName)
+}
+
+func spellableAs(typ types.Type, canName func(types.Type) bool) bool {
 	switch typ := types.Unalias(typ).(type) {
 	case *types.Basic:
 		return true
 	case *types.Named:
-		return tc.canName(typ)
+		return canName(typ)
 	case *types.Array:
-		return tc.spellable(typ.Elem())
+		return spellableAs(typ.Elem(), canName)
 	case *types.Chan:
-		return tc.spellable(typ.Elem())
+		return spellableAs(typ.Elem(), canName)
 	case *types.Interface:
 		for i := range typ.NumEmbeddeds() {
-			if !tc.spellable(typ.EmbeddedType(i)) {
+			if !spellableAs(typ.EmbeddedType(i), canName) {
 				return false
 			}
 		}
 		for i := range typ.NumExplicitMethods() {
-			if !tc.spellable(typ.ExplicitMethod(i).Type()) {
+			if !spellableAs(typ.ExplicitMethod(i).Type(), canName) {
 				return false
 			}
 		}
 		return true
 	case *types.Map:
-		return tc.spellable(typ.Key()) && tc.spellable(typ.Elem())
+		return spellableAs(typ.Key(), canName) && spellableAs(typ.Elem(), canName)
 	case *types.Pointer:
-		return tc.spellable(typ.Elem())
+		return spellableAs(typ.Elem(), canName)
 	case *types.Signature:
 		if typeParams := typ.TypeParams(); typeParams != nil {
 			for i := range typeParams.Len() {
 				// Convert writes the underlying type of the constraint.
-				if !tc.spellable(typeParams.At(i).Constraint().Underlying()) {
+				if !spellableAs(typeParams.At(i).Constraint().Underlying(), canName) {
 					return false
 				}
 			}
 		}
-		return tc.spellableTuple(typ.Params()) && tc.spellableTuple(typ.Results())
+		return spellableTupleAs(typ.Params(), canName) && spellableTupleAs(typ.Results(), canName)
 	case *types.TypeParam:
 		// Convert writes the type parameter's own name.
 		return true
 	case *types.Union:
 		for i := range typ.Len() {
-			if !tc.spellable(typ.Term(i).Type()) {
+			if !spellableAs(typ.Term(i).Type(), canName) {
 				return false
 			}
 		}
 		return true
 	case *types.Slice:
-		return tc.spellable(typ.Elem())
+		return spellableAs(typ.Elem(), canName)
 	case *types.Struct:
 		for i := range typ.NumFields() {
-			if !tc.spellable(typ.Field(i).Type()) {
+			if !spellableAs(typ.Field(i).Type(), canName) {
 				return false
 			}
 		}
@@ -241,12 +271,12 @@ func (tc *TypeConverter) spellable(typ types.Type) bool {
 	return false
 }
 
-func (tc *TypeConverter) spellableTuple(tuple *types.Tuple) bool {
+func spellableTupleAs(tuple *types.Tuple, canName func(types.Type) bool) bool {
 	if tuple == nil {
 		return true
 	}
 	for i := range tuple.Len() {
-		if !tc.spellable(tuple.At(i).Type()) {
+		if !spellableAs(tuple.At(i).Type(), canName) {
 			return false
 		}
 	}

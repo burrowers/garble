@@ -46,6 +46,13 @@ stderr 'type test/main/unwritable/other\.rank: type cannot be written from anoth
 stderr 'controlflow directive on test/main/mixed\.main: variable _s2a_[0-9]+'
 stderr 'type test/main/mixed/other\.blob: type cannot be written from another package, and no unnamed equivalent is assignable'
 
+# A constant stored into a location of an unexported foreign named type is
+# converted by the language, so the generated file keeps it untyped instead of
+# converting it to the emulated interface of the type.
+exec garble build -o=stores-bin$exe ./stores
+exec ./stores-bin$exe
+stderr 'store total 22'
+
 -- go.mod --
 module test/main
 
@@ -404,7 +411,11 @@ func crossBlockForeignValue(pick bool) (int, byte, int, int, byte) {
 	for _, n := range bag {
 		total += n
 	}
-	return len(blob), blob[0], named.CellSum(cell) + total, len(sized), sized[0]
+	// A constant argument to a parameter of an unexported named type keeps its
+	// untyped form. This covers a constant of a named basic type and a nil
+	// constant for a named slice type.
+	constArg := named.LevelSum[struct{}](4) + named.BlobLen[struct{}](nil)
+	return len(blob), blob[0], named.CellSum(cell) + total + constArg, len(sized), sized[0]
 }
 
 // crossBlockMethodSetValue keeps a value of an unexported foreign named type
@@ -486,10 +497,10 @@ func main() {
 
 	genericBoxCheck()
 
-	if n, first, sum, sizedLen, sizedFirst := crossBlockForeignValue(true); n != 3 || first != 7 || sum != 16 || sizedLen != 2 || sizedFirst != 4 {
+	if n, first, sum, sizedLen, sizedFirst := crossBlockForeignValue(true); n != 3 || first != 7 || sum != 20 || sizedLen != 2 || sizedFirst != 4 {
 		panic("cross-block foreign value changed")
 	}
-	if n, first, sum, sizedLen, sizedFirst := crossBlockForeignValue(false); n != 3 || first != 1 || sum != 8 || sizedLen != 2 || sizedFirst != 9 {
+	if n, first, sum, sizedLen, sizedFirst := crossBlockForeignValue(false); n != 3 || first != 1 || sum != 12 || sizedLen != 2 || sizedFirst != 9 {
 		panic("cross-block foreign value changed")
 	}
 	if got := crossBlockMethodSetValue(true); got != 2 {
@@ -576,6 +587,19 @@ type blob []byte
 
 func MakeBlob(first byte) blob { return blob{first, 2, 3} }
 
+// level is an unexported named basic type. A constant argument to a function
+// that takes one cannot be written as itself in the converted file, because the
+// emulated interface of the type is not assignable back to it.
+type level int
+
+// LevelSum and BlobLen are generic only so the trash-block generator does not
+// take them for call targets: it offers every function whose parameters it can
+// synthesize a value for, and an unexported named basic or nil-able parameter
+// is exactly that shape. The type parameter itself is unused.
+func LevelSum[T any](l level) int { return int(l) }
+
+func BlobLen[T any](b blob) int { return len(b) }
+
 // cell is an unexported named struct type whose fields are all writable types.
 type cell struct{ N int }
 
@@ -616,6 +640,67 @@ type Box[T any] struct{ Value T }
 func (b Box[T]) Get() T {
 	return b.Value
 }
+-- stores/main.go --
+package main
+
+import (
+	"os"
+
+	"test/main/stores/other"
+)
+
+// A constant stored into a location whose type is an unexported named type of
+// another package keeps its untyped form: Go converts it to the location's type,
+// while an explicit conversion to the emulated interface of that type is not
+// assignable to it.
+//
+//garble:controlflow flatten_passes=1
+func main() {
+	purse := other.MakePurse()
+	ledger := other.MakeLedger()
+	levels := other.MakeLevels()
+	if len(os.Args) > 1 {
+		purse = other.MakePurse()
+		ledger = other.MakeLedger()
+		levels = other.MakeLevels()
+	}
+	// A struct field, a map key, a map value, a slice element, a lookup index
+	// and a channel send.
+	purse.L = 3
+	ledger[4] = 5
+	levels[0] = 6
+	other.Queue <- 7
+	println("store total", other.PurseTotal(purse)+other.LedgerTotal(ledger)+other.LevelsTotal(levels)+other.QueueTotal())
+}
+-- stores/other/other.go --
+package other
+
+// rank is an unexported named basic type, so a converted file of another
+// package cannot write it.
+type rank int
+
+// Purse carries the type in an exported field.
+type Purse struct{ L rank }
+
+func MakePurse() Purse       { return Purse{} }
+func PurseTotal(p Purse) int { return int(p.L) }
+
+// Ledger carries it as the map key and as the map value.
+type Ledger map[rank]rank
+
+func MakeLedger() Ledger       { return Ledger{} }
+func LedgerTotal(m Ledger) int { return len(m) + int(m[4]) }
+
+// Levels carries it as the slice element type.
+type Levels []rank
+
+func MakeLevels() Levels       { return Levels{0} }
+func LevelsTotal(s Levels) int { return int(s[0]) }
+
+// Queue carries it as the channel element type.
+var Queue = make(chan rank, 1)
+
+func QueueTotal() int { return int(<-Queue) }
 -- main.stderr --
 LittleEndian
 binary.LittleEndian
