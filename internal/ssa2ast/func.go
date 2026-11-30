@@ -1064,6 +1064,15 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 		switch instr := instr.(type) {
 		case *ssa.Alloc:
 			varType := instr.Type().Underlying().(*types.Pointer).Elem()
+			// The allocation's element type is the type of the variable that
+			// stands for it, so it has to be written as itself. Convert would
+			// otherwise substitute the emulated interface of an unexported
+			// type of another package, and the generated file then either
+			// fails its own typecheck or reports an unrelated error on a
+			// variable the user never wrote.
+			if !fc.tc.writesExact(varType) {
+				return fmt.Errorf("variable %s: type %s: %w", fc.getVarName(instr), varType, ErrUnwritableVarType)
+			}
 			varExpr, err := fc.tc.Convert(varType)
 			if err != nil {
 				return err

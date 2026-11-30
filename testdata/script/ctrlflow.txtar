@@ -46,6 +46,14 @@ stderr 'type test/main/unwritable/other\.rank: type cannot be written from anoth
 stderr 'controlflow directive on test/main/mixed\.main: variable _s2a_[0-9]+'
 stderr 'type test/main/mixed/other\.blob: type cannot be written from another package, and no unnamed equivalent is assignable'
 
+# An allocation of a slice literal whose element type is an unexported type of
+# another package has no writable declaration either: the generated file would
+# allocate an array of the emulated interface and then convert it back to the
+# declared slice type, which its own typecheck rejects.
+! exec garble build -o=alloclit-bin$exe ./alloclit
+stderr 'controlflow directive on test/main/alloclit\.main: variable _s2a_[0-9]+'
+stderr 'type \[2\]test/main/alloclit/other\.rank: type cannot be written from another package, and no unnamed equivalent is assignable'
+
 -- go.mod --
 module test/main
 
@@ -698,3 +706,26 @@ type blob []byte
 func (b blob) Size() int { return len(b) }
 
 func MakeBlob(n int) blob { return blob{byte(n), 2, 3, 4} }
+-- alloclit/main.go --
+package main
+
+import "test/main/alloclit/other"
+
+// A slice literal of an exported named type whose element type is unexported in
+// another package cannot be allocated inside the converted file: the element
+// type has no writable spelling, and the emulated interface has no elements.
+//
+//garble:controlflow flatten_passes=1
+func main() {
+	xs := other.Ranks{3, 4}
+	println(len(xs) + other.RankOf(xs[0]))
+}
+-- alloclit/other/other.go --
+package other
+
+// rank is unexported, and Ranks is an exported slice of it.
+type rank int
+
+type Ranks []rank
+
+func RankOf(v rank) int { return int(v) }
