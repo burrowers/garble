@@ -59,8 +59,12 @@ func defaultImportNameResolver(pkg *types.Package) *ast.Ident {
 }
 
 type funcConverter struct {
-	importNameResolver  ImportNameResolver
-	tc                  *TypeConverter
+	importNameResolver ImportNameResolver
+	tc                 *TypeConverter
+	// pkg is the package the converted file belongs to, or nil when it is not
+	// known. It decides whether a name of that package can be written without
+	// the import resolver; see TypeConverter.Writable.
+	pkg                 *types.Package
 	namePrefix          string
 	valueNameMap        map[ssa.Value]string
 	ssaValueRemap       map[ssa.Value]ast.Expr
@@ -75,7 +79,11 @@ type funcConverter struct {
 }
 
 func Convert(ssaFunc *ssa.Function, cfg *ConverterConfig) (*ast.FuncDecl, error) {
-	return newFuncConverter(cfg).convert(ssaFunc)
+	fc := newFuncConverter(cfg)
+	if ssaFunc.Pkg != nil {
+		fc.pkg = ssaFunc.Pkg.Pkg
+	}
+	return fc.convert(ssaFunc)
 }
 
 func newFuncConverter(cfg *ConverterConfig) *funcConverter {
@@ -420,7 +428,7 @@ func (fc *funcConverter) convertCall(callCommon ssa.CallCommon) (*ast.CallExpr, 
 	}
 
 	for _, arg := range callCommon.Args[argsOffset:] {
-		argExpr, err := fc.convertSsaValue(arg)
+		argExpr, err := fc.convertArgument(arg)
 		if err != nil {
 			return nil, err
 		}
@@ -438,6 +446,28 @@ func (fc *funcConverter) convertCall(callCommon ssa.CallCommon) (*ast.CallExpr, 
 
 func (fc *funcConverter) convertSsaValueNonExplicitNil(ssaValue ssa.Value) (ast.Expr, error) {
 	return fc.ssaValue(ssaValue, false)
+}
+
+// convertArgument converts a call argument. The callee's parameter type
+// converts an untyped constant, so a constant of a type the converted file
+// cannot write keeps its untyped form here: Convert substitutes an emulated
+// interface or an underlying type for such a type, and that substitute is not
+// assignable back to the parameter type, which left the generated call with a
+// typecheck error. Other positions keep the explicit conversion, because a
+// selector or an operator applied to the value needs the type to stay written.
+func (fc *funcConverter) convertArgument(arg ssa.Value) (ast.Expr, error) {
+	val, ok := arg.(*ssa.Const)
+	if !ok || fc.tc.Writable(fc.pkg, arg.Type()) {
+		return fc.convertSsaValue(arg)
+	}
+	if val.Value == nil {
+		// ssaValue keeps the bare nil form and still writes a zero composite
+		// literal or a fresh allocation where those are the only valid forms.
+		return fc.ssaValue(arg, false)
+	}
+	// Every constant other than nil has a basic underlying type, and Go
+	// converts an untyped literal to the parameter type.
+	return ah.ConstToAst(val.Value), nil
 }
 
 func (fc *funcConverter) convertSsaValue(ssaValue ssa.Value) (ast.Expr, error) {
