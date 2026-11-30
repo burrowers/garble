@@ -456,19 +456,13 @@ func (tf *transformer) transformAsm(args []string) ([]string, error) {
 		return append(flags, newPaths...), nil
 	}
 
-	var debugArtifacts cachedDebugArtifacts
-	if flagDebugDir != "" {
-		debugArtifacts.SourceFiles = make(map[string][]byte)
-		debugArtifacts.GarbledFiles = make(map[string][]byte)
-	}
+	debugArtifacts := newDebugArtifacts()
 	includes := &asmIncludes{
-		tf:       tf,
-		pkgDir:   filepath.Join(sharedTempDir, tf.curPkg.obfuscatedSourceDir()),
-		names:    make(map[string]string),
-		visiting: make(map[string]bool),
-	}
-	if flagDebugDir != "" {
-		includes.debugArtifacts = &debugArtifacts
+		tf:             tf,
+		pkgDir:         filepath.Join(sharedTempDir, tf.curPkg.obfuscatedSourceDir()),
+		names:          make(map[string]string),
+		visiting:       make(map[string]bool),
+		debugArtifacts: debugArtifacts,
 	}
 	for _, path := range paths {
 		basename := filepath.Base(path)
@@ -476,11 +470,8 @@ func (tf *transformer) transformAsm(args []string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if flagDebugDir != "" {
-			debugArtifacts.SourceFiles[basename] = src
-			if err := writeDebugDirFile(debugDirSourceSubdir, tf.curPkg, basename, src); err != nil {
-				return nil, err
-			}
+		if err := debugArtifacts.recordSource(tf.curPkg, basename, src); err != nil {
+			return nil, err
 		}
 		content, err := includes.rewrite(src)
 		if err != nil {
@@ -496,11 +487,11 @@ func (tf *transformer) transformAsm(args []string) ([]string, error) {
 		} else {
 			newPaths = append(newPaths, path)
 		}
-		if flagDebugDir != "" {
+		if debugArtifacts != nil {
 			debugArtifacts.GarbledFiles[basename] = content
 		}
 	}
-	if err := saveDebugArtifactsForPkg(tf.curPkg, debugCacheKindAsm, debugArtifacts); err != nil {
+	if err := debugArtifacts.save(tf.curPkg, debugCacheKindAsm); err != nil {
 		return nil, err
 	}
 
@@ -1015,12 +1006,9 @@ func (ai *asmIncludes) copy(includePath string) (string, bool, error) {
 	ai.visiting[includePath] = true
 	defer delete(ai.visiting, includePath)
 
-	if ai.debugArtifacts != nil {
-		basename := filepath.Base(includePath)
-		ai.debugArtifacts.SourceFiles[basename] = content
-		if err := writeDebugDirFile(debugDirSourceSubdir, ai.tf.curPkg, basename, content); err != nil {
-			return "", false, err
-		}
+	basename := filepath.Base(includePath)
+	if err := ai.debugArtifacts.recordSource(ai.tf.curPkg, basename, content); err != nil {
+		return "", false, err
 	}
 
 	out, err := ai.rewrite(content)
@@ -1033,7 +1021,7 @@ func (ai *asmIncludes) copy(includePath string) (string, bool, error) {
 		return "", false, err
 	}
 	if ai.debugArtifacts != nil {
-		ai.debugArtifacts.GarbledFiles[filepath.Base(includePath)] = out
+		ai.debugArtifacts.GarbledFiles[basename] = out
 	}
 	return name, false, nil
 }
@@ -1220,18 +1208,14 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var debugArtifacts cachedDebugArtifacts
-	if flagDebugDir != "" {
-		debugArtifacts.SourceFiles = make(map[string][]byte)
-		debugArtifacts.GarbledFiles = make(map[string][]byte)
+	debugArtifacts := newDebugArtifacts()
+	if debugArtifacts != nil {
 		for _, path := range paths {
 			content, err := os.ReadFile(path)
 			if err != nil {
 				return nil, err
 			}
-			basename := filepath.Base(path)
-			debugArtifacts.SourceFiles[basename] = content
-			if err := writeDebugDirFile(debugDirSourceSubdir, tf.curPkg, basename, content); err != nil {
+			if err := debugArtifacts.recordSource(tf.curPkg, filepath.Base(path), content); err != nil {
 				return nil, err
 			}
 		}
@@ -1410,7 +1394,7 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 		} else {
 			newPaths = append(newPaths, path)
 		}
-		if flagDebugDir != "" {
+		if debugArtifacts != nil {
 			// printFile prints into a shared buffer which the next file
 			// overwrites, so the artifact must own its bytes.
 			debugArtifacts.GarbledFiles[basename] = bytes.Clone(src)
@@ -1419,7 +1403,7 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 	if tf.curPkg.baseImportPath() == "runtime" && flagTiny {
 		validateDirectRuntimeStripping(runtimeStrippedByFile)
 	}
-	if err := saveDebugArtifactsForPkg(tf.curPkg, debugCacheKindCompile, debugArtifacts); err != nil {
+	if err := debugArtifacts.save(tf.curPkg, debugCacheKindCompile); err != nil {
 		return nil, err
 	}
 	flags = flagSetValue(flags, "-importcfg", newImportCfg)
