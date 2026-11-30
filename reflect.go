@@ -116,6 +116,24 @@ type reflectInspector struct {
 	// *ssa.Global, which has no referrers at all, so the calls on it are only
 	// reachable through an index like this one.
 	callSites map[receiverPath][]*ssa.CallCommon
+	// calleeCallSites holds the calls this package makes, keyed by the name the
+	// dependency summaries use for their callee. A parameter a callee stores
+	// into its own container only exists as the argument of these calls.
+	calleeCallSites map[string][]*ssa.CallCommon
+	// fieldParamStores and globalParamStores index the parameters the merged
+	// dependency caches report as written into a container position, keyed the
+	// way this package names that position.
+	fieldParamStores  map[fieldPosition][]reflectParamStore
+	globalParamStores map[string][]reflectParamStore
+	// resultParams indexes the parameters a callee returns unchanged, keyed by
+	// the callee's name.
+	resultParams map[string][]reflectResultParam
+	// paramStoresDone guards the summary scan, which only has to run once.
+	paramStoresDone bool
+	// seenParamStores and seenResultParams deduplicate the summaries this
+	// package records for its own functions.
+	seenParamStores  map[reflectParamStore]bool
+	seenResultParams map[reflectResultParam]bool
 
 	result pkgCache
 }
@@ -152,6 +170,8 @@ func (ri *reflectInspector) recordReflection(ssaPkg *ssa.Package) {
 	ri.indexChannelPositions(ssaPkg)
 	ri.indexFieldStores(ssaPkg)
 	ri.indexCallSites(ssaPkg)
+	ri.indexParamSummaries()
+	ri.recordParamStores(ssaPkg)
 	for {
 		prev := ri.recordedCount()
 		ri.ignoreReflectedTypes(ssaPkg)
@@ -186,8 +206,12 @@ func (ri *reflectInspector) recordedCount() int {
 // scanPackageInstrs calls visit for every instruction of every function body in
 // the package. A method body is not a package member, so the declared types'
 // value and pointer method sets are scanned too, and a function nested in a body
-// is reached through AnonFuncs rather than through Members.
-func scanPackageInstrs(ssaPkg *ssa.Package, visit func(ssa.Instruction)) {
+// is reached through AnonFuncs rather than through Members. The owning function
+// is passed along because an instruction's own parent cannot be asked for: a
+// dead φ-node whose block has already been cleared can still sit in a block's
+// instruction list, and [ssa.Instruction.Parent] would dereference that nil
+// block.
+func scanPackageInstrs(ssaPkg *ssa.Package, visit func(*ssa.Function, ssa.Instruction)) {
 	var scan func(fn *ssa.Function)
 	scan = func(fn *ssa.Function) {
 		for _, anon := range fn.AnonFuncs {
@@ -195,7 +219,7 @@ func scanPackageInstrs(ssaPkg *ssa.Package, visit func(ssa.Instruction)) {
 		}
 		for _, block := range fn.Blocks {
 			for _, inst := range block.Instrs {
-				visit(inst)
+				visit(fn, inst)
 			}
 		}
 	}
@@ -233,7 +257,7 @@ func (ri *reflectInspector) indexGlobalStores(ssaPkg *ssa.Package) {
 	// A map and a channel are reference types, so a write into a
 	// package-level one never stores to the global's address and would
 	// otherwise be invisible here.
-	scanPackageInstrs(ssaPkg, func(inst ssa.Instruction) {
+	scanPackageInstrs(ssaPkg, func(_ *ssa.Function, inst ssa.Instruction) {
 		switch inst := inst.(type) {
 		case *ssa.Store:
 			if global := globalOfAddr(inst.Addr); global != nil {
@@ -261,7 +285,7 @@ func (ri *reflectInspector) indexFieldStores(ssaPkg *ssa.Package) {
 		return
 	}
 	ri.fieldStores = make(map[fieldStoreKey][]ssa.Value)
-	scanPackageInstrs(ssaPkg, func(inst ssa.Instruction) {
+	scanPackageInstrs(ssaPkg, func(_ *ssa.Function, inst ssa.Instruction) {
 		store, ok := inst.(*ssa.Store)
 		if !ok || !hasInterfaceData(store.Val.Type()) {
 			return
@@ -285,10 +309,14 @@ func (ri *reflectInspector) indexCallSites(ssaPkg *ssa.Package) {
 		return
 	}
 	ri.callSites = make(map[receiverPath][]*ssa.CallCommon)
-	scanPackageInstrs(ssaPkg, func(inst ssa.Instruction) {
+	ri.calleeCallSites = make(map[string][]*ssa.CallCommon)
+	scanPackageInstrs(ssaPkg, func(_ *ssa.Function, inst ssa.Instruction) {
 		call, ok := inst.(ssa.CallInstruction)
 		if !ok {
 			return
+		}
+		if name := staticCallName(call.Common()); name != "" {
+			ri.calleeCallSites[name] = append(ri.calleeCallSites[name], call.Common())
 		}
 		recv := callReceiver(call.Common())
 		if recv == nil {
@@ -297,6 +325,320 @@ func (ri *reflectInspector) indexCallSites(ssaPkg *ssa.Package) {
 		key := receiverPathOf(recv)
 		ri.callSites[key] = append(ri.callSites[key], call.Common())
 	})
+}
+
+// staticCallName returns the name a call is keyed by in the dependency
+// summaries, or the empty string for a call whose implementation is only known
+// dynamically. Such a call names an interface method or a function value,
+// while the summaries key the implementation.
+func staticCallName(call *ssa.CallCommon) string {
+	callee := call.StaticCallee()
+	if callee == nil {
+		return ""
+	}
+	obj, _ := ssaFuncOrigin(callee).Object().(*types.Func)
+	if obj == nil {
+		return ""
+	}
+	name, _ := stripTypeArgs(reflectFuncName(obj))
+	return name
+}
+
+// fieldPosition names one field of one named struct type across packages. The
+// printed type stands in for the type object, which only identifies a field
+// within one package's type check.
+type fieldPosition struct {
+	typ   string
+	field int
+}
+
+// fieldPositionOfAddr names the field an address refers to, or reports false
+// when the address is not a field of a named struct type.
+func fieldPositionOfAddr(addr ssa.Value) (fieldPosition, bool) {
+	field, ok := addr.(*ssa.FieldAddr)
+	if !ok {
+		return fieldPosition{}, false
+	}
+	typ := types.Unalias(field.X.Type())
+	if pointer, ok := typ.Underlying().(*types.Pointer); ok {
+		typ = pointer.Elem()
+	}
+	named, ok := types.Unalias(typ).(*types.Named)
+	if !ok {
+		return fieldPosition{}, false
+	}
+	return fieldPosition{typ: channelContainerName(named), field: field.Field}, true
+}
+
+// globalPositionName names a package-level variable across packages.
+func globalPositionName(global *ssa.Global) string {
+	return global.Pkg.Pkg.Path() + "." + global.Name()
+}
+
+// indexParamSummaries indexes the container stores and pass-through results the
+// merged dependency caches recorded. Reflection here can reach a position whose
+// store happened in another package, and only that package knows which of its
+// parameters it wrote there.
+func (ri *reflectInspector) indexParamSummaries() {
+	if ri.fieldParamStores != nil {
+		return
+	}
+	ri.fieldParamStores = make(map[fieldPosition][]reflectParamStore)
+	ri.globalParamStores = make(map[string][]reflectParamStore)
+	ri.resultParams = make(map[string][]reflectResultParam)
+	for _, store := range ri.result.ReflectParamStores {
+		if store.Global != "" {
+			ri.globalParamStores[store.Global] = append(ri.globalParamStores[store.Global], store)
+			continue
+		}
+		key := fieldPosition{typ: store.Type, field: store.Field}
+		ri.fieldParamStores[key] = append(ri.fieldParamStores[key], store)
+	}
+	for _, result := range ri.result.ReflectResultParams {
+		ri.resultParams[result.Func] = append(ri.resultParams[result.Func], result)
+	}
+}
+
+// recordParamStores records which parameters this package's functions write into
+// their own containers, and which results they return unchanged. The package
+// that reflects on the container or the result is another process, and the
+// concrete type behind a parameter only exists at its call sites, so the fact
+// has to be recorded here, where the parameter and the position are both
+// visible.
+func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
+	if ri.paramStoresDone {
+		return
+	}
+	ri.paramStoresDone = true
+	scanPackageInstrs(ssaPkg, func(fun *ssa.Function, inst ssa.Instruction) {
+		name := declaredFuncName(fun)
+		switch inst := inst.(type) {
+		case *ssa.Store:
+			if name == "" || !hasInterfaceData(inst.Val.Type()) {
+				return
+			}
+			params := ri.paramSources(fun, inst.Val)
+			if len(params) == 0 {
+				return
+			}
+			if field, ok := fieldPositionOfAddr(inst.Addr); ok {
+				for _, param := range params {
+					ri.addParamStore(reflectParamStore{
+						Func: name, Param: param, Type: field.typ, Field: field.field,
+					})
+				}
+				return
+			}
+			if global := globalOfAddr(inst.Addr); global != nil {
+				for _, param := range params {
+					ri.addParamStore(reflectParamStore{
+						Func: name, Param: param, Field: -1, Global: globalPositionName(global),
+					})
+				}
+			}
+		case *ssa.MapUpdate:
+			if name == "" {
+				return
+			}
+			global := globalOfAddr(inst.Map)
+			if global == nil {
+				return
+			}
+			for _, value := range []ssa.Value{inst.Value, inst.Key} {
+				if !hasInterfaceData(value.Type()) {
+					continue
+				}
+				for _, param := range ri.paramSources(fun, value) {
+					ri.addParamStore(reflectParamStore{
+						Func: name, Param: param, Field: -1, Global: globalPositionName(global),
+					})
+				}
+			}
+		case *ssa.Return:
+			if name == "" {
+				return
+			}
+			for i, result := range inst.Results {
+				if !hasInterfaceData(result.Type()) {
+					continue
+				}
+				for _, param := range ri.paramSources(fun, result) {
+					ri.addResultParam(reflectResultParam{Func: name, Param: param, Result: i})
+				}
+			}
+		}
+	})
+}
+
+func (ri *reflectInspector) addParamStore(store reflectParamStore) {
+	if ri.seenParamStores == nil {
+		ri.seenParamStores = make(map[reflectParamStore]bool, len(ri.result.ReflectParamStores))
+		for _, existing := range ri.result.ReflectParamStores {
+			ri.seenParamStores[existing] = true
+		}
+	}
+	if ri.seenParamStores[store] {
+		return
+	}
+	ri.seenParamStores[store] = true
+	ri.result.ReflectParamStores = append(ri.result.ReflectParamStores, store)
+}
+
+func (ri *reflectInspector) addResultParam(result reflectResultParam) {
+	if ri.seenResultParams == nil {
+		ri.seenResultParams = make(map[reflectResultParam]bool, len(ri.result.ReflectResultParams))
+		for _, existing := range ri.result.ReflectResultParams {
+			ri.seenResultParams[existing] = true
+		}
+	}
+	if ri.seenResultParams[result] {
+		return
+	}
+	ri.seenResultParams[result] = true
+	ri.result.ReflectResultParams = append(ri.result.ReflectResultParams, result)
+}
+
+// declaredFuncName returns the name the reflection records key a function by, or
+// the empty string for a function literal, which no caller can name.
+func declaredFuncName(fun *ssa.Function) string {
+	obj, _ := ssaFuncOrigin(fun).Object().(*types.Func)
+	if obj == nil {
+		return ""
+	}
+	name, _ := stripTypeArgs(reflectFuncName(obj))
+	return name
+}
+
+// paramSources returns the declared parameter positions of fun whose argument
+// the value derives from, without recording anything. Only value flow the
+// recorder itself follows is considered: a call other than the append builtin
+// contributes nothing, so an unknown function never turns into a parameter.
+func (ri *reflectInspector) paramSources(fun *ssa.Function, value ssa.Value) []int {
+	found := make(map[int]bool)
+	seen := make(map[ssa.Value]bool)
+	var walk func(ssa.Value)
+	walk = func(value ssa.Value) {
+		if value == nil || seen[value] {
+			return
+		}
+		seen[value] = true
+		switch value := value.(type) {
+		case *ssa.Parameter:
+			if value.Parent() != fun {
+				return
+			}
+			pos := slices.Index(fun.Params, value)
+			// SSA methods carry the receiver and generic functions may carry
+			// synthetic parameters; the summaries use declared positions.
+			pos -= len(fun.Params) - fun.Signature.Params().Len()
+			if pos >= 0 {
+				found[pos] = true
+			}
+		case *ssa.MakeInterface:
+			walk(value.X)
+		case *ssa.ChangeInterface:
+			walk(value.X)
+		case *ssa.ChangeType:
+			walk(value.X)
+		case *ssa.Slice:
+			walk(value.X)
+		case *ssa.UnOp:
+			walk(value.X)
+		case *ssa.Phi:
+			for _, edge := range value.Edges {
+				walk(edge)
+			}
+		case *ssa.Call:
+			// append copies both the slice's elements and the new ones.
+			if builtin, ok := value.Call.Value.(*ssa.Builtin); ok && builtin.Name() == "append" {
+				for _, arg := range value.Call.Args {
+					walk(arg)
+				}
+			}
+		case *ssa.IndexAddr:
+			// A store through the address writes into the container the
+			// address was derived from, as for a slice parameter.
+			if refs := value.Referrers(); refs != nil {
+				for _, ref := range *refs {
+					if store, ok := ref.(*ssa.Store); ok {
+						walk(store.Val)
+					}
+				}
+			}
+		case *ssa.Alloc:
+			if refs := value.Referrers(); refs != nil {
+				for _, ref := range *refs {
+					switch ref := ref.(type) {
+					case *ssa.Store:
+						if ref.Addr == value {
+							walk(ref.Val)
+						}
+					case *ssa.IndexAddr:
+						// An array the value allocates keeps its elements, as
+						// the backing array of a variadic argument does.
+						walk(ref)
+					}
+				}
+			}
+		case *ssa.FreeVar:
+			// A closure reads a captured value through a FreeVar, so the
+			// value the enclosing function bound is the real source.
+			for i, freeVar := range value.Parent().FreeVars {
+				if freeVar != value {
+					continue
+				}
+				for _, bindings := range ri.closureBindings[value.Parent()] {
+					if i < len(bindings) {
+						walk(bindings[i])
+					}
+				}
+				break
+			}
+		}
+	}
+	walk(value)
+	return slices.Sorted(maps.Keys(found))
+}
+
+// markCallArgument marks the argument a call passes to one declared parameter
+// of its callee as reflected.
+func (ri *reflectInspector) markCallArgument(fun *ssa.Function, call *ssa.CallCommon, param int, visited map[ssa.Value]bool) {
+	sig := call.Signature()
+	if sig == nil || param < 0 || param >= sig.Params().Len() {
+		return
+	}
+	argPos := len(call.Args) - sig.Params().Len() + param
+	if argPos < 0 || argPos >= len(call.Args) {
+		return
+	}
+	if reflected := ri.recordArgReflected(fun, call.Args[argPos], visited); reflected != nil {
+		ri.markReflectedParam(reflected.Parent(), reflected)
+	}
+}
+
+// markStoredArgument marks the arguments this package's call sites pass to a
+// parameter which the callee stores into the container position reflection has
+// just reached.
+func (ri *reflectInspector) markStoredArgument(fun *ssa.Function, store reflectParamStore, visited map[ssa.Value]bool) {
+	for _, call := range ri.calleeCallSites[store.Func] {
+		ri.markCallArgument(fun, call, store.Param, visited)
+	}
+}
+
+// recordReturnedParam marks the argument a call passes to a parameter which the
+// callee returns unchanged, so reflection on that result reaches the caller's
+// value.
+func (ri *reflectInspector) recordReturnedParam(fun *ssa.Function, call *ssa.CallCommon, result int, visited map[ssa.Value]bool) {
+	name := staticCallName(call)
+	if name == "" {
+		return
+	}
+	for _, returned := range ri.resultParams[name] {
+		if returned.Result != result {
+			continue
+		}
+		ri.markCallArgument(fun, call, returned.Param, visited)
+	}
 }
 
 // receiverPath names the storage a call receives: a root value and the field
@@ -377,7 +719,7 @@ func (ri *reflectInspector) indexClosureBindings(ssaPkg *ssa.Package) {
 		return
 	}
 	ri.closureBindings = make(map[*ssa.Function][][]ssa.Value)
-	scanPackageInstrs(ssaPkg, func(inst ssa.Instruction) {
+	scanPackageInstrs(ssaPkg, func(_ *ssa.Function, inst ssa.Instruction) {
 		mc, ok := inst.(*ssa.MakeClosure)
 		if !ok {
 			return
@@ -406,7 +748,7 @@ func (ri *reflectInspector) indexChannelPositions(ssaPkg *ssa.Package) {
 		}
 		ri.channelPositions[key] = append(ri.channelPositions[key], value)
 	}
-	scanPackageInstrs(ssaPkg, func(inst ssa.Instruction) {
+	scanPackageInstrs(ssaPkg, func(_ *ssa.Function, inst ssa.Instruction) {
 		switch inst := inst.(type) {
 		case *ssa.Store:
 			// The address names the position, whether the channel is
@@ -1261,6 +1603,9 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 		// A sync.Map is the canonical case: Store and Load are both calls on
 		// the same receiver, and only this package sees what went in.
 		ri.recordContainerStores(fun, callReceiver(&val.Call), visited)
+		// A callee which returns its argument unchanged hands reflection the
+		// type boxed here, even though the callee is another package.
+		ri.recordReturnedParam(fun, &val.Call, 0, visited)
 		// A returned slice can contain the input models after reordering.
 		// Only follow same-typed arguments rather than tainting every input.
 		if _, ok := val.Type().(*types.Slice); ok {
@@ -1293,6 +1638,14 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 				if param := ri.recordArgReflected(fun, stored, visited); param != nil {
 					ri.markReflectedParam(param.Parent(), param)
 				}
+			}
+		}
+		// The store can sit in another package, which recorded the parameter
+		// it wrote here; this package's calls to that function are the only
+		// place the boxed type exists.
+		if pos, ok := fieldPositionOfAddr(val); ok {
+			for _, store := range ri.fieldParamStores[pos] {
+				ri.markStoredArgument(fun, store, visited)
 			}
 		}
 		return ri.recordArgReflected(fun, val.X, visited)
@@ -1357,6 +1710,12 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 				ri.markReflectedParam(param.Parent(), param)
 			}
 		}
+		// The global can be filled by another package, which recorded the
+		// parameter it stored; this package's calls to that function are the
+		// only place the boxed type exists.
+		for _, store := range ri.globalParamStores[globalPositionName(val)] {
+			ri.markStoredArgument(fun, store, visited)
+		}
 	case *ssa.Parameter:
 		// this only finds the parameters who want to be found,
 		// otherwise relatedParam is used for more in depth analysis
@@ -1369,6 +1728,7 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 		// lookup's element stays reachable, as for a single-value call.
 		if tuple, ok := val.Tuple.(*ssa.Call); ok {
 			ri.recordArgReflected(fun, tuple, visited)
+			ri.recordReturnedParam(fun, &tuple.Call, val.Index, visited)
 		}
 		// The values of a range over a map arrive as an Extract of the
 		// iterator's Next instruction, which names no map of its own, so

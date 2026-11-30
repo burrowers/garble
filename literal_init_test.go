@@ -132,11 +132,13 @@ func TestLiteralInitBuildModeCacheIdentity(t *testing.T) {
 
 func TestLiteralInitConstructorCache(t *testing.T) {
 	original := pkgCache{
-		PureConstructors:   map[string]bool{"(example.com/attribute.Key).String": true, "example.com/attribute.StringValue": true},
-		ReflectAPIs:        map[string]map[int]bool{"reflect.TypeOf": {0: true}},
-		ReflectCallEdges:   []reflectCallEdge{{Caller: "wrapper", Callee: "reflect.TypeOf", CallerParam: 1, CalleeParam: 0}},
-		ReflectedObjects:   map[string]bool{"hidden": true},
-		ReflectObjectNames: map[string]string{"hidden": "original"},
+		PureConstructors:    map[string]bool{"(example.com/attribute.Key).String": true, "example.com/attribute.StringValue": true},
+		ReflectAPIs:         map[string]map[int]bool{"reflect.TypeOf": {0: true}},
+		ReflectCallEdges:    []reflectCallEdge{{Caller: "wrapper", Callee: "reflect.TypeOf", CallerParam: 1, CalleeParam: 0}},
+		ReflectParamStores:  []reflectParamStore{{Func: "example.com/store.Put", Param: 0, Field: -1, Global: "example.com/store.Index"}},
+		ReflectResultParams: []reflectResultParam{{Func: "example.com/store.Identity", Param: 0, Result: 0}},
+		ReflectedObjects:    map[string]bool{"hidden": true},
+		ReflectObjectNames:  map[string]string{"hidden": "original"},
 	}
 	data, err := original.MarshalMsg(nil)
 	qt.Assert(t, qt.IsNil(err))
@@ -155,12 +157,17 @@ func TestLiteralInitConstructorCache(t *testing.T) {
 		t.Fatalf("cache lost summaries: %#v", merged)
 	}
 	merged.CopyFrom(pkgCache{
-		PureConstructors: map[string]bool{"another.Constructor": true},
-		ReflectAPIs:      map[string]map[int]bool{"reflect.TypeOf": {1: true}},
-		ReflectCallEdges: original.ReflectCallEdges,
+		PureConstructors:    map[string]bool{"another.Constructor": true},
+		ReflectAPIs:         map[string]map[int]bool{"reflect.TypeOf": {1: true}},
+		ReflectCallEdges:    original.ReflectCallEdges,
+		ReflectParamStores:  append(original.ReflectParamStores, reflectParamStore{Func: "example.com/store.Set", Param: 1, Type: "example.com/store.Box", Field: 0}),
+		ReflectResultParams: original.ReflectResultParams,
 	})
 	if !merged.PureConstructors["another.Constructor"] || !merged.ReflectAPIs["reflect.TypeOf"][0] || !merged.ReflectAPIs["reflect.TypeOf"][1] || len(merged.ReflectCallEdges) != 1 {
 		t.Fatalf("cache merge lost constructor or reflection summaries: %#v", merged)
+	}
+	if len(merged.ReflectParamStores) != 2 || len(merged.ReflectResultParams) != 1 {
+		t.Fatalf("cache merge duplicated or lost parameter summaries: %#v", merged)
 	}
 }
 
