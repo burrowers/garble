@@ -736,8 +736,14 @@ func TestReplaceGoAsmNamesPreservesOtherIdentifiers(t *testing.T) {
 		"asm__size": "obfuscated__size",
 		"wasm_pc":   "obfuscated_pc",
 	}
-	input := "#include \"garbled_asm_ppc64x.h\"\nMOVD $asm__size, R3\nCall wasm_pc_f_loop(SB)\nMOVD $wasm_pc, R4\n"
-	want := "#include \"garbled_asm_ppc64x.h\"\nMOVD $obfuscated__size, R3\nCall wasm_pc_f_loop(SB)\nMOVD $obfuscated_pc, R4\n"
+	input := "#include \"garbled_asm_ppc64x.h\"\nMOVD $asm__size, R3\nCall wasm_pc_f_loop(SB)\nMOVD $wasm_pc, R4\n" +
+		// A quoted operand and a comment are program text, not references to
+		// the go_asm.h constant they spell.
+		"DATA ·msg+0(SB)/12, $\"asm__size...\" // see asm__size above\n" +
+		"DATA ·rune+0(SB)/1, $'a'\n"
+	want := "#include \"garbled_asm_ppc64x.h\"\nMOVD $obfuscated__size, R3\nCall wasm_pc_f_loop(SB)\nMOVD $obfuscated_pc, R4\n" +
+		"DATA ·msg+0(SB)/12, $\"asm__size...\" // see asm__size above\n" +
+		"DATA ·rune+0(SB)/1, $'a'\n"
 	if got := replaceGoAsmNames(input, nameMap); got != want {
 		t.Fatalf("replaceGoAsmNames() = %q, want %q", got, want)
 	}
