@@ -54,6 +54,13 @@ exec garble -seed=0002deadbeef build -o=trashforeign-bin$exe ./trashforeign
 exec ./trashforeign-bin$exe
 stdout 'trash ok 46'
 
+# A constant stored into a location of an unexported foreign named type is
+# converted by the language, so the generated file keeps it untyped instead of
+# converting it to the emulated interface of the type.
+exec garble build -o=stores-bin$exe ./stores
+exec ./stores-bin$exe
+stderr 'store total 22'
+
 -- go.mod --
 module test/main
 
@@ -641,6 +648,67 @@ type Box[T any] struct{ Value T }
 func (b Box[T]) Get() T {
 	return b.Value
 }
+-- stores/main.go --
+package main
+
+import (
+	"os"
+
+	"test/main/stores/other"
+)
+
+// A constant stored into a location whose type is an unexported named type of
+// another package keeps its untyped form: Go converts it to the location's type,
+// while an explicit conversion to the emulated interface of that type is not
+// assignable to it.
+//
+//garble:controlflow flatten_passes=1
+func main() {
+	purse := other.MakePurse()
+	ledger := other.MakeLedger()
+	levels := other.MakeLevels()
+	if len(os.Args) > 1 {
+		purse = other.MakePurse()
+		ledger = other.MakeLedger()
+		levels = other.MakeLevels()
+	}
+	// A struct field, a map key, a map value, a slice element, a lookup index
+	// and a channel send.
+	purse.L = 3
+	ledger[4] = 5
+	levels[0] = 6
+	other.Queue <- 7
+	println("store total", other.PurseTotal(purse)+other.LedgerTotal(ledger)+other.LevelsTotal(levels)+other.QueueTotal())
+}
+-- stores/other/other.go --
+package other
+
+// rank is an unexported named basic type, so a converted file of another
+// package cannot write it.
+type rank int
+
+// Purse carries the type in an exported field.
+type Purse struct{ L rank }
+
+func MakePurse() Purse       { return Purse{} }
+func PurseTotal(p Purse) int { return int(p.L) }
+
+// Ledger carries it as the map key and as the map value.
+type Ledger map[rank]rank
+
+func MakeLedger() Ledger       { return Ledger{} }
+func LedgerTotal(m Ledger) int { return len(m) + int(m[4]) }
+
+// Levels carries it as the slice element type.
+type Levels []rank
+
+func MakeLevels() Levels       { return Levels{0} }
+func LevelsTotal(s Levels) int { return int(s[0]) }
+
+// Queue carries it as the channel element type.
+var Queue = make(chan rank, 1)
+
+func QueueTotal() int { return int(<-Queue) }
 -- main.stderr --
 LittleEndian
 binary.LittleEndian
