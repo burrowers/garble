@@ -42,7 +42,7 @@ show() {
 	echo "> ${@}"
 	if ! time "${@}"; then
 		echo "FAIL"
-		return 1
+		exit_code=1
 	fi
 }
 
@@ -54,34 +54,32 @@ for ((i = 0; i < ${#modules[@]}; i += 2)); do
 	module="${modules[i]}"
 	version="${modules[i + 1]}"
 
-	{
-		# Initialize an empty module, so we can run "go build",
-		# and add the module at the version that we want.
-		# We cache the files between runs and commit them in git,
-		# because each "go get module/...@version" is slow as it has to figure
-		# out where the module lives, even if GOMODCACHE is populated.
-		# Use the custom go.mod file for the rest of the commands via GOFLAGS.
-		# We should delete these cached modfiles with major Go updates,
-		# to recreate their "tidy" version with newer Go toolchains.
-		cached_modfile="${module}"
-		cached_modfile="${CACHED_MODFILES}/${cached_modfile//[^A-Za-z0-9._-]/_}.mod"
-		export GOFLAGS="${BASE_GOFLAGS} -modfile=${cached_modfile}"
+	# Initialize an empty module, so we can run "go build",
+	# and add the module at the version that we want.
+	# We cache the files between runs and commit them in git,
+	# because each "go get module/...@version" is slow as it has to figure
+	# out where the module lives, even if GOMODCACHE is populated.
+	# Use the custom go.mod file for the rest of the commands via GOFLAGS.
+	# We should delete these cached modfiles with major Go updates,
+	# to recreate their "tidy" version with newer Go toolchains.
+	cached_modfile="${module}"
+	cached_modfile="${CACHED_MODFILES}/${cached_modfile//[^A-Za-z0-9._-]/_}.mod"
+	export GOFLAGS="${BASE_GOFLAGS} -modfile=${cached_modfile}"
 
-		if [[ ! -f "${cached_modfile}" ]]; then
-			show go mod init test
-			show go get "${module}/...@${version}"
-		fi
+	if [[ ! -f "${cached_modfile}" ]]; then
+		show go mod init test
+		show go get "${module}/...@${version}"
+	fi
 
-		# Run "go build" first, to ensure the regular Go build works.
-		# Use -trimpath to help reuse the cache with "garble build".
-		show go build -trimpath "${module}/..."
+	# Run "go build" first, to ensure the regular Go build works.
+	# Use -trimpath to help reuse the cache with "garble build".
+	show go build -trimpath "${module}/..."
 
-		# Run the garble build.
-		show garble build "${module}/..."
+	# Run the garble build.
+	show garble build "${module}/..."
 
-		# Also with more options.
-		show garble -tiny build "${module}/..."
-	} || exit_code=1
+	# Also with more options.
+	show garble -tiny build "${module}/..."
 done
 
 exit ${exit_code}
