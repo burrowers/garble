@@ -509,32 +509,95 @@ func (tf *transformer) transformAsm(args []string) ([]string, error) {
 
 // replaceGoAsmNames updates complete go_asm.h constant identifiers without
 // rewriting longer assembly symbol names which happen to share a prefix.
+//
+// Only code can name a constant. cmd/asm writes the bytes of a $"..." string or
+// $'c' rune operand into the object file as program data, and an #include
+// argument names a path, so a name spelled inside a quoted span has to keep its
+// spelling there; rewriting it would change the data and, since the operand's
+// width is fixed, usually fail the assembly. A comment is text for the reader
+// and is copied verbatim as well.
 func replaceGoAsmNames(content string, nameMap map[string]string) string {
 	var out strings.Builder
-	for len(content) > 0 {
-		r, size := utf8.DecodeRuneInString(content)
+	for _, line := range strings.SplitAfter(content, "\n") {
+		if line == "" {
+			continue
+		}
+		body := strings.TrimSuffix(line, "\n")
+		code, comment := body, ""
+		if i := asmCommentStart([]byte(body)); i >= 0 {
+			code, comment = body[:i], body[i:]
+		}
+		out.WriteString(replaceGoAsmNamesInCode(code, nameMap))
+		out.WriteString(comment)
+		if len(body) != len(line) {
+			out.WriteByte('\n')
+		}
+	}
+	return out.String()
+}
+
+// replaceGoAsmNamesInCode rewrites go_asm.h identifiers in the code part of one
+// assembly line, keeping any quoted operand's bytes verbatim.
+func replaceGoAsmNamesInCode(code string, nameMap map[string]string) string {
+	var out strings.Builder
+	out.Grow(len(code))
+	for len(code) > 0 {
+		if end, ok := asmQuotedOperandEnd(code); ok {
+			out.WriteString(code[:end])
+			code = code[end:]
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(code)
 		if !unicode.IsLetter(r) && r != '_' {
-			out.WriteString(content[:size])
-			content = content[size:]
+			out.WriteString(code[:size])
+			code = code[size:]
 			continue
 		}
 		end := size
-		for end < len(content) {
-			r, size = utf8.DecodeRuneInString(content[end:])
+		for end < len(code) {
+			r, size = utf8.DecodeRuneInString(code[end:])
 			if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' {
 				break
 			}
 			end += size
 		}
-		name := content[:end]
+		name := code[:end]
 		if replacement := nameMap[name]; replacement != "" {
 			out.WriteString(replacement)
 		} else {
 			out.WriteString(name)
 		}
-		content = content[end:]
+		code = code[end:]
 	}
 	return out.String()
+}
+
+// asmQuotedOperandEnd reports the index just past a quoted operand which starts
+// code, which is a double-quoted string or a rune operand introduced by $. A
+// single quote is a rune operand only in the second form, so an apostrophe in
+// code is left alone.
+func asmQuotedOperandEnd(code string) (int, bool) {
+	i := 0
+	switch {
+	case code[0] == '"':
+	case code[0] == '$':
+		for i++; i < len(code) && (code[i] == ' ' || code[i] == '	'); i++ {
+		}
+		if i >= len(code) || (code[i] != '"' && code[i] != '\'') {
+			return 0, false
+		}
+	default:
+		return 0, false
+	}
+	quote := code[i]
+	for i++; i < len(code); i++ {
+		if code[i] == '\\' {
+			i++ // an escape cannot close the operand
+		} else if code[i] == quote {
+			return i + 1, true
+		}
+	}
+	return len(code), true // unterminated: keep the remaining bytes verbatim
 }
 
 // saveGoAsmNames saves go_asm.h constant name mappings to the build cache;
