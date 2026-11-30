@@ -142,6 +142,51 @@ func f() {
 	qt.Assert(t, qt.Equals(structAst.Fields.List[0].Names[0].Name, "X"))
 }
 
+func TestWritesExact(t *testing.T) {
+	other := types.NewPackage("example.com/other", "other")
+	newNamed := func(name string, underlying types.Type, scope *types.Scope) *types.Named {
+		obj := types.NewTypeName(token.NoPos, other, name, nil)
+		scope.Insert(obj)
+		return types.NewNamed(obj, underlying, nil)
+	}
+	basicRank := newNamed("rank", types.Typ[types.Int], other.Scope())
+	blob := newNamed("blob", types.NewSlice(types.Typ[types.Uint8]), other.Scope())
+	cell := newNamed("cell", types.NewStruct([]*types.Var{
+		types.NewVar(token.NoPos, other, "N", types.Typ[types.Int]),
+	}, nil), other.Scope())
+	exported := newNamed("Exported", types.NewSlice(basicRank), other.Scope())
+	// A named type declared in a function or block scope is written as its
+	// underlying type, so it is only as exact as that underlying type.
+	localScope := types.NewScope(other.Scope(), token.NoPos, token.NoPos, "func")
+	localSlice := newNamed("local", types.NewSlice(types.Typ[types.Int]), localScope)
+	localRankSlice := newNamed("localRank", types.NewSlice(basicRank), localScope)
+
+	tc := &TypeConverter{resolver: defaultImportNameResolver}
+	for _, test := range []struct {
+		name string
+		typ  types.Type
+		want bool
+	}{
+		{"basic", types.Typ[types.Int], true},
+		{"exported named slice of an unexported element", exported, true},
+		{"slice", types.NewSlice(types.Typ[types.Int]), true},
+		{"array of an unexported basic type", types.NewArray(basicRank, 2), false},
+		{"slice of an unexported basic type", types.NewSlice(basicRank), false},
+		{"unexported named basic type", basicRank, false},
+		{"unexported named slice type", blob, false},
+		{"struct with an unexported field type", types.NewStruct([]*types.Var{
+			types.NewVar(token.NoPos, other, "L", basicRank),
+		}, nil), false},
+		{"unexported named struct of writable fields", cell, false},
+		{"local named slice", localSlice, true},
+		{"local named slice of an unexported element", localRankSlice, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			qt.Assert(t, qt.Equals(tc.writesExact(test.typ), test.want))
+		})
+	}
+}
+
 func TestConvertVar(t *testing.T) {
 	other := types.NewPackage("example.com/other", "other")
 	newNamed := func(name string, underlying types.Type) *types.Named {
