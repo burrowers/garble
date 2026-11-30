@@ -202,6 +202,24 @@ func (tc *TypeConverter) Writable(pkg *types.Package, typ types.Type) bool {
 	})
 }
 
+// writesExact reports whether Convert writes typ, or the underlying type it
+// already writes for a type declared in a local scope, without substituting an
+// emulated interface anywhere inside it. A declaration of an allocation's
+// element type needs exactly this: the emulated interface of an unexported type
+// of another package has no elements and no fields, so a variable declared with
+// it cannot hold the value at all. ConvertVar answers the same question for
+// cross-block variables, where a substitute is usable; an allocation has no
+// substitute, because the emitted variable keeps every operation of the value
+// the allocation stands for.
+func (tc *TypeConverter) writesExact(typ types.Type) bool {
+	if named, ok := types.Unalias(typ).(*types.Named); ok {
+		if obj := named.Obj(); obj.Pkg() != nil && obj.Parent() != obj.Pkg().Scope() {
+			return tc.writesExact(named.Underlying())
+		}
+	}
+	return tc.spellable(typ)
+}
+
 // spellable reports whether Convert writes typ as itself, without substituting
 // an underlying type or an emulated interface anywhere inside it.
 func (tc *TypeConverter) spellable(typ types.Type) bool {
