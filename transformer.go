@@ -589,15 +589,23 @@ func asmQuotedOperandEnd(code string) (int, bool) {
 	default:
 		return 0, false
 	}
+	return asmQuoteEnd(code, i), true
+}
+
+// asmQuoteEnd returns the index just past the quoted span which opens at
+// code[i], or len(code) when the span is unterminated, in which case the caller
+// keeps the remaining bytes verbatim. A backslash escapes the byte after it, so
+// it cannot close the span.
+func asmQuoteEnd[T string | []byte](code T, i int) int {
 	quote := code[i]
 	for i++; i < len(code); i++ {
 		if code[i] == '\\' {
-			i++ // an escape cannot close the operand
+			i++ // an escape cannot close the span
 		} else if code[i] == quote {
-			return i + 1, true
+			return i + 1
 		}
 	}
-	return len(code), true // unterminated: keep the remaining bytes verbatim
+	return len(code)
 }
 
 // saveGoAsmNames saves go_asm.h constant name mappings to the build cache;
@@ -759,38 +767,18 @@ func asmNameDot(line []byte) int {
 			return i
 		}
 		if r == '"' {
-			// A double-quoted span is data in every position; an escape
-			// cannot close it.
-			j := i + size
-			for ; j < len(line); j++ {
-				if line[j] == '\\' {
-					j++
-				} else if line[j] == '"' {
-					j++
-					break
-				}
-			}
-			i = j
+			// A double-quoted span is data in every position.
+			i = asmQuoteEnd(line, i)
 			continue
 		}
 		if r == '$' {
-			// Literal operands are spelled $"text" or $'c'; an escape cannot
-			// close one.
+			// Literal operands are spelled $"text" or $'c'.
 			j := i + size
-			for j < len(line) && (line[j] == ' ' || line[j] == '\t') {
+			for j < len(line) && (line[j] == ' ' || line[j] == '	') {
 				j++
 			}
 			if j < len(line) && (line[j] == '"' || line[j] == '\'') {
-				quote := line[j]
-				for j++; j < len(line); j++ {
-					if line[j] == '\\' {
-						j++
-					} else if line[j] == quote {
-						j++
-						break
-					}
-				}
-				i = j
+				i = asmQuoteEnd(line, j)
 				continue
 			}
 		}
@@ -822,14 +810,7 @@ func asmCommentStart(line []byte) int {
 				i++
 				continue
 			}
-			for i++; i < len(line); i++ {
-				if line[i] == '\\' {
-					i++ // an escape cannot close the literal
-				} else if line[i] == c {
-					i++
-					break
-				}
-			}
+			i = asmQuoteEnd(line, i)
 			continue
 		case '/':
 			if i+1 < len(line) && line[i+1] == '/' {
