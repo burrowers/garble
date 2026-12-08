@@ -687,6 +687,23 @@ func (ri *reflectInspector) checkFunction(fun *ssa.Function) {
 					}
 					ri.recordArgReflected(fun, result, make(map[ssa.Value]bool))
 				}
+			case *ssa.Panic:
+				// A panic value is the other way an interface-typed value
+				// crosses a function boundary: recover() hands it to a caller
+				// which need not be in this package, and the boxed type only
+				// exists in the panicking package. When the value is only a
+				// parameter here, the concrete type is boxed at the call
+				// sites, so mark the parameter for them to record.
+				//
+				// A zero *ssa.Panic carries no operand: ssa2ast.MarkerInstr
+				// uses one as a trash-block marker, and this analysis runs on
+				// the control-flow pass's SSA too.
+				if inst.X != nil && hasInterfaceData(inst.X.Type()) {
+					param := ri.recordArgReflected(fun, inst.X, make(map[ssa.Value]bool))
+					if param != nil {
+						ri.markReflectedParam(param.Parent(), param)
+					}
+				}
 			case *ssa.Store:
 				obj := typeToObj(inst.Addr.Type())
 				if obj != nil && ri.usedForReflect(obj) {
