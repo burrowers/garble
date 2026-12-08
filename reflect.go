@@ -1735,7 +1735,7 @@ func hasInterfaceDataImpl(t types.Type, seen map[types.Type]bool) bool {
 //
 // Named types and fields reachable via reflection are recorded.
 // Foreign named types use the declaring package's hash salt, while fields use
-// [hashWithStruct], which is consistent across packages.
+// [obfuscatedFieldName], whose result is consistent across packages.
 func (ri *reflectInspector) recursivelyRecordUsedForReflect(t types.Type) {
 	ri.recursivelyRecordUsedForReflectImpl(t, make(map[types.Type]bool))
 }
@@ -1909,7 +1909,7 @@ func (ri *reflectInspector) obfuscatedObjectName(obj types.Object, parent *types
 	}
 
 	if v, ok := obj.(*types.Var); ok && parent != nil {
-		return hashWithStruct(parent, v)
+		return obfuscatedFieldName(ri.lpkg, parent, v)
 	}
 	if fn, ok := obj.(*types.Func); ok && fn.Signature().Recv() != nil && fn.Exported() {
 		return obfuscatedMethodName(fn.Name())

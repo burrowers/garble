@@ -729,6 +729,9 @@ func main() {
 	checkMapAndChanAny()
 	checkChanTransportAny()
 	checkProducerAny()
+
+	// A field of the same name hides a method promoted from an embedded type.
+	checkHiddenMethods()
 }
 
 func rangeFuncSequence(yield func(int) bool) {
@@ -2060,6 +2063,56 @@ type Inspector struct{}
 func (Inspector) Merge(a, b any) { _ = reflect.TypeOf(a) }
 
 var _ ormapi.Merger = Inspector{}
+-- hiddenmethod.go --
+package main
+
+import (
+	"fmt"
+	"reflect"
+)
+
+// A field whose name equals a promoted method's name keeps that method out of
+// the method set: the field is at depth zero and wins the selector. Obfuscation
+// has to preserve that, so such a field is named like the method it hides
+// rather than with the struct's hash.
+type hiddenInner struct{}
+
+func (hiddenInner) HiddenMethod() string         { return "inner" }
+func (*hiddenInner) HiddenPointerMethod() string { return "ptr" }
+
+type hidesPromoted struct {
+	hiddenInner
+	HiddenMethod        struct{}
+	HiddenPointerMethod struct{}
+}
+
+// keepsPromoted is the control: without the fields, both methods are promoted.
+type keepsPromoted struct {
+	hiddenInner
+}
+
+func checkHiddenMethods() {
+	for _, check := range []struct {
+		label string
+		typ   reflect.Type
+	}{
+		{"hides promoted value", reflect.TypeOf(hidesPromoted{})},
+		{"hides promoted pointer", reflect.TypeOf(&hidesPromoted{})},
+		{"keeps promoted value", reflect.TypeOf(keepsPromoted{})},
+		{"keeps promoted pointer", reflect.TypeOf(&keepsPromoted{})},
+	} {
+		var names []string
+		for i := 0; i < check.typ.NumMethod(); i++ {
+			names = append(names, check.typ.Method(i).Name)
+		}
+		fmt.Printf("%s: %d %v\n", check.label, check.typ.NumMethod(), names)
+	}
+	var v any = hidesPromoted{}
+	_, ok := v.(interface{ HiddenMethod() string })
+	fmt.Println("hides promoted interface:", ok)
+	fmt.Println("hidden field name:", reflect.TypeOf(hidesPromoted{}).Field(1).Name)
+}
+
 -- main.stdout --
 M called
 ok MakeFunc
@@ -2158,6 +2211,12 @@ method global any: {"MethodGlobalAlpha":"a","MethodGlobalBeta":1} <nil> true "a"
 method global map any: {"MethodGlobalMapAlpha":"b","MethodGlobalMapBeta":2} <nil> true "b"
 func global param any: {"FuncGlobalParamAlpha":"c","FuncGlobalParamBeta":3} <nil> true "c"
 method global param any: {"MethodGlobalParamAlpha":"d","MethodGlobalParamBeta":4} <nil> true "d"
+hides promoted value: 0 []
+hides promoted pointer: 0 []
+keeps promoted value: 1 [HiddenMethod]
+keeps promoted pointer: 2 [HiddenMethod HiddenPointerMethod]
+hides promoted interface: false
+hidden field name: HiddenMethod
 range defer 2
 range defer 1
 range defer 0

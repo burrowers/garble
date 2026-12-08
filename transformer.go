@@ -630,7 +630,7 @@ func (tf *transformer) saveGoAsmNames() error {
 		obfTypeName := hashWithPackage(tf.curPkg, name)
 		nameMap[name+"__size"] = obfTypeName + "__size"
 		for field := range strct.Fields() {
-			obfFieldName := hashWithStruct(strct, field)
+			obfFieldName := obfuscatedFieldName(tf.curPkg, strct, field)
 			if field.Embedded() {
 				// go_asm.h names an embedded field's offset constant after the
 				// type it embeds, not after the field object, so the constant
@@ -1873,6 +1873,70 @@ func (tf *transformer) useAllImports(file *ast.File) {
 	}
 }
 
+func hasEmbeddedField(strct *types.Struct) bool {
+	for i := range strct.NumFields() {
+		if strct.Field(i).Embedded() {
+			return true
+		}
+	}
+	return false
+}
+
+// promotedHidingMethod returns the method which a field named name hides in
+// strct, or nil when no method of that name is promoted.
+//
+// Go drops a promoted method from a type's method set when a field of the same
+// name is declared at a shallower depth. Renaming the field with the struct
+// hash would make the two spellings differ, so the field would stop hiding the
+// method and the method set would grow. The lookup therefore uses a copy of the
+// struct without that field: the hiding field sits at depth zero, so the copy
+// resolves the method exactly as a selector would without it.
+func promotedHidingMethod(strct *types.Struct, name string, pkg *types.Package) *types.Func {
+	fields := make([]*types.Var, 0, strct.NumFields())
+	tags := make([]string, 0, strct.NumFields())
+	for i := range strct.NumFields() {
+		field := strct.Field(i)
+		if field.Name() == name {
+			continue
+		}
+		fields = append(fields, field)
+		tags = append(tags, strct.Tag(i))
+	}
+	// The pointer form resolves methods with a pointer receiver promoted from an
+	// embedded value as well, and the field's hiding covers both method sets.
+	obj, _, _ := types.LookupFieldOrMethod(types.NewPointer(types.NewStruct(fields, tags)), true, pkg, name)
+	fn, _ := obj.(*types.Func)
+	return fn
+}
+
+// obfuscatedFieldName returns the obfuscated name of a struct field.
+//
+// A field whose name hides a promoted method has to keep hiding it, so it takes
+// the method's obfuscated name: the global spelling for an exported method, the
+// declaring package's salt for an unexported one from the field's own package,
+// and the plain name for a method from a package which is not obfuscated. A
+// field of the same name in another package cannot be a hiding candidate,
+// because unexported identifiers are package-scoped. Every other field keeps the
+// struct-shape hash, which is what keeps one struct converted to another across
+// packages hashing its fields identically.
+//
+// An embedded field is named after the type it embeds rather than by this
+// function, because reusing the type name is what keeps embedding working; a
+// type name which hides a promoted method therefore stays unfixed here.
+func obfuscatedFieldName(from *listedPackage, strct *types.Struct, field *types.Var) string {
+	// Only an embedded field can promote a method, and most structs have none.
+	if !field.Embedded() && hasEmbeddedField(strct) {
+		if fn := promotedHidingMethod(strct, field.Name(), field.Pkg()); fn != nil {
+			lpkg, err := listPackage(from, fn.Pkg().Path())
+			if err != nil {
+				panic(err)
+			}
+			return methodName(lpkg, fn.Name())
+		}
+	}
+	return hashWithStruct(strct, field)
+}
+
 // obfuscatedObjectName returns obj's obfuscated name and whether it is obfuscated
 // at all. It is the single source of truth for garble's name obfuscation, used by
 // transformGoFile to rewrite identifiers and by "garble map" to report names.
@@ -1932,7 +1996,7 @@ func (tf *transformer) obfuscatedObjectName(obj types.Object) (string, bool) {
 			if strct == nil {
 				panic("could not find struct for field " + name)
 			}
-			newName := hashWithStruct(strct, originObj)
+			newName := obfuscatedFieldName(tf.curPkg, strct, originObj)
 			if flagDebug { // TODO(mvdan): remove once https://go.dev/issue/53465 if fixed
 				log.Printf("%s %q hashed with struct fields to %q", debugName, name, newName)
 			}
