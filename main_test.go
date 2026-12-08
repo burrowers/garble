@@ -735,23 +735,63 @@ func TestAsmIncludeOperand(t *testing.T) {
 	tests := []struct {
 		line string
 		want string
+		rest string
 		ok   bool
 	}{
-		{`#include "foo.h"`, ` "foo.h"`, true},
-		{`# include "foo.h"`, ` "foo.h"`, true},
-		{`#  include "foo.h"`, ` "foo.h"`, true},
-		{"#\tinclude \"foo.h\"", " \"foo.h\"", true},
-		{`#include"foo.h"`, `"foo.h"`, true},
-		{`#include_next "foo.h"`, "", false},
-		{`#includedir "foo.h"`, "", false},
-		{`#define foo "bar.h"`, "", false},
-		{`MOVD $x, R3`, "", false},
+		{`#include "foo.h"`, `"foo.h"`, "", true},
+		{`# include "foo.h"`, `"foo.h"`, "", true},
+		{`#  include "foo.h"`, `"foo.h"`, "", true},
+		{"#	include \"foo.h\"", `"foo.h"`, "", true},
+		{`#include"foo.h"`, `"foo.h"`, "", true},
+		{`#include "foo.h" // why`, `"foo.h"`, " // why", true},
+		{`#include_next "foo.h"`, "", "", false},
+		{`#includedir "foo.h"`, "", "", false},
+		{`#define foo "bar.h"`, "", "", false},
+		{`#include`, "", "", false},
+		{`#include foo.h`, "", "", false},
+		{`MOVD $x, R3`, "", "", false},
 	}
 	for _, test := range tests {
-		got, ok := asmIncludeOperand(test.line)
-		if got != test.want || ok != test.ok {
-			t.Errorf("asmIncludeOperand(%q) = %q, %v; want %q, %v", test.line, got, ok, test.want, test.ok)
+		got, rest, ok := asmIncludeOperand(test.line)
+		if got != test.want || rest != test.rest || ok != test.ok {
+			t.Errorf("asmIncludeOperand(%q) = %q, %q, %v; want %q, %q, %v",
+				test.line, got, rest, ok, test.want, test.rest, test.ok)
 		}
+	}
+}
+
+func TestAsmLineState(t *testing.T) {
+	tests := []struct {
+		name  string
+		lines []string
+		want  []string // the operand of the include on each line, or ""
+	}{
+		{"leading space", []string{` #include "a.h"`}, []string{`"a.h"`}},
+		{"leading tab", []string{"	#include \"a.h\""}, []string{`"a.h"`}},
+		{"leading spaces", []string{"  	 #include \"a.h\""}, []string{`"a.h"`}},
+		{"block comment", []string{`/* note */ #include "a.h"`}, []string{`"a.h"`}},
+		{"block comment then tab", []string{"/* note */	#include \"a.h\""}, []string{`"a.h"`}},
+		{"// inside a block comment", []string{`/* see http://a.com */ #include "a.h"`}, []string{`"a.h"`}},
+		{"block comment opened on an earlier line", []string{`/* note`, `   more */ #include "a.h"`}, []string{"", `"a.h"`}},
+		{"block comment opened after code", []string{`TEXT ·f(SB) /* note`, ` */ #include "a.h"`}, []string{"", ""}},
+		{"closed block comment after code", []string{`DATA ·m+0(SB)/8, $12 /* a // b */`, ` #include "a.h"`}, []string{"", `"a.h"`}},
+		{"whole-line comment", []string{`//#include "a.h"`}, []string{""}},
+		{"comment after code", []string{`TEXT ·f(SB),$0-8 // #include "a.h"`}, []string{""}},
+		{"/* inside a string operand", []string{`DATA ·m+0(SB)/8, $"/*"`, ` #include "a.h"`}, []string{"", `"a.h"`}},
+		{"not an include directive", []string{`#define X 1`, ` #include "a.h"`}, []string{"", `"a.h"`}},
+		{"hash after code", []string{`TEXT ·f(SB) #include "a.h"`}, []string{""}},
+		{"second directive on one line", []string{`#include "a.h" #include "b.h"`}, []string{`"a.h"`}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var state asmLineState
+			for i, line := range test.lines {
+				_, operand, _, ok := state.include(line)
+				if ok != (test.want[i] != "") || operand != test.want[i] {
+					t.Errorf("line %d %q: operand %q, %v; want %q", i, line, operand, ok, test.want[i])
+				}
+			}
+		})
 	}
 }
 
