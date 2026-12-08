@@ -48,12 +48,8 @@ func CallExpr(fun ast.Expr, args ...ast.Expr) *ast.CallExpr {
 func LambdaCall(params *ast.FieldList, resultType ast.Expr, block *ast.BlockStmt, args []ast.Expr) *ast.CallExpr {
 	funcLit := &ast.FuncLit{
 		Type: &ast.FuncType{
-			Params: params,
-			Results: &ast.FieldList{
-				List: []*ast.Field{
-					{Type: resultType},
-				},
-			},
+			Params:  params,
+			Results: &ast.FieldList{List: []*ast.Field{Field(resultType)}},
 		},
 		Body: block,
 	}
@@ -80,12 +76,7 @@ func ExprStmt(expr ast.Expr) *ast.ExprStmt {
 // DataToByteSlice turns a byte slice like []byte{1, 2, 3} into an AST
 // expression
 func DataToByteSlice(data []byte) *ast.CallExpr {
-	return &ast.CallExpr{
-		Fun: &ast.ArrayType{
-			Elt: &ast.Ident{Name: "byte"},
-		},
-		Args: []ast.Expr{StringLit(string(data))},
-	}
+	return CallExpr(ByteSliceType(), StringLit(string(data)))
 }
 
 // DataToArray turns a byte slice like []byte{1, 2, 3} into an AST
@@ -95,14 +86,7 @@ func DataToArray(data []byte) *ast.CompositeLit {
 	for i, b := range data {
 		elts[i] = IntLit(int(b))
 	}
-
-	return &ast.CompositeLit{
-		Type: &ast.ArrayType{
-			Len: IntLit(len(data)),
-			Elt: ast.NewIdent("byte"),
-		},
-		Elts: elts,
-	}
+	return &ast.CompositeLit{Type: ByteArrayType(int64(len(data))), Elts: elts}
 }
 
 // SelectExpr "x.sel"
