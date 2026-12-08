@@ -588,8 +588,11 @@ func main() {
 	fmt.Printf("%v\n", emb)
 	printfWithoutPackage("%#v\n", emb.With)
 
-	// TODO: don't obfuscate the embedded field name here
-	// printfWithoutPackage("%#v\n", importedpkg.ReflectEmbeddingAlias{})
+	// The same embedded alias lives in another package, whose record is resolved
+	// through the shared package cache.
+	aliasType := reflect.TypeOf(importedpkg.ReflectEmbeddingAlias{})
+	aliasField, ok := aliasType.FieldByName("ReflectEmbeddedAlias")
+	fmt.Println("foreign embedded alias:", aliasField.Name, ok)
 
 	indirectReflection(IndirectReflection{})
 	fmt.Println(FmtType{})
@@ -732,6 +735,9 @@ func main() {
 
 	// A field of the same name hides a method promoted from an embedded type.
 	checkHiddenMethods()
+
+	// An embedded field is named after the type or alias it embeds.
+	checkEmbeddedRecords()
 }
 
 func rangeFuncSequence(yield func(int) bool) {
@@ -2113,6 +2119,55 @@ func checkHiddenMethods() {
 	fmt.Println("hidden field name:", reflect.TypeOf(hidesPromoted{}).Field(1).Name)
 }
 
+-- embeddedrecord.go --
+package main
+
+import (
+	"fmt"
+	"reflect"
+	"time"
+)
+
+// An embedded field has no name of its own: its declaration and every selector
+// spell the type or alias it embeds, so the reflection record for the field has
+// to be that type's name. A struct-shape hash names a field which the compiled
+// source never declares, and for an alias nothing else restores the name.
+type embeddedNamedRecord struct{ NamedRecordField int }
+
+type embeddedAliasRecord = embeddedNamedRecord
+
+type embeddedGenericRecord[T any] struct{ GenericRecordField T }
+
+// An alias declared here keeps its own obfuscated name even though the type it
+// aliases belongs to a package Garble does not obfuscate.
+type embeddedStdAliasRecord = time.Time
+
+type embeddedPtrRecord struct{ PtrRecordField bool }
+
+type reflectsEmbeddedRecords struct {
+	embeddedNamedRecord // control: a named type's own record restores this
+	embeddedAliasRecord
+	embeddedGenericRecord[int]
+	embeddedStdAliasRecord
+	*embeddedPtrRecord
+}
+
+var _ = reflect.TypeOf(reflectsEmbeddedRecords{})
+
+func checkEmbeddedRecords() {
+	typ := reflect.TypeOf(reflectsEmbeddedRecords{})
+	for _, name := range []string{
+		"embeddedNamedRecord",
+		"embeddedAliasRecord",
+		"embeddedGenericRecord",
+		"embeddedStdAliasRecord",
+		"embeddedPtrRecord",
+	} {
+		field, ok := typ.FieldByName(name)
+		fmt.Printf("embedded record %s: %t %q\n", name, ok, field.Name)
+	}
+}
+
 -- main.stdout --
 M called
 ok MakeFunc
@@ -2164,6 +2219,7 @@ SiblingField:"sibling"
 wrapper: wrapped true
 {{indirect-with 3} {indirect-without 4} { 0}}
 IndirectNamedWithReflect{IndirectUnobfuscated:"indirect-with", DuplicateFieldName:3}
+foreign embedded alias: ReflectEmbeddedAlias true
 ReflectionField
 {0}
 VariadicReflection{ReflectionField:"variadic"}
@@ -2217,6 +2273,11 @@ keeps promoted value: 1 [HiddenMethod]
 keeps promoted pointer: 2 [HiddenMethod HiddenPointerMethod]
 hides promoted interface: false
 hidden field name: HiddenMethod
+embedded record embeddedNamedRecord: true "embeddedNamedRecord"
+embedded record embeddedAliasRecord: true "embeddedAliasRecord"
+embedded record embeddedGenericRecord: true "embeddedGenericRecord"
+embedded record embeddedStdAliasRecord: true "embeddedStdAliasRecord"
+embedded record embeddedPtrRecord: true "embeddedPtrRecord"
 range defer 2
 range defer 1
 range defer 0

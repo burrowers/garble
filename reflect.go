@@ -1895,6 +1895,16 @@ func (ri *reflectInspector) recordGenericMethodNames(t types.Type, seen map[type
 	}
 }
 
+// embeddedFieldTypeName returns the type declaration an embedded field is named
+// after, including the pointer and alias forms, or nil for a field which has a
+// name of its own.
+func embeddedFieldTypeName(field *types.Var) *types.TypeName {
+	if !field.Embedded() {
+		return nil
+	}
+	return namedType(field.Type())
+}
+
 // obfuscatedObjectName returns the obfuscated name of a types.Object,
 // parent is needed to correctly get the obfuscated name of struct fields
 func (ri *reflectInspector) obfuscatedObjectName(obj types.Object, parent *types.Struct) string {
@@ -1909,7 +1919,19 @@ func (ri *reflectInspector) obfuscatedObjectName(obj types.Object, parent *types
 	}
 
 	if v, ok := obj.(*types.Var); ok && parent != nil {
-		return obfuscatedFieldName(ri.lpkg, parent, v)
+		// A struct field's obfuscated name is the name the declaration emits.
+		// An embedded field is spelled after the type or alias it embeds, both in
+		// its declaration and in every selector, so its name is that type's; a
+		// struct-shape hash would name a field which the compiled source does not
+		// declare.
+		if tname := embeddedFieldTypeName(v); tname == nil {
+			return obfuscatedFieldName(ri.lpkg, parent, v)
+		} else {
+			obj, pkg = tname, tname.Pkg()
+			if pkg == nil {
+				return ""
+			}
+		}
 	}
 	if fn, ok := obj.(*types.Func); ok && fn.Signature().Recv() != nil && fn.Exported() {
 		return obfuscatedMethodName(fn.Name())
