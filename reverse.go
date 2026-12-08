@@ -270,7 +270,7 @@ func newReverser() (*strings.Replacer, map[string]string, error) {
 						if strct == nil {
 							panic("could not find struct for field " + name.Name)
 						}
-						replaces = append(replaces, hashWithStruct(strct, originObj), name.Name)
+						replaces = append(replaces, obfuscatedFieldName(tf.curPkg, strct, originObj), name.Name)
 					}
 
 				case *ast.CallExpr:
