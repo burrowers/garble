@@ -2117,6 +2117,68 @@ func checkHiddenMethods() {
 	_, ok := v.(interface{ HiddenMethod() string })
 	fmt.Println("hides promoted interface:", ok)
 	fmt.Println("hidden field name:", reflect.TypeOf(hidesPromoted{}).Field(1).Name)
+	checkEmbeddedHiddenMethods()
+}
+
+// An embedded field is named after the type it embeds, and that name is what
+// hides a promoted method. The field cannot take the method's spelling on its
+// own, so it is spelled as an alias of the embedded type named after the method.
+type HiddenMethod struct{}
+
+type hidesThroughEmbedded struct {
+	hiddenInner
+	HiddenMethod
+}
+
+// A type carrying a method named after itself hides that method when it is
+// embedded: the field's name and the method's name coincide again, and here the
+// method is only promoted through the hiding field itself.
+type SelfNamed struct{}
+
+func (SelfNamed) SelfNamed() string { return "self" }
+
+type hidesOwnMethod struct {
+	SelfNamed
+}
+
+// An embedded interface is named after its type as well, so the field hides the
+// interface's method of the same name.
+type SelfIface interface{ SelfIface() string }
+
+type hidesIfaceMethod struct{ SelfIface }
+
+func checkEmbeddedHiddenMethods() {
+	for _, check := range []struct {
+		label string
+		typ   reflect.Type
+	}{
+		{"hides through embedded value", reflect.TypeOf(hidesThroughEmbedded{})},
+		{"hides through embedded pointer", reflect.TypeOf(&hidesThroughEmbedded{})},
+		{"hides own method value", reflect.TypeOf(hidesOwnMethod{})},
+		{"hides own method pointer", reflect.TypeOf(&hidesOwnMethod{})},
+		{"hides interface method", reflect.TypeOf(hidesIfaceMethod{})},
+		{"hides interface method pointer", reflect.TypeOf(&hidesIfaceMethod{})},
+		{"keeps own method", reflect.TypeOf(SelfNamed{})},
+		{"keeps interface method", reflect.TypeOf((*SelfIface)(nil)).Elem()},
+	} {
+		var names []string
+		for i := 0; i < check.typ.NumMethod(); i++ {
+			names = append(names, check.typ.Method(i).Name)
+		}
+		fmt.Printf("%s: %d %v\n", check.label, check.typ.NumMethod(), names)
+	}
+	var embedded any = hidesThroughEmbedded{}
+	_, embeddedOK := embedded.(interface{ HiddenMethod() string })
+	fmt.Println("hides through embedded interface:", embeddedOK)
+	var own any = hidesOwnMethod{}
+	_, ownOK := own.(interface{ SelfNamed() string })
+	fmt.Println("hides own method interface:", ownOK)
+	var iface any = hidesIfaceMethod{}
+	_, ifaceOK := iface.(interface{ SelfIface() string })
+	fmt.Println("hides interface method assertion:", ifaceOK)
+	fmt.Println("embedded field name:", reflect.TypeOf(hidesThroughEmbedded{}).Field(1).Name)
+	fmt.Println("own method field name:", reflect.TypeOf(hidesOwnMethod{}).Field(0).Name)
+	fmt.Println("interface field name:", reflect.TypeOf(hidesIfaceMethod{}).Field(0).Name)
 }
 
 -- embeddedrecord.go --
@@ -2273,6 +2335,20 @@ keeps promoted value: 1 [HiddenMethod]
 keeps promoted pointer: 2 [HiddenMethod HiddenPointerMethod]
 hides promoted interface: false
 hidden field name: HiddenMethod
+hides through embedded value: 0 []
+hides through embedded pointer: 1 [HiddenPointerMethod]
+hides own method value: 0 []
+hides own method pointer: 0 []
+hides interface method: 0 []
+hides interface method pointer: 0 []
+keeps own method: 1 [SelfNamed]
+keeps interface method: 1 [SelfIface]
+hides through embedded interface: false
+hides own method interface: false
+hides interface method assertion: false
+embedded field name: HiddenMethod
+own method field name: SelfNamed
+interface field name: SelfIface
 embedded record embeddedNamedRecord: true "embeddedNamedRecord"
 embedded record embeddedAliasRecord: true "embeddedAliasRecord"
 embedded record embeddedGenericRecord: true "embeddedGenericRecord"
