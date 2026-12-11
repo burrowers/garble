@@ -103,6 +103,18 @@ var nameData [16]byte
 var commentData [12]byte
 var commentDataHeader [12]byte
 
+// quotedCommentData is defined below a block comment whose text holds an
+// unpaired double quote, and quotedCommentCalls counts the calls which such a
+// comment precedes. A block comment is not code, so neither the data symbol
+// nor the calls after it may be left with their plaintext names.
+var quotedCommentData [8]byte
+var quotedCommentCalls int
+
+func quotedCommentCall()
+func quotedCommentSize() int64
+
+func noteQuotedComment() { quotedCommentCalls++ }
+
 const asmZero = 0
 
 var asmLiteral = "an assembly-only string global"
@@ -177,7 +189,9 @@ func main() {
 	println(goData[2])
 	println(dupValues())
 	println(blockOffset())
-	fmt.Fprintf(os.Stderr, "dot=%x header=%x rune=%x comment=%s commentHeader=%s macro=%x macroHeader=%x name=%s\n", dotData, dotDataHeader, dotRune, commentData, commentDataHeader, dotMacro, dotMacroHeader, nameData)
+	quotedCommentCall()
+	println(quotedCommentCalls, quotedCommentSize())
+	fmt.Fprintf(os.Stderr, "dot=%x header=%x rune=%x comment=%s commentHeader=%s macro=%x macroHeader=%x name=%s quoted=%s\n", dotData, dotDataHeader, dotRune, commentData, commentDataHeader, dotMacro, dotMacroHeader, nameData, quotedCommentData)
 }
 
 -- garble_main_amd64.s --
@@ -312,6 +326,26 @@ TEXT ·blockOffset(SB), $0-8
 	MOVQ AX, ret+0(FP)
 	RET
 
+// A block comment is not code: an unpaired quote or a $' rune opener in its
+// text does not open a span, so the names which follow the comment on the same
+// line still have to be rewritten. The last call keeps the comment behind the
+// symbol, where the name is found before any question about the comment.
+TEXT ·quotedCommentCall(SB), $0-0
+	/* 6" */ CALL ·noteQuotedComment(SB)
+	/* $' */ CALL ·noteQuotedComment(SB)
+	CALL ·noteQuotedComment(SB) /* 6" */
+	RET
+
+TEXT ·quotedCommentSize(SB), $0-8
+	/* 6" */ MOVQ $Args__size, AX
+	MOVQ AX, ret+0(FP)
+	RET
+
+// The same comment before a data symbol: the symbol has to be renamed like any
+// other, or its plaintext definition collides with the Go variable's.
+GLOBL ·quotedCommentData(SB), RODATA|NOPTR, $8
+/* 6" */ DATA ·quotedCommentData+0(SB)/8, $"abcdefgh"
+
 -- nested_amd64.h --
 // This header names a go_asm.h constant and a package symbol from a header it
 // includes, so both have to be rewritten in the copy the assembler reads.
@@ -443,7 +477,8 @@ TEXT ·asmDecl(SB), $0-24
 10
 11
 40
-dot=2e6162636465666768696a6b6c6d0000 header=2e6162636465666768696a6b6c6d0000 rune=2e00 comment=http://a.com commentHeader=http://b.com macro=2e6162636465666768696a6b6c6d0000 macroHeader=2e6162636465666768696a6b6c6d0000 name=Args__size::data
+3 24
+dot=2e6162636465666768696a6b6c6d0000 header=2e6162636465666768696a6b6c6d0000 rune=2e00 comment=http://a.com commentHeader=http://b.com macro=2e6162636465666768696a6b6c6d0000 macroHeader=2e6162636465666768696a6b6c6d0000 name=Args__size::data quoted=abcdefgh
 -- overlay.json --
 {"Replace":{"imported/imported_amd64.s":"imported/backing.txt"}}
 -- empty-reverse.txt --
