@@ -357,6 +357,11 @@ type namedByteArray [12]byte
 type namedByteSlice []byte
 type namedRuneSlice []rune
 
+// A defined rune element type keeps a string conversion legal; the conversion
+// must decode to the same runes with plain Go's exact capacity.
+type definedRuneElem rune
+type definedRuneElemSlice []definedRuneElem
+
 type namedStringType string
 
 // A named string conversion still yields a constant, so the positions which
@@ -517,6 +522,7 @@ func typeParamCheck() {
 
 var namedPayload = namedByteSlice("a named literal payload large enough to trigger decoding, including \x00 and \xff")
 var namedRunes = namedRuneSlice("é界ΩabcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+var definedRuneElemConv = definedRuneElemSlice("é界Ωruneelemconv")
 
 // An element type of a byte literal may be spelled as uint8 or through an alias
 // of byte. Both name the same type the compiler uses for []byte, so these are the
@@ -621,6 +627,12 @@ func typeParamRuneLiteral[S ~[]rune]() S {
 	return S{'r', 'u', 'n', 'e', 'l', 'i', 't', 'e'}
 }
 
+// A decoded constant keeps the rune count as its capacity, as plain Go does
+// for the constant conversion this function performs.
+func typeParamRuneConv[S ~[]rune]() S {
+	return S("héllo wörld ünïcode")
+}
+
 func typeParamDefinedByteLiteral[S ~[]typeParamByte]() S {
 	return S{1, 2, 3, 4, 5, 6, 7, 8}
 }
@@ -641,6 +653,9 @@ func main() {
 	if got := typeParamRuneLiteral[[]rune](); len(got) != 8 || got[0] != 'r' {
 		panic("type parameter rune slice literal changed")
 	}
+	if got := typeParamRuneConv[[]rune](); len(got) != cap(got) || got[0] != 'h' || got[len(got)-1] != 'e' {
+		panic("type parameter rune slice conversion changed")
+	}
 	if got := typeParamDefinedByteLiteral[[]typeParamByte](); len(got) != 8 || byte(got[7]) != 8 {
 		panic("type parameter defined byte literal changed")
 	}
@@ -653,6 +668,9 @@ func main() {
 	}
 	if len(namedRunes) != cap(namedRunes) || namedRunes[0] != 'é' || namedRunes[len(namedRunes)-1] != '9' {
 		panic("named rune slice literal changed")
+	}
+	if len(definedRuneElemConv) != cap(definedRuneElemConv) || definedRuneElemConv[0] != 'é' || definedRuneElemConv[len(definedRuneElemConv)-1] != 'v' {
+		panic("defined rune element slice conversion changed")
 	}
 	// The same literals spelled with uint8 or through an alias of byte as their
 	// element type must decode to the same value with the same capacity.
