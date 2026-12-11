@@ -518,16 +518,19 @@ func (tf *transformer) transformAsm(args []string) ([]string, error) {
 // and is copied verbatim as well.
 func replaceGoAsmNames(content string, nameMap map[string]string) string {
 	var out strings.Builder
+	inComment := false
 	for _, line := range strings.SplitAfter(content, "\n") {
 		if line == "" {
 			continue
 		}
 		body := strings.TrimSuffix(line, "\n")
 		code, comment := body, ""
-		if i := asmCommentStart([]byte(body)); i >= 0 {
+		if i := asmCommentStart([]byte(body), inComment); i >= 0 {
 			code, comment = body[:i], body[i:]
 		}
-		out.WriteString(replaceGoAsmNamesInCode(code, nameMap))
+		rewritten, open := replaceGoAsmNamesInCode(code, nameMap, inComment)
+		out.WriteString(rewritten)
+		inComment = open
 		out.WriteString(comment)
 		if len(body) != len(line) {
 			out.WriteByte('\n')
@@ -537,11 +540,29 @@ func replaceGoAsmNames(content string, nameMap map[string]string) string {
 }
 
 // replaceGoAsmNamesInCode rewrites go_asm.h identifiers in the code part of one
-// assembly line, keeping any quoted operand's bytes verbatim.
-func replaceGoAsmNamesInCode(code string, nameMap map[string]string) string {
+// assembly line, keeping any quoted operand's bytes and any /* */ comment
+// verbatim, and reports whether a block comment is still open at its end.
+func replaceGoAsmNamesInCode(code string, nameMap map[string]string, inComment bool) (string, bool) {
 	var out strings.Builder
 	out.Grow(len(code))
 	for len(code) > 0 {
+		if inComment {
+			end := strings.Index(code, "*/")
+			if end < 0 {
+				out.WriteString(code)
+				return out.String(), true
+			}
+			out.WriteString(code[:end+2])
+			code = code[end+2:]
+			inComment = false
+			continue
+		}
+		if strings.HasPrefix(code, "/*") {
+			out.WriteString("/*")
+			code = code[2:]
+			inComment = true
+			continue
+		}
 		if end, ok := asmQuotedOperandEnd(code); ok {
 			out.WriteString(code[:end])
 			code = code[end:]
@@ -569,7 +590,7 @@ func replaceGoAsmNamesInCode(code string, nameMap map[string]string) string {
 		}
 		code = code[end:]
 	}
-	return out.String()
+	return out.String(), false
 }
 
 // asmQuotedOperandEnd reports the index just past a quoted operand which starts
@@ -760,9 +781,26 @@ func (tf *transformer) validateMappedSymbolNames() {
 // object file unchanged, and its preprocessor replaces a macro body into such
 // an operand, so a literal has to be skipped whole wherever it is written. The
 // one exception, the argument of an #include, is read before this scan runs.
-func asmNameDot(line []byte) int {
+// A /* */ comment is skipped whole too, since its text is neither code nor
+// data: an unpaired quote in it would otherwise swallow the names behind it.
+// The caller says whether the previous line already opened such a comment.
+func asmNameDot(line []byte, inComment bool) int {
 	for i := 0; i < len(line); {
+		if inComment {
+			end := bytes.Index(line[i:], []byte("*/"))
+			if end < 0 {
+				return -1 // the comment continues on a later line
+			}
+			i += end + 2
+			inComment = false
+			continue
+		}
 		r, size := utf8.DecodeRune(line[i:])
+		if r == '/' && i+1 < len(line) && line[i+1] == '*' {
+			inComment = true
+			i += 2
+			continue
+		}
 		if r == '·' {
 			return i
 		}
@@ -794,10 +832,20 @@ func asmNameDot(line []byte) int {
 // #include as a path, and skips a /* */ span whole. The quoted span and the
 // block comment therefore have to be skipped, or a // inside them would cut the
 // line short and leave the rest of it, including the end of the comment, out of
-// the rewritten file.
-func asmCommentStart(line []byte) int {
+// the rewritten file. The caller says whether the previous line already opened
+// such a comment, because only the first line of one carries the opener.
+func asmCommentStart(line []byte, inComment bool) int {
 	dollar := false // the last non-space byte was $, so 'c' is a rune operand
 	for i := 0; i < len(line); {
+		if inComment {
+			end := bytes.Index(line[i:], []byte("*/"))
+			if end < 0 {
+				return -1 // the comment continues on a later line
+			}
+			i += end + 2
+			inComment = false
+			continue
+		}
 		c := line[i]
 		if c == ' ' || c == '	' {
 			i++
@@ -820,11 +868,8 @@ func asmCommentStart(line []byte) int {
 				return i
 			}
 			if i+1 < len(line) && line[i+1] == '*' {
-				end := bytes.Index(line[i+2:], []byte("*/"))
-				if end < 0 {
-					return -1 // the comment continues on a later line
-				}
-				i += 2 + end + 2
+				inComment = true
+				i += 2
 				continue
 			}
 		}
@@ -833,7 +878,7 @@ func asmCommentStart(line []byte) int {
 	return -1
 }
 
-func (tf *transformer) replaceAsmNames(buf *bytes.Buffer, remaining []byte) {
+func (tf *transformer) replaceAsmNames(buf *bytes.Buffer, remaining []byte, inComment bool) {
 	// We need to replace all function references with their obfuscated name
 	// counterparts.
 	// Luckily, all func names in Go assembly files are immediately followed
@@ -854,7 +899,8 @@ func (tf *transformer) replaceAsmNames(buf *bytes.Buffer, remaining []byte) {
 	asmPeriodLen := utf8.RuneLen(asmPeriod)
 
 	for {
-		periodIdx := asmNameDot(remaining)
+		periodIdx := asmNameDot(remaining, inComment)
+		inComment = false // the scan above consumed the line
 		if periodIdx < 0 {
 			buf.Write(remaining)
 			remaining = nil
@@ -1151,6 +1197,7 @@ func (ai *asmIncludes) rewrite(src []byte) ([]byte, error) {
 			rest = nil
 		}
 		text := string(line)
+		inComment := state.inComment // a block comment open before this line
 		// Preprocessor lines to include another file, which cmd/asm accepts
 		// behind whitespace or a comment and with or without whitespace
 		// between '#' and the directive word.
@@ -1173,7 +1220,7 @@ func (ai *asmIncludes) rewrite(src []byte) ([]byte, error) {
 			continue
 		}
 		bare := text
-		if i := asmCommentStart(line); i == 0 {
+		if i := asmCommentStart(line, inComment); i == 0 {
 			// A whole-line comment may be a directive such as //go:build.
 			out.WriteString(text)
 			out.WriteByte('\n')
@@ -1182,7 +1229,7 @@ func (ai *asmIncludes) rewrite(src []byte) ([]byte, error) {
 			bare = text[:i]
 		}
 		// Anything else is regular assembly; replace function names.
-		ai.tf.replaceAsmNames(&out, []byte(bare))
+		ai.tf.replaceAsmNames(&out, []byte(bare), inComment)
 		out.WriteByte('\n')
 	}
 	return out.Bytes(), nil
