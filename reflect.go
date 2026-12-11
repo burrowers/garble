@@ -74,9 +74,14 @@ type reflectInspector struct {
 	seenEdges       map[reflectCallEdge]bool
 	// Function literals have no types.Func name to put in the package cache.
 	localReflectAPIs map[*ssa.Function]map[int]bool
-	// walkedInstantiations holds the instantiations whose members were already
-	// walked, so repeated passes over the package do not repeat that work.
-	walkedInstantiations map[types.Type]bool
+	// walkedInstantiations and walkedMethodNameInstantiations dedupe the two walks
+	// over generic instantiations by canonical string (see markInstantiation). A
+	// pointer-keyed guard cannot do this: go/types mints a fresh *types.Named for
+	// every substitution, so a recursive generic that mentions a new instantiation
+	// of itself yields endlessly many structurally identical but pointer-distinct
+	// instantiations, and the walk recurses until the stack overflows.
+	walkedInstantiations           map[string]bool
+	walkedMethodNameInstantiations map[string]bool
 	// walkedTypes holds the named types whose members were already recorded.
 	// A package can declare several distinct types with one name: a
 	// package-level type and a local one, or locals in different functions.
@@ -523,12 +528,21 @@ func channelPositionOfLoad(ch ssa.Value) (channelPosition, bool) {
 	return channelPosition{}, false
 }
 
-// channelContainerName prints a container type for the index. Package paths
-// rather than package names keep two packages' same-named types apart.
-func channelContainerName(typ types.Type) string {
+// typeStringWithPaths renders typ using package paths instead of package names,
+// so identically named types from different packages stay distinct. It is also
+// the canonical key for deduping instantiations (see markInstantiation): go/types
+// mints a fresh *types.Named per substitution, so the string is the only stable
+// identity shared by structurally identical instantiations of a recursive generic.
+func typeStringWithPaths(typ types.Type) string {
 	return types.TypeString(types.Unalias(typ), func(pkg *types.Package) string {
 		return pkg.Path()
 	})
+}
+
+// channelContainerName prints a container type for the index. Package paths
+// rather than package names keep two packages' same-named types apart.
+func channelContainerName(typ types.Type) string {
+	return typeStringWithPaths(typ)
 }
 
 // find all functions, methods and interface declarations of a package and record their
@@ -1775,9 +1789,10 @@ func (ri *reflectInspector) recursivelyRecordUsedForReflectImpl(t types.Type, vi
 		if ri.walkedTypes[obj] {
 			// This object's members were recorded already. A new instantiation
 			// of the same origin still substitutes its own type arguments into
-			// them, so only that part can still add anything.
-			if t.TypeArgs().Len() > 0 && !ri.walkedInstantiations[t] {
-				ri.walkedInstantiations[t] = true
+			// them, so only that part can still add anything. Dedupe by a
+			// canonical key, not pointer identity: a recursive generic produces
+			// endlessly many distinct *types.Named for one instantiation.
+			if t.TypeArgs().Len() > 0 && !markInstantiation(ri.walkedInstantiations, t) {
 				ri.recordInstantiationMembers(t, visited)
 			}
 			return
@@ -1796,7 +1811,7 @@ func (ri *reflectInspector) recursivelyRecordUsedForReflectImpl(t types.Type, vi
 		// Match [computeFieldToStruct]: use the generic/origin struct, not an
 		// instantiated underlying, so field identities line up with [hashWithStruct].
 		ri.recursivelyRecordUsedForReflectImpl(t.Origin().Underlying(), visited)
-		ri.walkedInstantiations[t] = true
+		markInstantiation(ri.walkedInstantiations, t)
 		ri.recordInstantiationMembers(t, visited)
 
 	case *types.Struct:
@@ -1859,6 +1874,24 @@ func (ri *reflectInspector) recordInstantiationMembers(t *types.Named, visited m
 	}
 }
 
+// markInstantiation reports whether t's instantiation was already seen in keys,
+// recording it otherwise. It keys on the canonical type string rather than the
+// *types.Named pointer: go/types mints a fresh pointer for every substitution, so
+// a self-referential generic — one whose own method set or fields mention a new
+// instantiation of itself — yields endlessly many pointer-distinct but
+// structurally identical instantiations. A pointer-keyed guard never catches them
+// and the reflect walk recurses until the goroutine stack overflows. The callers'
+// existing visited/seen pointer guards already collapse repeats of one pointer, so
+// this never does redundant work for the common case.
+func markInstantiation(keys map[string]bool, t *types.Named) bool {
+	key := typeStringWithPaths(t)
+	if keys[key] {
+		return true
+	}
+	keys[key] = true
+	return false
+}
+
 // recordMethodSignatures recurses into the parameter and result types of every
 // method in the named type's method set. Both the value and the pointer method
 // set are walked, since Garble does not track whether the program reflects the
@@ -1881,6 +1914,11 @@ func (ri *reflectInspector) recordGenericMethodNames(t types.Type, seen map[type
 	case *types.Alias:
 		ri.recordGenericMethodNames(t.Rhs(), seen)
 	case *types.Named:
+		// A self-referential generic produces endlessly many instantiations of
+		// itself; dedupe them by canonical string so this walk terminates.
+		if t.TypeArgs().Len() > 0 && markInstantiation(ri.walkedMethodNameInstantiations, t) {
+			return
+		}
 		for i := range t.NumMethods() {
 			method := t.Method(i)
 			if method.Exported() {
