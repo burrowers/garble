@@ -64,6 +64,18 @@ func (tf *transformer) obfuscateEmbeds(files []*ast.File, flags []string) error 
 				var patterns []string
 				for _, comment := range doc.List {
 					if !strings.HasPrefix(comment.Text, "//go:embed ") {
+						// cmd/go collects the patterns of a directive with any
+						// Unicode space after the name, while cmd/compile only
+						// reads "//go:embed" and "//go:embed ". A directive
+						// separated by a tab or a no-break space therefore
+						// reaches the embedcfg although the compiler ignores it
+						// and leaves the variable at its zero value, so account
+						// for its files without rewriting the declaration.
+						for _, pattern := range ignoredEmbedPatterns(comment.Text) {
+							for _, name := range cfg.Patterns[pattern] {
+								used[name] = true
+							}
+						}
 						continue
 					}
 					directive, ok := ast.ParseDirective(comment.Slash, comment.Text)
@@ -188,4 +200,24 @@ func (tf *transformer) obfuscateEmbeds(files []*ast.File, flags []string) error 
 		}
 	}
 	return nil
+}
+
+// ignoredEmbedPatterns returns the patterns of a comment that cmd/go read as a
+// //go:embed directive but cmd/compile does not, because its separator is not
+// the single space the compiler requires.
+func ignoredEmbedPatterns(text string) []string {
+	directive, ok := ast.ParseDirective(token.NoPos, text)
+	if !ok || directive.Tool != "go" || directive.Name != "embed" {
+		return nil
+	}
+	args, err := directive.ParseArgs()
+	if err != nil {
+		// cmd/go ignores a malformed directive, and the compiler never reads it.
+		return nil
+	}
+	patterns := make([]string, 0, len(args))
+	for _, arg := range args {
+		patterns = append(patterns, arg.Arg)
+	}
+	return patterns
 }

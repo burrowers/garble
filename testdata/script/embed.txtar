@@ -7,6 +7,7 @@ exec garble -literals build -o app$exe
 exec ./app$exe
 cmp stdout want.stdout
 ! binsubstr app$exe 'GARBLE_EMBED_STRING_SECRET_194' 'GARBLE_EMBED_BYTES_SECRET_194' 'GARBLE_FS_SECRET_194' 'GARBLE_RAW_PATTERN_SECRET_194'
+! binsubstr app$exe 'GARBLE_IGNORED_SEPARATOR_SECRET_194'
 
 [short] stop
 
@@ -14,6 +15,7 @@ go build -o app$exe
 exec ./app$exe
 cmp stdout want.stdout
 binsubstr app$exe 'GARBLE_EMBED_STRING_SECRET_194' 'GARBLE_EMBED_BYTES_SECRET_194' 'GARBLE_FS_SECRET_194' 'GARBLE_RAW_PATTERN_SECRET_194'
+! binsubstr app$exe 'GARBLE_IGNORED_SEPARATOR_SECRET_194'
 cd ..
 go build
 exec ./main$exe
@@ -90,6 +92,20 @@ var empty string
 
 //go:embed tiny.txt
 var tiny []byte
+
+// cmd/go collects the patterns of these two directives through
+// go/ast.ParseDirective, which accepts any Unicode space after the name, while
+// cmd/compile only reads "//go:embed" and "//go:embed ". So the files reach the
+// embedcfg although the compiler ignores the directives and leaves both
+// variables empty, exactly as in a plain build. The separators are a tab and a
+// no-break space on purpose: if a formatter ever rewrites one into a single
+// space, the plain build embeds ignored.txt and the output comparison below
+// fails.
+//go:embed	ignored.txt
+var tabSeparated string
+
+//go:embed ignored.txt
+var nbspSeparated []byte
 
 type namedString string
 type namedBytes []byte
@@ -177,6 +193,7 @@ func main() {
 	})
 	fmt.Printf("variables: %s|%s|%s|%s|%s|%s", text, bytes, namedText, aliasedText, namedData, initialized)
 	fmt.Printf("elem: %s|%d/%d %s|%d/%d\n", elemText, len(elemText), cap(elemText), elemNamed, len(elemNamed), cap(elemNamed))
+	fmt.Printf("ignored: %q %q\n", tabSeparated, nbspSeparated)
 	fmt.Printf("raw: %s", rawPattern)
 }
 -- obfuscate/string.txt --
@@ -184,6 +201,8 @@ GARBLE_EMBED_STRING_SECRET_194
 -- obfuscate/empty.txt --
 -- obfuscate/tiny.txt --
 x
+-- obfuscate/ignored.txt --
+GARBLE_IGNORED_SEPARATOR_SECRET_194
 -- obfuscate/bytes.txt --
 GARBLE_EMBED_BYTES_SECRET_194
 -- obfuscate/raw pattern.txt --
@@ -224,4 +243,5 @@ variables: GARBLE_EMBED_STRING_SECRET_194
 elem: GARBLE_EMBED_BYTES_SECRET_194
 |30/30 GARBLE_EMBED_BYTES_SECRET_194
 |30/30
+ignored: "" ""
 raw: GARBLE_RAW_PATTERN_SECRET_194
