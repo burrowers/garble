@@ -125,6 +125,20 @@ func nanotimeLinked() int64
 //go:linkname renamedFunc madeup.newName
 func renamedFunc() string
 
+// Directives whose name is followed by a tab or a no-break space are inert in
+// plain Go, which only reads the literal "//go:linkname " prefix. Garble must
+// leave those spellings alone instead of normalizing them into directives that
+// then collide with the symbols they name.
+//
+//go:linkname	inertTabLinkname test/main/imported.ObfuscatedFuncImpl
+//go:linkname inertSpaceLinkname test/main/imported.ObfuscatedFuncImpl
+//go:linknamestd	inertStdLinkname runtime.nanotime
+func inertTabLinkname() string { return "inert tab local" }
+
+func inertSpaceLinkname() string { return "inert space local" }
+
+func inertStdLinkname() int64 { return 13 }
+
 // counter, mainMarker and counterT are addressed by //go:linkname directives in
 // the imported package. That package cannot depend on main, so main has to keep
 // these names plaintext for the two sides to agree.
@@ -213,6 +227,9 @@ func main() {
 	changeThing(val.UnsafePointer(), "to this")
 	println(a.DoThing())
 
+	println(inertTabLinkname())
+	println(inertSpaceLinkname())
+	println("inert std linkname", inertStdLinkname())
 	counter = 41
 	t := &counterT{n: 1}
 	println("main targets", imported.MainCounter(), imported.MainMarker(),
@@ -349,5 +366,8 @@ featuring Dante from the Devil May Cry series
 3
 obfuscated func
 to this
+inert tab local
+inert space local
+inert std linkname 13
 main targets 41 main marker 5 5
 suffix 41 5
