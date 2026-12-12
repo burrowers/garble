@@ -333,6 +333,14 @@ type transformer struct {
 
 	literalGlobalInits []literals.GlobalInit
 	linknamedGlobals   map[*types.Var]bool
+	// linkerVarsKept names the -X targets whose value could not be injected
+	// into the source. Their assignment stays with cmd/link, which decides
+	// whether the initializer reaches the object as static data.
+	linkerVarsKept []string
+	// pkgFiles maps an original import path to the package's object archive,
+	// read from the -importcfg of the tool invocation. The link step reads the
+	// kept -X targets of a package from that archive.
+	pkgFiles map[string]string
 
 	// fieldToStruct helps locate struct types from any of their field
 	// objects. Useful when obfuscating field names. See [computeFieldToStruct].
@@ -1784,6 +1792,36 @@ func (tf *transformer) transformLinkname(localName, newName string) (string, str
 	return localName, newName
 }
 
+// keptLinkerVars returns the -X targets of lpkg whose value compilation left
+// to cmd/link. The names travel in the package's object archive, so a
+// link-only build reads the records of the exact cached archive it links.
+func (tf *transformer) keptLinkerVars(path string, lpkg *listedPackage, args []string) map[string]bool {
+	archive := ""
+	switch {
+	case path == "main":
+		// cmd/link takes the main package's archive as its file argument. It
+		// has no .a suffix when cmd/go restores it from the build cache.
+		if len(args) > 0 {
+			archive = args[len(args)-1]
+		}
+	case tf.pkgFiles[path] != "":
+		archive = tf.pkgFiles[path]
+	default:
+		archive = tf.pkgFiles[lpkg.ImportPath]
+	}
+	if archive == "" {
+		return nil
+	}
+	kept, err := keptLinkerVarsFromArchive(archive)
+	if err != nil {
+		if flagDebug {
+			log.Printf("cannot read the kept -X targets of %s: %v", path, err)
+		}
+		return nil
+	}
+	return kept
+}
+
 // processImportCfg parses the importcfg file passed to a compile or link step.
 // It also builds a new importcfg file to account for obfuscated import paths.
 func (tf *transformer) processImportCfg(flags []string, requiredPkgs []string) (newImportCfg string, _ error) {
@@ -1830,6 +1868,17 @@ func (tf *transformer) processImportCfg(flags []string, requiredPkgs []string) (
 		case "packagefile":
 			packagefiles = append(packagefiles, [2]string{key, value})
 			delete(newIndirectImports, key)
+		}
+	}
+
+	// Keep the archive of each dependency for the link step, which reads the
+	// -X targets that compilation could not inject from it.
+	if len(packagefiles) > 0 {
+		if tf.pkgFiles == nil {
+			tf.pkgFiles = make(map[string]string, len(packagefiles))
+		}
+		for _, pair := range packagefiles {
+			tf.pkgFiles[pair[0]] = pair[1]
 		}
 	}
 
@@ -2146,7 +2195,9 @@ func (tf *transformer) transformGoFile(file *ast.File) *ast.File {
 			}
 		}
 		var inits []literals.GlobalInit
-		file, inits = literals.ObfuscateWithGlobalInits(tf.obfRand, file, tf.info, tf.linkerVariableStrings, tf.embeddedValues, tf.staticLiteralInits(), randomName, tf.curPkgCache.PureConstructors)
+		var keptLinkerVars []string
+		file, inits, keptLinkerVars = literals.ObfuscateWithGlobalInits(tf.obfRand, file, tf.info, tf.linkerVariableStrings, tf.embeddedValues, tf.staticLiteralInits(), randomName, tf.curPkgCache.PureConstructors)
+		tf.linkerVarsKept = append(tf.linkerVarsKept, keptLinkerVars...)
 		if original != nil {
 			localizeFIPSProxies(file, original)
 		}
@@ -2255,6 +2306,15 @@ func (tf *transformer) transformLink(args []string) ([]string, error) {
 	// Make sure -X works with obfuscated identifiers. With -literals,
 	// ordinary packages receive these values during compilation instead.
 	xflags := slices.Collect(flagValues(flags, "-X"))
+	keptVars := make(map[string]map[string]bool)
+	keptFor := func(path string, lpkg *listedPackage) map[string]bool {
+		if kept, ok := keptVars[path]; ok {
+			return kept
+		}
+		kept := tf.keptLinkerVars(path, lpkg, args)
+		keptVars[path] = kept
+		return kept
+	}
 	var keptFlags []string
 	for i := 0; i < len(flags); i++ {
 		if flags[i] == "-X" && i+1 < len(flags) {
@@ -2299,10 +2359,16 @@ func (tf *transformer) transformLink(args []string) ([]string, error) {
 			}
 		}
 		if flagLiterals && lpkg.toObfuscate() && !isRuntimePkgPath(lpkg.baseImportPath()) {
-			// Compilation already injected the value. Leaving either spelling
-			// here would add a plaintext string to the binary.
-			flags = flags[:len(flags)-1]
-			continue
+			// Compilation injects the value into the source unless the
+			// initializer is not a constant expression; that variable's name
+			// is recorded in its archive and the assignment stays here, so
+			// cmd/link applies it exactly like a plain build.
+			if !keptFor(path, lpkg)[name] {
+				// Compilation already injected the value. Leaving either
+				// spelling here would add a plaintext string to the binary.
+				flags = flags[:len(flags)-1]
+				continue
+			}
 		}
 		newName := hashWithPackage(lpkg, name)
 		flags = append(flags, fmt.Sprintf("-X=%s.%s=%s", lpkg.obfuscatedImportPath(), newName, stringValue))

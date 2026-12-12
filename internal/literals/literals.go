@@ -55,13 +55,18 @@ type GlobalInit struct {
 
 // Obfuscate replaces literals with obfuscated anonymous functions.
 func Obfuscate(rand *mathrand.Rand, file *ast.File, info *types.Info, linkStrings map[*types.Var]string, embeds map[ast.Expr]EmbeddedValue, staticInits map[*types.Var]bool, nameFunc NameProviderFunc) *ast.File {
-	file, _ = ObfuscateWithGlobalInits(rand, file, info, linkStrings, embeds, staticInits, nameFunc)
+	file, _, _ = ObfuscateWithGlobalInits(rand, file, info, linkStrings, embeds, staticInits, nameFunc)
 	return file
 }
 
 // staticInits holds variables whose initializer must stay a compile-time
 // constant, such as the compiler's read-only coverage metadata variable.
-func ObfuscateWithGlobalInits(rand *mathrand.Rand, file *ast.File, info *types.Info, linkStrings map[*types.Var]string, embeds map[ast.Expr]EmbeddedValue, staticInits map[*types.Var]bool, nameFunc NameProviderFunc, summaries ...map[string]bool) (*ast.File, []GlobalInit) {
+//
+// The third result holds the names of -X targets whose value this function
+// could not inject because their initializer is not a constant expression.
+// Only cmd/link can decide whether such an initializer still reaches the
+// binary as static data, so the link step keeps their -X assignment.
+func ObfuscateWithGlobalInits(rand *mathrand.Rand, file *ast.File, info *types.Info, linkStrings map[*types.Var]string, embeds map[ast.Expr]EmbeddedValue, staticInits map[*types.Var]bool, nameFunc NameProviderFunc, summaries ...map[string]bool) (*ast.File, []GlobalInit, []string) {
 	var constructors map[string]bool
 	if len(summaries) != 0 {
 		constructors = summaries[0]
@@ -71,6 +76,7 @@ func ObfuscateWithGlobalInits(rand *mathrand.Rand, file *ast.File, info *types.I
 	or := newObfRand(rand, file, nameFunc)
 	or.typeParams = newTypeParamSpellings(file, info)
 	var globalInits []GlobalInit
+	var keptLinkerVars []string
 	// Package initializers, including their function literals, keep a shared
 	// dispatcher. Each original function declaration gets a separate tree so
 	// a live function cannot retain another function's lifted decoders.
@@ -125,6 +131,13 @@ func ObfuscateWithGlobalInits(rand *mathrand.Rand, file *ast.File, info *types.I
 					// Like cmd/link, leave non-constant initializers alone. An
 					// embedded variable has no initializer in the source, so -X
 					// still applies to it; see isEmbeddedPlaceholder.
+					//
+					// The compiler may still fold such an initializer into
+					// static data, and then cmd/link applies the -X value as in
+					// a plain build. Record the name so the link step keeps the
+					// assignment; injecting it here would run in place of the
+					// initializer and change the program's behavior.
+					keptLinkerVars = append(keptLinkerVars, name.Name)
 					continue
 				}
 				// Like source literals, values above MaxSize still get
@@ -370,7 +383,7 @@ func ObfuscateWithGlobalInits(rand *mathrand.Rand, file *ast.File, info *types.I
 		}
 		newFile.Decls = slices.Insert(newFile.Decls, first, roots.Decls...)
 	}
-	return newFile, globalInits
+	return newFile, globalInits, keptLinkerVars
 }
 
 // declGapPos reports a position between the last import and the first
