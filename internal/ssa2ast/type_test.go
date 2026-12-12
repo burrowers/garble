@@ -179,6 +179,8 @@ func TestWritesExact(t *testing.T) {
 		}, nil), false},
 		{"unexported named struct of writable fields", cell, false},
 		{"local named slice", localSlice, true},
+		{"array of local slices", types.NewArray(localSlice, 2), false}, // TODO: Convert expands local types here too
+		{"array of local slices of a foreign rank", types.NewArray(localRankSlice, 2), false},
 		{"local named slice of an unexported element", localRankSlice, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
