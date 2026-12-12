@@ -84,6 +84,8 @@ func TestConstructorSummarySafety(t *testing.T) {
  func Assert(v any) string { return v.(string) }
  //go:linkname Linked
  func Linked(v string) Pair { return Pair{v} }
+ //go:linkname	Inert
+ func Inert(v string) Pair { return Pair{v} } // TODO: this constructor is pure
  `, parser.ParseComments, info)
 	summaries := ConstructorSummaries([]*ast.File{file}, info, nil)
 	for _, decl := range file.Decls {
