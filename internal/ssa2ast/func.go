@@ -427,8 +427,14 @@ func (fc *funcConverter) convertCall(callCommon ssa.CallCommon) (*ast.CallExpr, 
 		callExpr.Fun = ah.SelectExpr(recvExpr, ast.NewIdent(callCommon.Method.Name()))
 	}
 
+	convertArg := fc.convertAssignable
+	if _, builtin := callCommon.Value.(*ssa.Builtin); builtin {
+		// Built-ins can infer their result type from an argument. In
+		// particular, append needs the slice type even for a nil slice.
+		convertArg = fc.convertSsaValue
+	}
 	for _, arg := range callCommon.Args[argsOffset:] {
-		argExpr, err := fc.convertAssignable(arg)
+		argExpr, err := convertArg(arg)
 		if err != nil {
 			return nil, err
 		}
@@ -448,15 +454,9 @@ func (fc *funcConverter) convertSsaValueNonExplicitNil(ssaValue ssa.Value) (ast.
 	return fc.ssaValue(ssaValue, false)
 }
 
-// convertAssignable converts a value that a statement stores into a location of
-// the value's own type: a call argument, an assignment, a map key or value, a
-// channel send, an index operand or a return value. Go converts an untyped
-// constant to that type, so a constant of a type the converted file cannot write
-// keeps its untyped form here: Convert substitutes an emulated interface or an
-// underlying type for such a type, and that substitute is not assignable back to
-// it, which left the generated statement with a typecheck error. Every other
-// position keeps the explicit conversion, because a selector or an operator
-// applied to the value needs the type to stay written.
+// convertAssignable lets the destination type a constant when an explicit
+// conversion would substitute an incompatible type, such as interface{} for
+// an unexported integer type from another package.
 func (fc *funcConverter) convertAssignable(value ssa.Value) (ast.Expr, error) {
 	val, ok := value.(*ssa.Const)
 	if !ok || fc.tc.Writable(fc.pkg, value.Type()) {
