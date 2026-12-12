@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"github.com/tinylib/msgp/msgp"
+
+	ah "mvdan.cc/garble/internal/asthelper"
 )
 
 //go:generate go run scripts/gen_go_std_tables.go
@@ -789,8 +791,8 @@ func collectMainLinknameTargets(src []byte, targets map[string]bool) {
 		if tok != token.COMMENT {
 			continue
 		}
-		fields := strings.Fields(text)
-		if len(fields) != 3 || (fields[0] != "//go:linkname" && fields[0] != "//go:linknamestd") {
+		fields := ah.LinknameFields(text)
+		if len(fields) != 3 {
 			continue
 		}
 		name, ok := strings.CutPrefix(fields[2], "main.")
