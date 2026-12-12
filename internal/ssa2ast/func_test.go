@@ -108,9 +108,9 @@ type structOfArraysOfInts struct {
 }
 
 func slicesOps() {
-	// TODO: append needs a typed first argument even when the slice type is local.
-	// type local []int
-	// fmt.Println(append(local(nil), 42))
+	// append needs a typed first argument even when the slice type is local.
+	type local []int
+	fmt.Println(append(local(nil), 42))
 	sprintf := makeSprintf("slicesOps")
 
 	slice := [...]int{1, 2}
@@ -459,7 +459,7 @@ func TestConvert(t *testing.T) {
 	runGoFile := func(f string) string {
 		cmd := exec.Command("go", "run", f)
 		out, err := cmd.CombinedOutput()
-		qt.Assert(t, qt.IsNil(err))
+		qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", out))
 		return string(out)
 	}
 
