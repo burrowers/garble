@@ -83,6 +83,25 @@ exec garble reverse ./case/goroutine
 stdout 'goroutine_site\.go:10\b'
 stdout 'goroutine_site\.go:5\b'
 
+# A panic raised while evaluating a package-level variable initializer is
+# reported at that expression, which is neither a statement nor a call. The
+# frame must name the source file and the line plain Go reports, and reverse
+# must restore both: the comment block shifts every printed line after it, so a
+# frame that keeps the printed line would name the wrong one. The build is a
+# -literals one because it prints a generated decoder declaration ahead of the
+# first variable, whose synthetic position must not stand in for the
+# initializer's own.
+go build -trimpath -o initpanic-plain$exe ./case/initpanic
+! exec ./initpanic-plain$exe
+stderr 'initpanic\.go:9\b'
+exec garble -literals build -o initpanic-obfuscated$exe ./case/initpanic
+! exec ./initpanic-obfuscated$exe
+cp stderr initpanic-obfuscated.stderr
+stdin initpanic-obfuscated.stderr
+exec garble -literals reverse ./case/initpanic
+stdout 'initpanic\.go:9\b'
+! stdout '\?\?:'
+
 # Ensure that we can still reverse with -literals.
 exec garble -literals build
 exec ./main
@@ -494,6 +513,21 @@ func main() {
 	block := make(chan struct{})
 	spawn()
 	<-block
+}
+
+-- case/initpanic/initpanic.go --
+package main
+
+import "fmt"
+
+// The comment block shifts every printed line after it, because garble
+// removes non-directive comments from the compiled source.
+var xs = []int{1, 2, 3}
+
+var boom = xs[7]
+
+func main() {
+	fmt.Println("unreachable", boom)
 }
 
 -- call_sites.go --
