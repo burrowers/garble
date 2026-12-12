@@ -54,6 +54,15 @@ type pkgCache struct {
 	// ReflectCallEdges retain parameter forwarding through named calls even when
 	// the callee's reflection use is only discovered in a downstream package.
 	ReflectCallEdges []reflectCallEdge
+	// ReflectParamStores record the container positions this package's
+	// functions write their parameters into. A package which reflects on such
+	// a position must reach the argument its own call site passes, and only
+	// the callee package knows which parameter ends up in the position.
+	ReflectParamStores []reflectParamStore
+	// ReflectResultParams record the results a function returns unchanged
+	// from one of its parameters, so a caller which reflects on the result
+	// reaches its own argument.
+	ReflectResultParams []reflectResultParam
 
 	// ReflectedObjects is the transitive set used to propagate reflection through
 	// stores and conversions. Only ReflectObjectNames is sent to the linker.
@@ -71,6 +80,28 @@ type reflectCallEdge struct {
 	CallerParam, CalleeParam int
 }
 
+// reflectParamStore records that a function writes one of its parameters into a
+// container position of its own package. The position is named by a printed
+// type, because a field's type object only identifies it within one package's
+// type check and the package that reflects on the position is another process.
+type reflectParamStore struct {
+	Func  string
+	Param int
+	// Type and Field name one field of a named struct type. Field is -1 when
+	// the position is a package-level variable instead, which Global names.
+	Type   string
+	Field  int
+	Global string
+}
+
+// reflectResultParam records that a function returns one of its parameters
+// unchanged, so reflection on the result reaches the caller's argument.
+type reflectResultParam struct {
+	Func   string
+	Param  int
+	Result int
+}
+
 func (c *pkgCache) CopyFrom(c2 pkgCache) {
 	maps.Copy(c.PureConstructors, c2.PureConstructors)
 	for name, params := range c2.ReflectAPIs {
@@ -80,18 +111,29 @@ func (c *pkgCache) CopyFrom(c2 pkgCache) {
 		mergeReflectParams(c.ReflectTypeParams, name, positions)
 	}
 	maps.Copy(c.ReflectedObjects, c2.ReflectedObjects)
-	if len(c2.ReflectCallEdges) > 0 {
-		seen := make(map[reflectCallEdge]bool, len(c.ReflectCallEdges)+len(c2.ReflectCallEdges))
-		for _, edge := range c.ReflectCallEdges {
-			seen[edge] = true
-		}
-		for _, edge := range c2.ReflectCallEdges {
-			if !seen[edge] {
-				seen[edge] = true
-				c.ReflectCallEdges = append(c.ReflectCallEdges, edge)
-			}
+	c.ReflectCallEdges = appendUnique(c.ReflectCallEdges, c2.ReflectCallEdges)
+	c.ReflectParamStores = appendUnique(c.ReflectParamStores, c2.ReflectParamStores)
+	c.ReflectResultParams = appendUnique(c.ReflectResultParams, c2.ReflectResultParams)
+}
+
+// appendUnique appends the entries of src which dst does not hold yet. The
+// summaries are sets of facts, and a package merges the caches of all its
+// dependencies, which share most of them.
+func appendUnique[T comparable](dst, src []T) []T {
+	if len(src) == 0 {
+		return dst
+	}
+	seen := make(map[T]bool, len(dst)+len(src))
+	for _, entry := range dst {
+		seen[entry] = true
+	}
+	for _, entry := range src {
+		if !seen[entry] {
+			seen[entry] = true
+			dst = append(dst, entry)
 		}
 	}
+	return dst
 }
 
 func ssaBuildPkg(pkg *types.Package, files []*ast.File, info *types.Info) *ssa.Package {
