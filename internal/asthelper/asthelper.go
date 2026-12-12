@@ -12,6 +12,16 @@ import (
 	"strings"
 )
 
+// LinknameFields splits a linkname directive the compiler recognizes.
+// cmd/compile requires a literal space after the directive name, even
+// though go/ast.ParseDirective accepts any Unicode space there.
+func LinknameFields(text string) []string {
+	if !strings.HasPrefix(text, "//go:linkname ") && !strings.HasPrefix(text, "//go:linknamestd ") {
+		return nil
+	}
+	return strings.Fields(text)
+}
+
 // StringLit returns an ast.BasicLit of kind STRING
 func StringLit(value string) *ast.BasicLit {
 	return &ast.BasicLit{

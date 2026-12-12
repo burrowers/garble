@@ -24,6 +24,7 @@ import (
 
 	"golang.org/x/tools/go/ast/astutil"
 	"golang.org/x/tools/go/ssa"
+	ah "mvdan.cc/garble/internal/asthelper"
 	"mvdan.cc/garble/internal/ctrlflow"
 	"mvdan.cc/garble/internal/literals"
 )
@@ -91,15 +92,7 @@ func linknamedVariableTargets(files []*ast.File) map[string]string {
 				continue
 			}
 			for _, comment := range doc.List {
-				dir, ok := ast.ParseDirective(token.NoPos, comment.Text)
-				if !ok || dir.Tool != "go" || (dir.Name != "linkname" && dir.Name != "linknamestd") {
-					continue
-				}
-				if !compilerReadsDirective(comment.Text, dir.Name) {
-					continue // inert in plain Go, so -X still names the local symbol
-				}
-				// //go:linkname localName newName
-				fields := strings.Fields(comment.Text)
+				fields := ah.LinknameFields(comment.Text)
 				if len(fields) != 3 {
 					continue
 				}
@@ -1568,17 +1561,6 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 	return append(flags, newPaths...), nil
 }
 
-// compilerReadsDirective reports whether cmd/compile parses a directive with
-// the given name. The compiler requires the literal "//go:name " prefix, while
-// go/ast.ParseDirective also accepts a tab or any other unicode space as the
-// separator. A directive spelled that way is inert in plain Go, so Garble must
-// not rewrite it either: normalizing the separator would make the directive
-// take effect, for example turning a working build into a duplicate-symbol
-// error for the //go:linkname target it names.
-func compilerReadsDirective(commentText, name string) bool {
-	return strings.HasPrefix(commentText, "//go:"+name+" ")
-}
-
 // transformDirectives rewrites toolchain directives in comments to replace
 // local names with their obfuscated versions.
 func (tf *transformer) transformDirectives(comments []*ast.CommentGroup) error {
@@ -1586,9 +1568,6 @@ func (tf *transformer) transformDirectives(comments []*ast.CommentGroup) error {
 		for _, comment := range group.List {
 			dir, ok := ast.ParseDirective(token.NoPos, comment.Text)
 			if !ok || dir.Tool != "go" {
-				continue
-			}
-			if !compilerReadsDirective(comment.Text, dir.Name) {
 				continue
 			}
 			switch dir.Name {
@@ -1606,7 +1585,7 @@ func (tf *transformer) transformDirectives(comments []*ast.CommentGroup) error {
 				// Go 1.27's //go:linknamestd takes the same arguments;
 				// it only differs in relaxing the linker's checklinkname
 				// restriction for references to standard library symbols.
-				fields := strings.Fields(comment.Text)
+				fields := ah.LinknameFields(comment.Text)
 				if len(fields) < 2 {
 					continue
 				}
