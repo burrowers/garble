@@ -1593,7 +1593,14 @@ func (tf *transformer) transformLinkname(localName, newName string) (string, str
 				foreignName = newName[pkgSplit:]
 				break
 			}
-			continue
+			// A standard package names other standard packages freely, so a
+			// test-only package which this build does not contain stays inert.
+			// Any other package may exist in its own right under such a name,
+			// so fall through to the ordinary lookup, which leaves made up
+			// names alone.
+			if tf.curPkg.Standard {
+				continue
+			}
 		}
 
 		var err error

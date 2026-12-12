@@ -5,6 +5,8 @@ cmp stderr main.stderr
 # TODO: why is 'obfuscatedMethod' present?
 ! binsubstr main$exe 'obfuscatedFunc' 'ObfuscatedFunc'
 ! binsubstr main$exe 'ObfuscatedMethod'
+# A dependency whose import path ends in _test is obfuscated like any other.
+! binsubstr main$exe 'SuffixFunc' 'SuffixMethod'
 
 [short] stop # no need to verify this with -short
 
@@ -76,6 +78,7 @@ import (
 
 	_ "big.chungus/meme"
 	"test/main/imported"
+	_ "test/main/suffixed_test"
 )
 
 // A linkname to an external obfuscated func.
@@ -145,6 +148,17 @@ func tagline() string
 //go:linkname changeThing test/main/imported.(*channel).changeThing
 func changeThing(c unsafe.Pointer, to string)
 
+// Linknames into a package whose import path itself ends in _test, which also
+// happens to be the spelling cmd/go gives to an external test package. Such a
+// package is an ordinary dependency, so its symbols are obfuscated like any
+// other dependency's.
+//
+//go:linkname suffixFunc test/main/suffixed_test.SuffixFunc
+func suffixFunc() int
+
+//go:linkname suffixMethod test/main/suffixed_test.(*Suffixer).SuffixMethod
+func suffixMethod(unsafe.Pointer) int
+
 func main() {
 	// FIPS 197, Appendix C.1; RFC 4231, test case 1.
 	block, err := aes.NewCipher([]byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15})
@@ -203,6 +217,11 @@ func main() {
 	t := &counterT{n: 1}
 	println("main targets", imported.MainCounter(), imported.MainMarker(),
 		imported.MainInc(unsafe.Pointer(t), 4), imported.MainCount(unsafe.Pointer(t), t))
+
+	// The receiver of the linked method is a *Suffixer with a single int
+	// field, which this local struct mirrors.
+	suffixer := struct{ N int }{N: 4}
+	println("suffix", suffixFunc(), suffixMethod(unsafe.Pointer(&suffixer)))
 }
 
 -- imported/imported.go --
@@ -297,6 +316,15 @@ func MainCount(t unsafe.Pointer, c interface{ Count() int }) int {
 	return c.Count()
 }
 
+-- suffixed_test/suffix.go --
+package suffixed_test
+
+type Suffixer struct{ N int }
+
+func SuffixFunc() int { return 41 }
+
+func (s *Suffixer) SuffixMethod() int { return s.N + 1 }
+
 -- big.chungus/meme/go.mod --
 module test/main
 
@@ -322,3 +350,4 @@ featuring Dante from the Devil May Cry series
 obfuscated func
 to this
 main targets 41 main marker 5 5
+suffix 41 5
