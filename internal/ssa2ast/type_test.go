@@ -160,6 +160,12 @@ func TestWritesExact(t *testing.T) {
 	localScope := types.NewScope(other.Scope(), token.NoPos, token.NoPos, "func")
 	localSlice := newNamed("local", types.NewSlice(types.Typ[types.Int]), localScope)
 	localRankSlice := newNamed("localRank", types.NewSlice(basicRank), localScope)
+	recursive := newNamed("recursive", nil, localScope)
+	recursive.SetUnderlying(types.NewSlice(recursive))
+	box := newNamed("Box", types.NewStruct(nil, nil), other.Scope())
+	box.SetTypeParams([]*types.TypeParam{types.NewTypeParam(types.NewTypeName(token.NoPos, other, "T", nil), types.Universe.Lookup("any").Type())})
+	rankBox, err := types.Instantiate(nil, box, []types.Type{basicRank}, true)
+	qt.Assert(t, qt.IsNil(err))
 
 	tc := &TypeConverter{resolver: defaultImportNameResolver}
 	for _, test := range []struct {
@@ -179,7 +185,9 @@ func TestWritesExact(t *testing.T) {
 		}, nil), false},
 		{"unexported named struct of writable fields", cell, false},
 		{"local named slice", localSlice, true},
-		{"array of local slices", types.NewArray(localSlice, 2), false}, // TODO: Convert expands local types here too
+		{"recursive local slice", recursive, false},
+		{"exported type with unexported argument", rankBox, false},
+		{"array of local slices", types.NewArray(localSlice, 2), true},
 		{"array of local slices of a foreign rank", types.NewArray(localRankSlice, 2), false},
 		{"local named slice of an unexported element", localRankSlice, false},
 	} {
