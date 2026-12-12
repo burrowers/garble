@@ -46,6 +46,39 @@ stderr 'type test/main/unwritable/other\.rank: type cannot be written from anoth
 stderr 'controlflow directive on test/main/mixed\.main: variable _s2a_[0-9]+'
 stderr 'type test/main/mixed/other\.blob: type cannot be written from another package, and no unnamed equivalent is assignable'
 
+# An allocation of a slice literal whose element type is an unexported type of
+# another package has no writable declaration either: the generated file would
+# allocate an array of the emulated interface and then convert it back to the
+# declared slice type, which its own typecheck rejects.
+! exec garble build -o=alloclit-bin$exe ./alloclit
+stderr 'controlflow directive on test/main/alloclit\.main: variable _s2a_[0-9]+'
+stderr 'type \[2\]test/main/alloclit/other\.rank: type cannot be written from another package, and no unnamed equivalent is assignable'
+
+# A local value of an unexported struct type of another package is allocated by
+# the converted function even when it never crosses a block boundary: the field
+# write and the argument position both keep the value's own type, and
+# new(<emulated interface>) has no fields. It must fail closed with the same
+# diagnostic instead of emitting source whose own typecheck reports an undefined
+# field on a variable the user never wrote.
+! exec garble build -o=allocfield-bin$exe ./allocfield
+stderr 'controlflow directive on test/main/allocfield\.main: variable _s2a_[0-9]+'
+stderr 'type test/main/allocfield/other\.purse: type cannot be written from another package, and no unnamed equivalent is assignable'
+
+# The trash generator synthesizes arguments for dependency functions it picks.
+# It must skip a function whose parameter type the generated file cannot write:
+# an unexported named type of another package converts into the emulated
+# interface of its exported methods, which the argument position rejects.
+exec garble -seed=0002deadbeef build -o=trashforeign-bin$exe ./trashforeign
+exec ./trashforeign-bin$exe
+stdout 'trash ok 46'
+
+# A constant stored into a location of an unexported foreign named type is
+# converted by the language, so the generated file keeps it untyped instead of
+# converting it to the emulated interface of the type.
+exec garble build -o=stores-bin$exe ./stores
+exec ./stores-bin$exe
+stderr 'store total 22'
+
 -- go.mod --
 module test/main
 
@@ -404,7 +437,11 @@ func crossBlockForeignValue(pick bool) (int, byte, int, int, byte) {
 	for _, n := range bag {
 		total += n
 	}
-	return len(blob), blob[0], named.CellSum(cell) + total, len(sized), sized[0]
+	// A constant argument to a parameter of an unexported named type keeps its
+	// untyped form. This covers a constant of a named basic type and a nil
+	// constant for a named slice type.
+	constArg := named.LevelSum[struct{}](4) + named.BlobLen[struct{}](nil)
+	return len(blob), blob[0], named.CellSum(cell) + total + constArg, len(sized), sized[0]
 }
 
 // crossBlockMethodSetValue keeps a value of an unexported foreign named type
@@ -486,10 +523,10 @@ func main() {
 
 	genericBoxCheck()
 
-	if n, first, sum, sizedLen, sizedFirst := crossBlockForeignValue(true); n != 3 || first != 7 || sum != 16 || sizedLen != 2 || sizedFirst != 4 {
+	if n, first, sum, sizedLen, sizedFirst := crossBlockForeignValue(true); n != 3 || first != 7 || sum != 20 || sizedLen != 2 || sizedFirst != 4 {
 		panic("cross-block foreign value changed")
 	}
-	if n, first, sum, sizedLen, sizedFirst := crossBlockForeignValue(false); n != 3 || first != 1 || sum != 8 || sizedLen != 2 || sizedFirst != 9 {
+	if n, first, sum, sizedLen, sizedFirst := crossBlockForeignValue(false); n != 3 || first != 1 || sum != 12 || sizedLen != 2 || sizedFirst != 9 {
 		panic("cross-block foreign value changed")
 	}
 	if got := crossBlockMethodSetValue(true); got != 2 {
@@ -576,6 +613,19 @@ type blob []byte
 
 func MakeBlob(first byte) blob { return blob{first, 2, 3} }
 
+// level is an unexported named basic type. A constant argument to a function
+// that takes one cannot be written as itself in the converted file, because the
+// emulated interface of the type is not assignable back to it.
+type level int
+
+// LevelSum and BlobLen are generic only so the trash-block generator does not
+// take them for call targets: it offers every function whose parameters it can
+// synthesize a value for, and an unexported named basic or nil-able parameter
+// is exactly that shape. The type parameter itself is unused.
+func LevelSum[T any](l level) int { return int(l) }
+
+func BlobLen[T any](b blob) int { return len(b) }
+
 // cell is an unexported named struct type whose fields are all writable types.
 type cell struct{ N int }
 
@@ -616,6 +666,67 @@ type Box[T any] struct{ Value T }
 func (b Box[T]) Get() T {
 	return b.Value
 }
+-- stores/main.go --
+package main
+
+import (
+	"os"
+
+	"test/main/stores/other"
+)
+
+// A constant stored into a location whose type is an unexported named type of
+// another package keeps its untyped form: Go converts it to the location's type,
+// while an explicit conversion to the emulated interface of that type is not
+// assignable to it.
+//
+//garble:controlflow flatten_passes=1
+func main() {
+	purse := other.MakePurse()
+	ledger := other.MakeLedger()
+	levels := other.MakeLevels()
+	if len(os.Args) > 1 {
+		purse = other.MakePurse()
+		ledger = other.MakeLedger()
+		levels = other.MakeLevels()
+	}
+	// A struct field, a map key, a map value, a slice element, a lookup index
+	// and a channel send.
+	purse.L = 3
+	ledger[4] = 5
+	levels[0] = 6
+	other.Queue <- 7
+	println("store total", other.PurseTotal(purse)+other.LedgerTotal(ledger)+other.LevelsTotal(levels)+other.QueueTotal())
+}
+-- stores/other/other.go --
+package other
+
+// rank is an unexported named basic type, so a converted file of another
+// package cannot write it.
+type rank int
+
+// Purse carries the type in an exported field.
+type Purse struct{ L rank }
+
+func MakePurse() Purse       { return Purse{} }
+func PurseTotal(p Purse) int { return int(p.L) }
+
+// Ledger carries it as the map key and as the map value.
+type Ledger map[rank]rank
+
+func MakeLedger() Ledger       { return Ledger{} }
+func LedgerTotal(m Ledger) int { return len(m) + int(m[4]) }
+
+// Levels carries it as the slice element type.
+type Levels []rank
+
+func MakeLevels() Levels       { return Levels{0} }
+func LevelsTotal(s Levels) int { return int(s[0]) }
+
+// Queue carries it as the channel element type.
+var Queue = make(chan rank, 1)
+
+func QueueTotal() int { return int(<-Queue) }
 -- main.stderr --
 LittleEndian
 binary.LittleEndian
@@ -698,3 +809,118 @@ type blob []byte
 func (b blob) Size() int { return len(b) }
 
 func MakeBlob(n int) blob { return blob{byte(n), 2, 3, 4} }
+-- trashforeign/main.go --
+package main
+
+import (
+	"fmt"
+
+	"test/main/trashforeign/other"
+)
+
+// The trash generator picks dependency functions to call and synthesizes their
+// arguments. It must not pick one whose parameter type this file cannot write.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=64
+func work(n int) int {
+	acc := 0
+	name := "x"
+	flag := true
+	ratio := 1.5
+	box := other.NewBox(n)
+	buf := []byte{1, 2, 3}
+	for i := 0; i < n; i++ {
+		acc += i
+		if flag {
+			acc += len(name)
+		}
+		ratio *= 1.0
+		buf[0] = byte(acc)
+	}
+	return acc + int(ratio) + int(buf[0]) + other.Plain(n) + box.Get()
+}
+
+func main() { fmt.Println("trash ok", work(5)) }
+-- trashforeign/other/other.go --
+package other
+
+// rank is an unexported named basic type with no methods.
+type rank int
+
+// TakeRank takes the unexported named integer.
+func TakeRank(v rank) int { return int(v) }
+
+// Level is exported, so another package can write its name.
+type Level int
+
+// TakeLevel takes the exported named integer.
+func TakeLevel(v Level) int { return int(v) }
+
+// Box is exported, so its name can be written from another package, while one
+// of its methods takes an unexported named type of this package.
+type Box struct{ N int }
+
+// Get returns the stored value.
+func (b *Box) Get() int { return b.N }
+
+// Set stores the unexported named integer.
+func (b *Box) Set(v rank) { b.N = int(v) }
+
+// NewBox returns a Box.
+func NewBox(n int) *Box { return &Box{N: n} }
+
+// Plain is an ordinary exported function with a basic signature.
+func Plain(n int) int { return n * 2 }
+-- alloclit/main.go --
+package main
+
+import "test/main/alloclit/other"
+
+// A slice literal of an exported named type whose element type is unexported in
+// another package cannot be allocated inside the converted file: the element
+// type has no writable spelling, and the emulated interface has no elements.
+//
+//garble:controlflow flatten_passes=1
+func main() {
+	xs := other.Ranks{3, 4}
+	println(len(xs) + other.RankOf(xs[0]))
+}
+-- alloclit/other/other.go --
+package other
+
+// rank is unexported, and Ranks is an exported slice of it.
+type rank int
+
+type Ranks []rank
+
+func RankOf(v rank) int { return int(v) }
+-- allocfield/main.go --
+package main
+
+import "test/main/allocfield/other"
+
+// A local copy of a value whose type is an unexported struct type of another
+// package cannot be allocated inside the converted file: the field write and
+// the argument position both need the value's own type, and new of the
+// emulated interface has no fields.
+//
+//garble:controlflow flatten_passes=1
+func main() {
+	p := other.Make()
+	p.N = 4
+	println(other.Total(p) + p.N)
+}
+-- allocfield/other/other.go --
+package other
+
+// purse is not exported, and rank is unexported too, so the struct has no
+// writable spelling from another package.
+type rank int
+
+type purse struct {
+	L rank
+	N int
+}
+
+func Make() purse       { return purse{} }
+func Total(p purse) int { return int(p.L) + p.N }

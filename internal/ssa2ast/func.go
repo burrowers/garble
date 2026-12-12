@@ -59,8 +59,12 @@ func defaultImportNameResolver(pkg *types.Package) *ast.Ident {
 }
 
 type funcConverter struct {
-	importNameResolver  ImportNameResolver
-	tc                  *TypeConverter
+	importNameResolver ImportNameResolver
+	tc                 *TypeConverter
+	// pkg is the package the converted file belongs to, or nil when it is not
+	// known. It decides whether a name of that package can be written without
+	// the import resolver; see TypeConverter.Writable.
+	pkg                 *types.Package
 	namePrefix          string
 	valueNameMap        map[ssa.Value]string
 	ssaValueRemap       map[ssa.Value]ast.Expr
@@ -75,7 +79,11 @@ type funcConverter struct {
 }
 
 func Convert(ssaFunc *ssa.Function, cfg *ConverterConfig) (*ast.FuncDecl, error) {
-	return newFuncConverter(cfg).convert(ssaFunc)
+	fc := newFuncConverter(cfg)
+	if ssaFunc.Pkg != nil {
+		fc.pkg = ssaFunc.Pkg.Pkg
+	}
+	return fc.convert(ssaFunc)
 }
 
 func newFuncConverter(cfg *ConverterConfig) *funcConverter {
@@ -419,8 +427,14 @@ func (fc *funcConverter) convertCall(callCommon ssa.CallCommon) (*ast.CallExpr, 
 		callExpr.Fun = ah.SelectExpr(recvExpr, ast.NewIdent(callCommon.Method.Name()))
 	}
 
+	convertArg := fc.convertAssignable
+	if _, builtin := callCommon.Value.(*ssa.Builtin); builtin {
+		// Built-ins can infer their result type from an argument. In
+		// particular, append needs the slice type even for a nil slice.
+		convertArg = fc.convertSsaValue
+	}
 	for _, arg := range callCommon.Args[argsOffset:] {
-		argExpr, err := fc.convertSsaValue(arg)
+		argExpr, err := convertArg(arg)
 		if err != nil {
 			return nil, err
 		}
@@ -438,6 +452,24 @@ func (fc *funcConverter) convertCall(callCommon ssa.CallCommon) (*ast.CallExpr, 
 
 func (fc *funcConverter) convertSsaValueNonExplicitNil(ssaValue ssa.Value) (ast.Expr, error) {
 	return fc.ssaValue(ssaValue, false)
+}
+
+// convertAssignable lets the destination type a constant when an explicit
+// conversion would substitute an incompatible type, such as interface{} for
+// an unexported integer type from another package.
+func (fc *funcConverter) convertAssignable(value ssa.Value) (ast.Expr, error) {
+	val, ok := value.(*ssa.Const)
+	if !ok || fc.tc.Writable(fc.pkg, value.Type()) {
+		return fc.convertSsaValue(value)
+	}
+	if val.Value == nil {
+		// ssaValue keeps the bare nil form and still writes a zero composite
+		// literal or a fresh allocation where those are the only valid forms.
+		return fc.ssaValue(value, false)
+	}
+	// Every constant other than nil has a basic underlying type, and Go
+	// converts an untyped literal to the target type.
+	return ah.ConstToAst(val.Value), nil
 }
 
 func (fc *funcConverter) convertSsaValue(ssaValue ssa.Value) (ast.Expr, error) {
@@ -838,7 +870,7 @@ func (fc *funcConverter) indexOperand(indexed, index ssa.Value) (ast.Expr, error
 	if indexFolds(indexed, index) {
 		return fc.constOperand(index)
 	}
-	return fc.convertSsaValue(index)
+	return fc.convertAssignable(index)
 }
 
 // sliceOperand renders a slice bound, quoting a constant bound that the type
@@ -1064,6 +1096,15 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 		switch instr := instr.(type) {
 		case *ssa.Alloc:
 			varType := instr.Type().Underlying().(*types.Pointer).Elem()
+			// The allocation's element type is the type of the variable that
+			// stands for it, so it has to be written as itself. Convert would
+			// otherwise substitute the emulated interface of an unexported
+			// type of another package, and the generated file then either
+			// fails its own typecheck or reports an unrelated error on a
+			// variable the user never wrote.
+			if !fc.tc.writesExact(varType) {
+				return fmt.Errorf("variable %s: type %s: %w", fc.getVarName(instr), varType, ErrUnwritableVarType)
+			}
 			varExpr, err := fc.tc.Convert(varType)
 			if err != nil {
 				return err
@@ -1201,11 +1242,11 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 			if err != nil {
 				return err
 			}
-			keyExpr, err := fc.convertSsaValue(instr.Key)
+			keyExpr, err := fc.convertAssignable(instr.Key)
 			if err != nil {
 				return err
 			}
-			valueExpr, err := fc.convertSsaValue(instr.Value)
+			valueExpr, err := fc.convertAssignable(instr.Value)
 			if err != nil {
 				return err
 			}
@@ -1354,7 +1395,7 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 			if err != nil {
 				return err
 			}
-			valExpr, err := fc.convertSsaValue(instr.X)
+			valExpr, err := fc.convertAssignable(instr.X)
 			if err != nil {
 				return err
 			}
@@ -1406,7 +1447,7 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 			if err != nil {
 				return err
 			}
-			valExpr, err := fc.convertSsaValue(instr.Val)
+			valExpr, err := fc.convertAssignable(instr.Val)
 			if err != nil {
 				return err
 			}

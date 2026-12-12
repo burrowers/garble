@@ -108,6 +108,12 @@ func Obfuscate(fset *token.FileSet, ssaPkg *ssa.Package, files []*ast.File, obfR
 			if !ok || funcDecl.Doc == nil {
 				continue
 			}
+			// A declaration without a body is implemented elsewhere, such as in
+			// assembly. It has no statements to convert, and it has to keep its
+			// signature and its missing body for that implementation to be used.
+			if funcDecl.Body == nil {
+				continue
+			}
 
 			for _, comment := range funcDecl.Doc.List {
 				params, hasDirective := parseDirective(comment.Text)
@@ -196,7 +202,7 @@ func Obfuscate(fset *token.FileSet, ssaPkg *ssa.Package, files []*ast.File, obfR
 			return "", nil, nil, fmt.Errorf("controlflow directive on %s: %w", ssaFunc, err)
 		}
 		if trashBlockCount > 0 && trashGen == nil {
-			trashGen = newTrashGenerator(ssaPkg.Prog, funcConfig.ImportNameResolver, obfRand)
+			trashGen = newTrashGenerator(ssaPkg, funcConfig.ImportNameResolver, obfRand)
 		}
 
 		applyObfuscation := func(ssaFunc *ssa.Function) []dispatcherInfo {

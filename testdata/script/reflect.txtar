@@ -5,7 +5,7 @@ exec ./main
 cmp stdout main.stdout
 
 ! binsubstr main$exe 'garble_main.go' 'test/main' 'importedpkg.','IndirectObfuscated' 'IndirectNamedWithoutReflect' 'AliasIndirectNamedWithReflect' 'AliasIndirectNamedWithoutReflect' 'FmtTypeField' 'LocalObfuscated' 'CallResultObfuscated'
-binsubstr main$exe 'ReflectInDefined' 'ExportedField2' 'unexportedField2' 'IndirectUnobfuscated' 'IndirectNamedWithReflect' 'ForeignNamedType' 'DownstreamField' 'SiblingField' 'anyTableRow'
+binsubstr main$exe 'ReflectInDefined' 'ExportedField2' 'unexportedField2' 'IndirectUnobfuscated' 'IndirectNamedWithReflect' 'ForeignNamedType' 'DownstreamField' 'SiblingField' 'anyTableRow' 'PanicCarriedAlpha' 'GenericPanicAlpha' 'InterfacePanicAlpha' 'DepPanicAlpha'
 stderr '^\*main\.StoredEarly$'
 stderr '^\*main\.TaintedLate$'
 stderr '^\*main\.FirstParam$'
@@ -1792,6 +1792,16 @@ type interfaceRow struct {
 func InterfaceRows() []any {
 	return []any{&interfaceRow{CrossAlpha: "a", CrossBeta: 1}}
 }
+
+// PanicOwnType leaves this package only through panic: the caller recovers it
+// and reflects on a type it never names in its own source.
+type PanicOwnType struct {
+	DepPanicAlpha string
+}
+
+func PanicWithOwnType() {
+	panic(PanicOwnType{DepPanicAlpha: "dep"})
+}
 -- importedpkg2/imported2.go --
 package importedpkg2
 
@@ -1933,8 +1943,11 @@ func checkTypelinks() {
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
+
+	"test/main/importedpkg"
 )
 
 func report(name string, r any) {
@@ -1942,6 +1955,78 @@ func report(name string, r any) {
 		panic(fmt.Sprintf("%s recovered %v, want boom", name, r))
 	}
 	fmt.Println("ok", name)
+}
+
+// A value whose only route out of its function is panic() crosses the package
+// boundary through the runtime: the deferred recover is the sole reader, and
+// the boxed type exists only in the panicking package.
+type panicCarriedValue struct {
+	PanicCarriedAlpha string
+	PanicCarriedBeta  int
+}
+
+func recoverPanicCarried() {
+	defer func() {
+		value := recover()
+		typ := reflect.TypeOf(value)
+		_, found := typ.FieldByName("PanicCarriedAlpha")
+		out, err := json.Marshal(value)
+		fmt.Printf("panic carried: %s %s %v %s %v\n", typ.Name(), typ.Field(0).Name, found, out, err)
+	}()
+	panic(panicCarriedValue{PanicCarriedAlpha: "a", PanicCarriedBeta: 4})
+}
+
+type panicGenericValue struct {
+	GenericPanicAlpha string
+}
+
+// A generic function panics with its type parameter, so only the call site
+// knows which concrete type the recovered value has.
+func panicGeneric[T any](value T) {
+	panic(value)
+}
+
+func recoverGenericPanic() {
+	defer func() {
+		value := recover()
+		typ := reflect.TypeOf(value)
+		_, found := typ.FieldByName("GenericPanicAlpha")
+		fmt.Printf("generic panic carried: %s %s %v\n", typ.Name(), typ.Field(0).Name, found)
+	}()
+	panicGeneric(panicGenericValue{GenericPanicAlpha: "g"})
+}
+
+type panicInterfaceValue struct {
+	InterfacePanicAlpha string
+}
+
+// A panicking helper only sees an interface parameter, so the concrete type is
+// boxed at the call site.
+func panicInterface(value any) {
+	panic(value)
+}
+
+func recoverInterfacePanic() {
+	defer func() {
+		value := recover()
+		typ := reflect.TypeOf(value)
+		_, found := typ.FieldByName("InterfacePanicAlpha")
+		fmt.Printf("interface panic carried: %s %s %v\n", typ.Name(), typ.Field(0).Name, found)
+	}()
+	panicInterface(panicInterfaceValue{InterfacePanicAlpha: "i"})
+}
+
+// The same route must work when the panicking package is the one that declares
+// the type, so the recording cannot live in the recovering package.
+func recoverDependencyPanic() {
+	defer func() {
+		value := recover()
+		typ := reflect.TypeOf(value)
+		_, found := typ.FieldByName("DepPanicAlpha")
+		out, err := json.Marshal(value)
+		fmt.Printf("dependency panic carried: %s %s %v %s %v\n", typ.Name(), typ.Field(0).Name, found, out, err)
+	}()
+	importedpkg.PanicWithOwnType()
 }
 
 type recoverReceiver struct{}
@@ -1962,6 +2047,10 @@ func checkReflectedRecover() {
 		defer f()
 		panic("boom")
 	}()
+	recoverPanicCarried()
+	recoverGenericPanic()
+	recoverInterfacePanic()
+	recoverDependencyPanic()
 }
 -- ormapi/ormapi.go --
 package ormapi
@@ -2064,6 +2153,10 @@ var _ ormapi.Merger = Inspector{}
 M called
 ok MakeFunc
 ok Method
+panic carried: panicCarriedValue PanicCarriedAlpha true {"PanicCarriedAlpha":"a","PanicCarriedBeta":4} <nil>
+generic panic carried: panicGenericValue GenericPanicAlpha true
+interface panic carried: panicInterfaceValue InterfacePanicAlpha true
+dependency panic carried: PanicOwnType DepPanicAlpha true {"DepPanicAlpha":"dep"} <nil>
 9000
 {5 0 {}}
 ReflectTypeOf

@@ -24,6 +24,7 @@ import (
 
 	"golang.org/x/tools/go/ast/astutil"
 	"golang.org/x/tools/go/ssa"
+	ah "mvdan.cc/garble/internal/asthelper"
 	"mvdan.cc/garble/internal/ctrlflow"
 	"mvdan.cc/garble/internal/literals"
 )
@@ -91,12 +92,7 @@ func linknamedVariableTargets(files []*ast.File) map[string]string {
 				continue
 			}
 			for _, comment := range doc.List {
-				dir, ok := ast.ParseDirective(token.NoPos, comment.Text)
-				if !ok || dir.Tool != "go" || (dir.Name != "linkname" && dir.Name != "linknamestd") {
-					continue
-				}
-				// //go:linkname localName newName
-				fields := strings.Fields(comment.Text)
+				fields := ah.LinknameFields(comment.Text)
 				if len(fields) != 3 {
 					continue
 				}
@@ -464,19 +460,13 @@ func (tf *transformer) transformAsm(args []string) ([]string, error) {
 		return append(flags, newPaths...), nil
 	}
 
-	var debugArtifacts cachedDebugArtifacts
-	if flagDebugDir != "" {
-		debugArtifacts.SourceFiles = make(map[string][]byte)
-		debugArtifacts.GarbledFiles = make(map[string][]byte)
-	}
+	debugArtifacts := newDebugArtifacts()
 	includes := &asmIncludes{
-		tf:       tf,
-		pkgDir:   filepath.Join(sharedTempDir, tf.curPkg.obfuscatedSourceDir()),
-		names:    make(map[string]string),
-		visiting: make(map[string]bool),
-	}
-	if flagDebugDir != "" {
-		includes.debugArtifacts = &debugArtifacts
+		tf:             tf,
+		pkgDir:         filepath.Join(sharedTempDir, tf.curPkg.obfuscatedSourceDir()),
+		names:          make(map[string]string),
+		visiting:       make(map[string]bool),
+		debugArtifacts: debugArtifacts,
 	}
 	for _, path := range paths {
 		basename := filepath.Base(path)
@@ -484,11 +474,8 @@ func (tf *transformer) transformAsm(args []string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if flagDebugDir != "" {
-			debugArtifacts.SourceFiles[basename] = src
-			if err := writeDebugDirFile(debugDirSourceSubdir, tf.curPkg, basename, src); err != nil {
-				return nil, err
-			}
+		if err := debugArtifacts.recordSource(tf.curPkg, basename, src); err != nil {
+			return nil, err
 		}
 		content, err := includes.rewrite(src)
 		if err != nil {
@@ -504,11 +491,11 @@ func (tf *transformer) transformAsm(args []string) ([]string, error) {
 		} else {
 			newPaths = append(newPaths, path)
 		}
-		if flagDebugDir != "" {
+		if debugArtifacts != nil {
 			debugArtifacts.GarbledFiles[basename] = content
 		}
 	}
-	if err := saveDebugArtifactsForPkg(tf.curPkg, debugCacheKindAsm, debugArtifacts); err != nil {
+	if err := debugArtifacts.save(tf.curPkg, debugCacheKindAsm); err != nil {
 		return nil, err
 	}
 
@@ -517,32 +504,124 @@ func (tf *transformer) transformAsm(args []string) ([]string, error) {
 
 // replaceGoAsmNames updates complete go_asm.h constant identifiers without
 // rewriting longer assembly symbol names which happen to share a prefix.
+//
+// Only code can name a constant. cmd/asm writes the bytes of a $"..." string or
+// $'c' rune operand into the object file as program data, and an #include
+// argument names a path, so a name spelled inside a quoted span has to keep its
+// spelling there; rewriting it would change the data and, since the operand's
+// width is fixed, usually fail the assembly. A comment is text for the reader
+// and is copied verbatim as well.
 func replaceGoAsmNames(content string, nameMap map[string]string) string {
 	var out strings.Builder
-	for len(content) > 0 {
-		r, size := utf8.DecodeRuneInString(content)
+	inComment := false
+	for _, line := range strings.SplitAfter(content, "\n") {
+		if line == "" {
+			continue
+		}
+		body := strings.TrimSuffix(line, "\n")
+		code, comment := body, ""
+		if i := asmCommentStart([]byte(body), inComment); i >= 0 {
+			code, comment = body[:i], body[i:]
+		}
+		rewritten, open := replaceGoAsmNamesInCode(code, nameMap, inComment)
+		out.WriteString(rewritten)
+		inComment = open
+		out.WriteString(comment)
+		if len(body) != len(line) {
+			out.WriteByte('\n')
+		}
+	}
+	return out.String()
+}
+
+// replaceGoAsmNamesInCode rewrites go_asm.h identifiers in the code part of one
+// assembly line, keeping any quoted operand's bytes and any /* */ comment
+// verbatim, and reports whether a block comment is still open at its end.
+func replaceGoAsmNamesInCode(code string, nameMap map[string]string, inComment bool) (string, bool) {
+	var out strings.Builder
+	out.Grow(len(code))
+	for len(code) > 0 {
+		if inComment {
+			end := strings.Index(code, "*/")
+			if end < 0 {
+				out.WriteString(code)
+				return out.String(), true
+			}
+			out.WriteString(code[:end+2])
+			code = code[end+2:]
+			inComment = false
+			continue
+		}
+		if strings.HasPrefix(code, "/*") {
+			out.WriteString("/*")
+			code = code[2:]
+			inComment = true
+			continue
+		}
+		if end, ok := asmQuotedOperandEnd(code); ok {
+			out.WriteString(code[:end])
+			code = code[end:]
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(code)
 		if !unicode.IsLetter(r) && r != '_' {
-			out.WriteString(content[:size])
-			content = content[size:]
+			out.WriteString(code[:size])
+			code = code[size:]
 			continue
 		}
 		end := size
-		for end < len(content) {
-			r, size = utf8.DecodeRuneInString(content[end:])
+		for end < len(code) {
+			r, size = utf8.DecodeRuneInString(code[end:])
 			if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' {
 				break
 			}
 			end += size
 		}
-		name := content[:end]
+		name := code[:end]
 		if replacement := nameMap[name]; replacement != "" {
 			out.WriteString(replacement)
 		} else {
 			out.WriteString(name)
 		}
-		content = content[end:]
+		code = code[end:]
 	}
-	return out.String()
+	return out.String(), false
+}
+
+// asmQuotedOperandEnd reports the index just past a quoted operand which starts
+// code, which is a double-quoted string or a rune operand introduced by $. A
+// single quote is a rune operand only in the second form, so an apostrophe in
+// code is left alone.
+func asmQuotedOperandEnd(code string) (int, bool) {
+	i := 0
+	switch {
+	case code[0] == '"':
+	case code[0] == '$':
+		for i++; i < len(code) && (code[i] == ' ' || code[i] == '	'); i++ {
+		}
+		if i >= len(code) || (code[i] != '"' && code[i] != '\'') {
+			return 0, false
+		}
+	default:
+		return 0, false
+	}
+	return asmQuoteEnd(code, i), true
+}
+
+// asmQuoteEnd returns the index just past the quoted span which opens at
+// code[i], or len(code) when the span is unterminated, in which case the caller
+// keeps the remaining bytes verbatim. A backslash escapes the byte after it, so
+// it cannot close the span.
+func asmQuoteEnd[T string | []byte](code T, i int) int {
+	quote := code[i]
+	for i++; i < len(code); i++ {
+		if code[i] == '\\' {
+			i++ // an escape cannot close the span
+		} else if code[i] == quote {
+			return i + 1
+		}
+	}
+	return len(code)
 }
 
 // saveGoAsmNames saves go_asm.h constant name mappings to the build cache;
@@ -649,8 +728,11 @@ var mappedToolchainSymbols = map[string][]string{
 	"simd/archsimd": {"v128", "v256", "v512"},
 }
 
-// obfuscatedPackageObjectName is the shared package-level naming rule used by
-// source transformation and the symbol map consumed by patched tools.
+func renameFunctionAtEmission(lpkg *listedPackage, name string) bool {
+	return lpkg.Standard && compilerNamedFunctions[lpkg.baseImportPath()][name]
+}
+
+// obfuscatedPackageObjectName computes the emitted package-level name.
 func obfuscatedPackageObjectName(lpkg *listedPackage, name string) string {
 	if !lpkg.toObfuscate() || isToolchainNameDependency(lpkg.baseImportPath(), name) ||
 		lpkg.isMainLinknameTarget(name) {
@@ -670,6 +752,7 @@ func (tf *transformer) validateMappedSymbolNames() {
 	if symbols == nil {
 		symbols = make(map[string]bool)
 	}
+	maps.Copy(symbols, compilerNamedFunctions[tf.curPkg.baseImportPath()])
 	for _, name := range builtinSymbols[tf.curPkg.ImportPath] {
 		symbols[name] = true
 	}
@@ -697,45 +780,42 @@ func (tf *transformer) validateMappedSymbolNames() {
 // object file unchanged, and its preprocessor replaces a macro body into such
 // an operand, so a literal has to be skipped whole wherever it is written. The
 // one exception, the argument of an #include, is read before this scan runs.
-func asmNameDot(line []byte) int {
+// A /* */ comment is skipped whole too, since its text is neither code nor
+// data: an unpaired quote in it would otherwise swallow the names behind it.
+// The caller says whether the previous line already opened such a comment.
+func asmNameDot(line []byte, inComment bool) int {
 	for i := 0; i < len(line); {
+		if inComment {
+			end := bytes.Index(line[i:], []byte("*/"))
+			if end < 0 {
+				return -1 // the comment continues on a later line
+			}
+			i += end + 2
+			inComment = false
+			continue
+		}
 		r, size := utf8.DecodeRune(line[i:])
+		if r == '/' && i+1 < len(line) && line[i+1] == '*' {
+			inComment = true
+			i += 2
+			continue
+		}
 		if r == '·' {
 			return i
 		}
 		if r == '"' {
-			// A double-quoted span is data in every position; an escape
-			// cannot close it.
-			j := i + size
-			for ; j < len(line); j++ {
-				if line[j] == '\\' {
-					j++
-				} else if line[j] == '"' {
-					j++
-					break
-				}
-			}
-			i = j
+			// A double-quoted span is data in every position.
+			i = asmQuoteEnd(line, i)
 			continue
 		}
 		if r == '$' {
-			// Literal operands are spelled $"text" or $'c'; an escape cannot
-			// close one.
+			// Literal operands are spelled $"text" or $'c'.
 			j := i + size
-			for j < len(line) && (line[j] == ' ' || line[j] == '\t') {
+			for j < len(line) && (line[j] == ' ' || line[j] == '	') {
 				j++
 			}
 			if j < len(line) && (line[j] == '"' || line[j] == '\'') {
-				quote := line[j]
-				for j++; j < len(line); j++ {
-					if line[j] == '\\' {
-						j++
-					} else if line[j] == quote {
-						j++
-						break
-					}
-				}
-				i = j
+				i = asmQuoteEnd(line, j)
 				continue
 			}
 		}
@@ -745,13 +825,26 @@ func asmNameDot(line []byte) int {
 }
 
 // asmCommentStart returns the index in line of the first // which starts a
-// comment, or -1. A // inside a quoted operand or an include path is not a
-// comment: cmd/asm writes the bytes of a $"..." string or $'c' rune into the
-// object file unchanged and resolves the argument of an #include as a path, so
-// the quoted span has to be skipped whole.
-func asmCommentStart(line []byte) int {
+// comment, or -1. A // inside a quoted operand, an include path or a /* */
+// comment is not a comment: cmd/asm writes the bytes of a $"..." string or
+// $'c' rune into the object file unchanged, resolves the argument of an
+// #include as a path, and skips a /* */ span whole. The quoted span and the
+// block comment therefore have to be skipped, or a // inside them would cut the
+// line short and leave the rest of it, including the end of the comment, out of
+// the rewritten file. The caller says whether the previous line already opened
+// such a comment, because only the first line of one carries the opener.
+func asmCommentStart(line []byte, inComment bool) int {
 	dollar := false // the last non-space byte was $, so 'c' is a rune operand
 	for i := 0; i < len(line); {
+		if inComment {
+			end := bytes.Index(line[i:], []byte("*/"))
+			if end < 0 {
+				return -1 // the comment continues on a later line
+			}
+			i += end + 2
+			inComment = false
+			continue
+		}
 		c := line[i]
 		if c == ' ' || c == '	' {
 			i++
@@ -767,18 +860,16 @@ func asmCommentStart(line []byte) int {
 				i++
 				continue
 			}
-			for i++; i < len(line); i++ {
-				if line[i] == '\\' {
-					i++ // an escape cannot close the literal
-				} else if line[i] == c {
-					i++
-					break
-				}
-			}
+			i = asmQuoteEnd(line, i)
 			continue
 		case '/':
 			if i+1 < len(line) && line[i+1] == '/' {
 				return i
+			}
+			if i+1 < len(line) && line[i+1] == '*' {
+				inComment = true
+				i += 2
+				continue
 			}
 		}
 		i++
@@ -786,7 +877,7 @@ func asmCommentStart(line []byte) int {
 	return -1
 }
 
-func (tf *transformer) replaceAsmNames(buf *bytes.Buffer, remaining []byte) {
+func (tf *transformer) replaceAsmNames(buf *bytes.Buffer, remaining []byte, inComment bool) {
 	// We need to replace all function references with their obfuscated name
 	// counterparts.
 	// Luckily, all func names in Go assembly files are immediately followed
@@ -807,7 +898,8 @@ func (tf *transformer) replaceAsmNames(buf *bytes.Buffer, remaining []byte) {
 	asmPeriodLen := utf8.RuneLen(asmPeriod)
 
 	for {
-		periodIdx := asmNameDot(remaining)
+		periodIdx := asmNameDot(remaining, inComment)
+		inComment = false // the scan above consumed the line
 		if periodIdx < 0 {
 			buf.Write(remaining)
 			remaining = nil
@@ -960,12 +1052,9 @@ func (ai *asmIncludes) copy(includePath string) (string, bool, error) {
 	ai.visiting[includePath] = true
 	defer delete(ai.visiting, includePath)
 
-	if ai.debugArtifacts != nil {
-		basename := filepath.Base(includePath)
-		ai.debugArtifacts.SourceFiles[basename] = content
-		if err := writeDebugDirFile(debugDirSourceSubdir, ai.tf.curPkg, basename, content); err != nil {
-			return "", false, err
-		}
+	basename := filepath.Base(includePath)
+	if err := ai.debugArtifacts.recordSource(ai.tf.curPkg, basename, content); err != nil {
+		return "", false, err
 	}
 
 	out, err := ai.rewrite(content)
@@ -978,9 +1067,111 @@ func (ai *asmIncludes) copy(includePath string) (string, bool, error) {
 		return "", false, err
 	}
 	if ai.debugArtifacts != nil {
-		ai.debugArtifacts.GarbledFiles[filepath.Base(includePath)] = out
+		ai.debugArtifacts.GarbledFiles[basename] = out
 	}
 	return name, false, nil
+}
+
+// asmIncludeOperand returns the quoted operand of an include directive, the
+// text which follows it on the line, and whether line is such a directive.
+// cmd/asm/internal/lex reads '#' and then the next token, so whitespace between
+// the hash and the directive word is legal and has to be accepted here too;
+// without it the header is neither copied nor rewritten and the assembler falls
+// back to the plaintext file in the package directory. Only the operand of the
+// directive is returned, so a trailing comment stays out of the path.
+func asmIncludeOperand(line string) (operand, rest string, ok bool) {
+	rest, ok = strings.CutPrefix(line, "#")
+	if !ok {
+		return "", "", false
+	}
+	rest = strings.TrimLeft(rest, " 	")
+	rest, ok = strings.CutPrefix(rest, "include")
+	if !ok {
+		return "", "", false
+	}
+	// The directive word ends at whitespace or at the quoted file name.
+	if rest != "" && rest[0] != ' ' && rest[0] != '	' && rest[0] != '"' {
+		return "", "", false
+	}
+	operand = strings.TrimLeft(rest, " 	")
+	if !strings.HasPrefix(operand, "\"") {
+		return "", "", false // cmd/asm expects a quoted path and rejects anything else
+	}
+	end := asmQuoteEnd(operand, 0)
+	return operand[:end], operand[end:], true
+}
+
+// asmLineState carries the two facts which cmd/asm/internal/lex keeps from one
+// source line to the next and which decide whether a '#' starts a directive.
+// The lexer skips whitespace and comments before the '#' token, so a directive
+// may follow them; a newline inside a /* */ comment is part of the comment and
+// is not returned as a token, so it does not begin a new statement, which is
+// why a block comment opened after code keeps a '#' on a later line from being
+// a directive.
+type asmLineState struct {
+	inComment bool // a /* */ comment is open at the end of the previous line
+	codeSeen  bool // a token other than whitespace or a comment has been read
+}
+
+// include reports the include directive on this line, if any, as the text
+// before the '#', its quoted operand and the text after it, and leaves the
+// state at the end of the line.
+func (st *asmLineState) include(line string) (prefix, operand, rest string, ok bool) {
+	// A newline which ends the line while a block comment is open is part of
+	// the comment, so only a line that ends outside one begins a new statement.
+	defer func() {
+		if !st.inComment {
+			st.codeSeen = false
+		}
+	}()
+	dollar := false // the last non-space byte was $, so 'c' is a rune operand
+	for i := 0; i < len(line); {
+		if st.inComment {
+			end := strings.Index(line[i:], "*/")
+			if end < 0 {
+				return // the comment continues on the next line
+			}
+			i += end + 2
+			st.inComment = false
+			continue
+		}
+		c := line[i]
+		if c == ' ' || c == '	' || c == '\r' {
+			i++
+			continue
+		}
+		prevDollar := dollar
+		dollar = c == '$'
+		switch {
+		case strings.HasPrefix(line[i:], "//"):
+			return // the rest of the line is a comment
+		case strings.HasPrefix(line[i:], "/*"):
+			st.inComment = true
+			i += 2
+		case c == '#' && !st.codeSeen:
+			op, after, found := asmIncludeOperand(line[i:])
+			if !found {
+				st.codeSeen = true
+				i++
+				continue
+			}
+			if !ok {
+				ok = true
+				prefix = line[:i]
+				operand = op
+				rest = after
+			}
+			st.codeSeen = true
+			i = len(line) - len(after)
+		case c == '"' || (c == '\'' && prevDollar):
+			st.codeSeen = true
+			i = asmQuoteEnd(line, i)
+		default:
+			st.codeSeen = true
+			i++
+		}
+	}
+	return prefix, operand, rest, ok
 }
 
 // rewrite copies the headers which src includes, rewrites the names in src and
@@ -993,6 +1184,7 @@ func (ai *asmIncludes) copy(includePath string) (string, bool, error) {
 // which are program data.
 func (ai *asmIncludes) rewrite(src []byte) ([]byte, error) {
 	var out bytes.Buffer
+	var state asmLineState
 	for rest := src; len(rest) > 0; {
 		line := rest
 		if i := bytes.IndexByte(rest, '\n'); i >= 0 {
@@ -1001,8 +1193,30 @@ func (ai *asmIncludes) rewrite(src []byte) ([]byte, error) {
 			rest = nil
 		}
 		text := string(line)
+		inComment := state.inComment // a block comment open before this line
+		// Preprocessor lines to include another file, which cmd/asm accepts
+		// behind whitespace or a comment and with or without whitespace
+		// between '#' and the directive word.
+		// For example: #include "foo.h", # include "foo.h" or
+		// /* a note */ #include "foo.h"
+		if prefix, quoted, following, ok := state.include(text); ok {
+			name, found, err := ai.include(quoted)
+			if err != nil {
+				return nil, err
+			}
+			if !found {
+				out.WriteString(text) // a header file provided by Go or the system
+			} else {
+				out.WriteString(prefix)
+				out.WriteString("#include ")
+				out.WriteString(strconv.Quote(name))
+				out.WriteString(following)
+			}
+			out.WriteByte('\n')
+			continue
+		}
 		bare := text
-		if i := asmCommentStart(line); i == 0 {
+		if i := asmCommentStart(line, inComment); i == 0 {
 			// A whole-line comment may be a directive such as //go:build.
 			out.WriteString(text)
 			out.WriteByte('\n')
@@ -1010,24 +1224,8 @@ func (ai *asmIncludes) rewrite(src []byte) ([]byte, error) {
 		} else if i > 0 {
 			bare = text[:i]
 		}
-		// Preprocessor lines to include another file.
-		// For example: #include "foo.h"
-		if quoted, ok := strings.CutPrefix(bare, "#include"); ok {
-			name, found, err := ai.include(quoted)
-			if err != nil {
-				return nil, err
-			}
-			if !found {
-				out.WriteString(bare) // a header file provided by Go or the system
-			} else {
-				out.WriteString("#include ")
-				out.WriteString(strconv.Quote(name))
-			}
-			out.WriteByte('\n')
-			continue
-		}
 		// Anything else is regular assembly; replace function names.
-		ai.tf.replaceAsmNames(&out, []byte(bare))
+		ai.tf.replaceAsmNames(&out, []byte(bare), inComment)
 		out.WriteByte('\n')
 	}
 	return out.Bytes(), nil
@@ -1165,18 +1363,14 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var debugArtifacts cachedDebugArtifacts
-	if flagDebugDir != "" {
-		debugArtifacts.SourceFiles = make(map[string][]byte)
-		debugArtifacts.GarbledFiles = make(map[string][]byte)
+	debugArtifacts := newDebugArtifacts()
+	if debugArtifacts != nil {
 		for _, path := range paths {
 			content, err := os.ReadFile(path)
 			if err != nil {
 				return nil, err
 			}
-			basename := filepath.Base(path)
-			debugArtifacts.SourceFiles[basename] = content
-			if err := writeDebugDirFile(debugDirSourceSubdir, tf.curPkg, basename, content); err != nil {
+			if err := debugArtifacts.recordSource(tf.curPkg, filepath.Base(path), content); err != nil {
 				return nil, err
 			}
 		}
@@ -1355,7 +1549,7 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 		} else {
 			newPaths = append(newPaths, path)
 		}
-		if flagDebugDir != "" {
+		if debugArtifacts != nil {
 			// printFile prints into a shared buffer which the next file
 			// overwrites, so the artifact must own its bytes.
 			debugArtifacts.GarbledFiles[basename] = bytes.Clone(src)
@@ -1364,7 +1558,7 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 	if tf.curPkg.baseImportPath() == "runtime" && flagTiny {
 		validateDirectRuntimeStripping(runtimeStrippedByFile)
 	}
-	if err := saveDebugArtifactsForPkg(tf.curPkg, debugCacheKindCompile, debugArtifacts); err != nil {
+	if err := debugArtifacts.save(tf.curPkg, debugCacheKindCompile); err != nil {
 		return nil, err
 	}
 	flags = flagSetValue(flags, "-importcfg", newImportCfg)
@@ -1399,7 +1593,7 @@ func (tf *transformer) transformDirectives(comments []*ast.CommentGroup) error {
 				// Go 1.27's //go:linknamestd takes the same arguments;
 				// it only differs in relaxing the linker's checklinkname
 				// restriction for references to standard library symbols.
-				fields := strings.Fields(comment.Text)
+				fields := ah.LinknameFields(comment.Text)
 				if len(fields) < 2 {
 					continue
 				}
@@ -1534,7 +1728,14 @@ func (tf *transformer) transformLinkname(localName, newName string) (string, str
 				foreignName = newName[pkgSplit:]
 				break
 			}
-			continue
+			// A standard package names other standard packages freely, so a
+			// test-only package which this build does not contain stays inert.
+			// Any other package may exist in its own right under such a name,
+			// so fall through to the ordinary lookup, which leaves made up
+			// names alone.
+			if tf.curPkg.Standard {
+				continue
+			}
 		}
 
 		var err error
@@ -1862,6 +2063,10 @@ func (tf *transformer) useAllImports(file *ast.File) {
 // obj may belong to curPkg or any dependency, found via [listPackage]. tf.fieldToStruct
 // must be populated when obj may be a struct field.
 func (tf *transformer) obfuscatedObjectName(obj types.Object) (string, bool) {
+	return tf.objectName(obj, false)
+}
+
+func (tf *transformer) objectName(obj types.Object, forSource bool) (string, bool) {
 	pkg := obj.Pkg()
 	if pkg == nil {
 		return "", false // universe scope
@@ -1934,6 +2139,9 @@ func (tf *transformer) obfuscatedObjectName(obj types.Object) (string, bool) {
 		debugName = "type"
 	case *types.Func:
 		debugName = "func"
+		if forSource && renameFunctionAtEmission(lpkg, name) {
+			return "", false
+		}
 		// The compiler and linker recognize package initialization and the
 		// executable entry point. Test discovery has already happened in
 		// cmd/go; its generated references are transformed along with tests.
@@ -2049,7 +2257,7 @@ func (tf *transformer) transformGoFile(file *ast.File) *ast.File {
 			obj = tname
 		}
 
-		if newName, ok := tf.obfuscatedObjectName(obj); ok {
+		if newName, ok := tf.objectName(obj, true); ok {
 			node.Name = newName
 		}
 		return true

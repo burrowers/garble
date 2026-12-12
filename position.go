@@ -124,6 +124,35 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 	var origCallPositions []token.Pos
 	var generatedIdent []bool
 	var origStmtPositions []token.Pos
+	// Package-level variable initializers run before any function body, and a
+	// panic they raise is reported at the initializer expression. Such an
+	// expression is neither a statement nor a call, so it needs positions of
+	// its own, or its frame names no file and reports the printed line.
+	var origValuePositions []token.Pos
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			values, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for _, value := range values.Values {
+				// A generated declaration pins all of its positions to one
+				// site between the imports and the first declaration, so its
+				// name and value share a position. Such a declaration holds
+				// no source information, and its marker's line would mask the
+				// first real initializer behind it.
+				pos := value.Pos()
+				if len(values.Names) == 0 || !values.Names[0].Pos().IsValid() || values.Names[0].Pos() >= pos {
+					pos = token.NoPos
+				}
+				origValuePositions = append(origValuePositions, pos)
+			}
+		}
+	}
 	// A block's closing brace is its own position in the runtime: the
 	// compiler places the return instruction and a deferred call's return
 	// site there. It is not a statement, so it needs its own positions.
@@ -222,6 +251,25 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 		}
 	}
 
+	valuePositions := make(map[int]origPosition, len(origValuePositions))
+	valueIndex := 0
+	for _, decl := range printed.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			values, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for _, value := range values.Values {
+				record(valuePositions, origValuePositions, valueIndex, value.Pos())
+				valueIndex++
+			}
+		}
+	}
+
 	copied := 0
 	printBuf2.Reset()
 
@@ -309,6 +357,14 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 			// block ends only need one when go/printer changed the line
 			// spacing or a transform moved code, as their line would
 			// otherwise drift.
+			if want := markerLine + (line - markerAtLine); !haveMarker || want != origPos.pos.Line {
+				writeMarker(fsetFile.Position(pos).Offset, line, origPos)
+			}
+		}
+		if origPos, ok := valuePositions[fsetFile.Offset(pos)]; ok && !generated {
+			// A package-level initializer runs before any statement, so the
+			// file's name reaches the runtime only through one of its own
+			// markers. Like a statement, it needs one on drift.
 			if want := markerLine + (line - markerAtLine); !haveMarker || want != origPos.pos.Line {
 				writeMarker(fsetFile.Position(pos).Offset, line, origPos)
 			}
