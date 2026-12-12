@@ -46,7 +46,7 @@ Use -test to reverse frames from a binary built with "garble test":
 	// We don't actually run `go list -toolexec=garble`; we only use toolexecCmd
 	// to ensure that sharedCache.ListedPackages is filled.
 	_, err := toolexecCmd("list", append(flags, pkg))
-	defer os.RemoveAll(os.Getenv("GARBLE_SHARED"))
+	defer os.RemoveAll(sharedTempDir)
 	if err != nil {
 		return err
 	}
@@ -277,6 +277,21 @@ func newReverser() (*strings.Replacer, map[string]string, error) {
 					// Calls use their opening parenthesis; keep old callee positions reversible.
 					addPosition(node.Lparen)
 					addPosition(node.Pos())
+				case *ast.GenDecl:
+					// A package-level variable initializer runs before any
+					// function and can panic at an expression which is
+					// neither a statement nor a call.
+					if node.Tok == token.VAR {
+						for _, spec := range node.Specs {
+							values, ok := spec.(*ast.ValueSpec)
+							if !ok {
+								continue
+							}
+							for _, value := range values.Values {
+								addPosition(value.Pos())
+							}
+						}
+					}
 				case *ast.BlockStmt:
 					// A block's closing brace is the position of the return
 					// instruction and of a deferred call's return site.

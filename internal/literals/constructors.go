@@ -7,7 +7,6 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
-	"strings"
 
 	ah "mvdan.cc/garble/internal/asthelper"
 )
@@ -22,8 +21,8 @@ func ConstructorSummaries(files []*ast.File, info *types.Info, imported map[stri
 	for _, file := range files {
 		for _, group := range file.Comments {
 			for _, comment := range group.List {
-				fields := strings.Fields(comment.Text)
-				if len(fields) >= 2 && (fields[0] == "//go:linkname" || fields[0] == "//go:linknamestd") {
+				fields := ah.LinknameFields(comment.Text)
+				if len(fields) >= 2 {
 					linknamed[fields[1]] = true
 				}
 			}

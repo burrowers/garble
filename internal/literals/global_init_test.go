@@ -84,12 +84,14 @@ func TestConstructorSummarySafety(t *testing.T) {
  func Assert(v any) string { return v.(string) }
  //go:linkname Linked
  func Linked(v string) Pair { return Pair{v} }
+ //go:linkname	Inert
+ func Inert(v string) Pair { return Pair{v} }
  `, parser.ParseComments, info)
 	summaries := ConstructorSummaries([]*ast.File{file}, info, nil)
 	for _, decl := range file.Decls {
 		if fn, ok := decl.(*ast.FuncDecl); ok {
 			obj := info.Defs[fn.Name].(*types.Func)
-			want := fn.Name.Name == "Good" || fn.Name.Name == "Nested" || fn.Name.Name == "Convert" || fn.Name.Name == "String"
+			want := fn.Name.Name == "Inert" || fn.Name.Name == "Good" || fn.Name.Name == "Nested" || fn.Name.Name == "Convert" || fn.Name.Name == "String"
 			if got := summaries[obj.FullName()]; got != want {
 				t.Errorf("%s: pure = %v, want %v", obj.FullName(), got, want)
 			}

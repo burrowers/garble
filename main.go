@@ -129,7 +129,7 @@ var (
 	// Presumably OK to share fset across packages.
 	fset = token.NewFileSet()
 
-	sharedTempDir = os.Getenv("GARBLE_SHARED")
+	sharedTempDir string
 )
 
 func init() {
@@ -257,7 +257,7 @@ func mainErr(args []string) error {
 	case "build", "test", "run", "install":
 		cmd, err := toolexecCmd(command, args)
 		defer func() {
-			if err := os.RemoveAll(os.Getenv("GARBLE_SHARED")); err != nil {
+			if err := os.RemoveAll(sharedTempDir); err != nil {
 				fmt.Fprintf(os.Stderr, "could not clean up GARBLE_SHARED: %v\n", err)
 			}
 			// skip the trim if we didn't even start a build
@@ -287,6 +287,7 @@ func mainErr(args []string) error {
 		return restoreDebugDirFromCache()
 
 	case "toolexec":
+		sharedTempDir = os.Getenv("GARBLE_SHARED")
 		methodNamesFile := ""
 		_, tool := filepath.Split(args[0])
 		if runtime.GOOS == "windows" {
@@ -761,16 +762,12 @@ This command wraps "go %s". Below is its help:
 	if flagControlFlow {
 		goArgs = append(goArgs, "-debug-actiongraph", filepath.Join(sharedTempDir, actionGraphFileName))
 	}
-	if flagDebugDir != "" {
-		needsRebuild, err := debugDirNeedsRebuild()
-		if err != nil {
-			return nil, err
-		}
-		if needsRebuild {
-			// Warm up debugdir cache entries on first run.
-			// Subsequent runs can reuse cache and avoid forcing rebuilds.
-			goArgs = append(goArgs, "-a")
-		}
+	needsRebuild, err := debugDirNeedsRebuild()
+	if err != nil {
+		return nil, err
+	}
+	if needsRebuild {
+		goArgs = append(goArgs, "-a")
 	}
 	if command == "test" {
 		// vet is generally not useful on obfuscated code; keep it

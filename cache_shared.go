@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"github.com/tinylib/msgp/msgp"
+
+	ah "mvdan.cc/garble/internal/asthelper"
 )
 
 //go:generate go run scripts/gen_go_std_tables.go
@@ -533,7 +535,8 @@ var specialPkgPaths = [...]string{
 // the property, such as race instrumentation leaking into sync internals.
 // Format: "obfuscated1=original1,obfuscated2=original2,..."
 func buildRuntimePkgPathMap() string {
-	pkgPaths := slices.Concat(objabiSpecialPkgPaths, linkerLoadedPkgPaths[:], specialPkgPaths[:], slices.Sorted(maps.Keys(runtimeAndLinknamed)))
+	pkgPaths := slices.Concat(objabiSpecialPkgPaths, linkerLoadedPkgPaths[:], specialPkgPaths[:],
+		slices.Sorted(maps.Keys(runtimeAndLinknamed)), slices.Sorted(maps.Keys(compilerNamedFunctions)))
 	var mappings []string
 	seen := make(map[string]bool, len(pkgPaths))
 	for _, pkgPath := range pkgPaths {
@@ -582,16 +585,18 @@ func symbolMapEntries(symbol string) []symbolMapEntry {
 	return []symbolMapEntry{{name: symbol}}
 }
 
-// buildSymbolMap builds a complete mapping of obfuscated->original symbols
-// for all intrinsic and builtin functions. This is passed to the patched
-// compiler and linker so they can recognize obfuscated symbols.
-// Format: "obfuscatedPkg.obfuscatedFunc=originalPkg.originalFunc,..."
+// buildSymbolMap maps emitted names back to original names for toolchain
+// consumers. Functions renamed at emission instead get an emission-only entry
+// keyed by their compiler spelling (marked with @).
 func buildSymbolMap() string {
 	// Intrinsics and builtin symbols can overlap. Use one naming rule and
 	// one entry per original symbol so neither producer can disagree.
 	pkgSymbols := make(map[string][]string)
 	for pkgPath, symbols := range compilerIntrinsics {
 		pkgSymbols[pkgPath] = slices.Collect(maps.Keys(symbols))
+	}
+	for pkgPath, names := range compilerNamedFunctions {
+		pkgSymbols[pkgPath] = slices.AppendSeq(pkgSymbols[pkgPath], maps.Keys(names))
 	}
 	for _, registry := range []map[string][]string{mappedToolchainSymbols, builtinSymbols} {
 		for pkgPath, symbols := range registry {
@@ -613,8 +618,11 @@ func buildSymbolMap() string {
 				if entry.method {
 					obfuscatedSymbol = methodName(lpkg, entry.name)
 				}
-				if obfuscatedPath != pkgPath || obfuscatedSymbol != entry.name {
-					mappings = append(mappings, obfuscatedPath+"."+obfuscatedSymbol+"="+pkgPath+"."+entry.name)
+				emitted := obfuscatedPath + "." + obfuscatedSymbol
+				if !entry.method && renameFunctionAtEmission(lpkg, entry.name) {
+					mappings = append(mappings, "@"+obfuscatedPath+"."+entry.name+"="+emitted)
+				} else if obfuscatedPath != pkgPath || obfuscatedSymbol != entry.name {
+					mappings = append(mappings, emitted+"="+pkgPath+"."+entry.name)
 				}
 			}
 		}
@@ -783,8 +791,8 @@ func collectMainLinknameTargets(src []byte, targets map[string]bool) {
 		if tok != token.COMMENT {
 			continue
 		}
-		fields := strings.Fields(text)
-		if len(fields) != 3 || (fields[0] != "//go:linkname" && fields[0] != "//go:linknamestd") {
+		fields := ah.LinknameFields(text)
+		if len(fields) != 3 {
 			continue
 		}
 		name, ok := strings.CutPrefix(fields[2], "main.")

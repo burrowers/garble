@@ -3,6 +3,8 @@
 # TODO: support arm64, at least
 [!amd64] skip 'the assembly is only written for amd64'
 
+env GARBLE_EXPERIMENTAL_CONTROLFLOW=1
+
 exec garble -literals build
 exec ./main
 cmp stderr main.stderr
@@ -12,6 +14,13 @@ cmp stderr main.stderr
 ! exec garble build ./broken/...
 stderr -count=1 'broken[/\\]asm[/\\].*MissingType'
 stderr -count=1 'broken[/\\]syntax[/\\].*unexpected newline'
+
+# A function without a Go body is implemented in assembly and has no
+# statements to convert, so the directive leaves the declaration alone and
+# the assembly implementation stays in use.
+exec garble build -o=asmdecl-bin$exe ./asmdecl
+exec ./asmdecl-bin$exe
+stdout 'sum: 42'
 
 [short] stop # no need to verify this with -short
 
@@ -94,6 +103,18 @@ var nameData [16]byte
 var commentData [12]byte
 var commentDataHeader [12]byte
 
+// quotedCommentData is defined below a block comment whose text holds an
+// unpaired double quote, and quotedCommentCalls counts the calls which such a
+// comment precedes. A block comment is not code, so neither the data symbol
+// nor the calls after it may be left with their plaintext names.
+var quotedCommentData [8]byte
+var quotedCommentCalls int
+
+func quotedCommentCall()
+func quotedCommentSize() int64
+
+func noteQuotedComment() { quotedCommentCalls++ }
+
 const asmZero = 0
 
 var asmLiteral = "an assembly-only string global"
@@ -139,6 +160,11 @@ func nestedAdd()
 // dupValues adds the values of two headers which share a basename.
 func dupValues() int64
 
+// blockOffset reads go_asm.h constants from headers the .s file reaches
+// through include directives which a comment precedes, which cmd/asm accepts
+// because a comment is not a token.
+func blockOffset() int64
+
 func main() {
 	if asmLiteralValue() != "an assembly-only string global" {
 		panic("assembly-only literal initializer removed")
@@ -162,7 +188,10 @@ func main() {
 	nestedAdd()
 	println(goData[2])
 	println(dupValues())
-	fmt.Fprintf(os.Stderr, "dot=%x header=%x rune=%x comment=%s commentHeader=%s macro=%x macroHeader=%x name=%s\n", dotData, dotDataHeader, dotRune, commentData, commentDataHeader, dotMacro, dotMacroHeader, nameData)
+	println(blockOffset())
+	quotedCommentCall()
+	println(quotedCommentCalls, quotedCommentSize())
+	fmt.Fprintf(os.Stderr, "dot=%x header=%x rune=%x comment=%s commentHeader=%s macro=%x macroHeader=%x name=%s quoted=%s\n", dotData, dotDataHeader, dotRune, commentData, commentDataHeader, dotMacro, dotMacroHeader, nameData, quotedCommentData)
 }
 
 -- garble_main_amd64.s --
@@ -174,6 +203,9 @@ func main() {
 # include "spaced_amd64.h"
 #include "one/shared.h"
 #include "two/shared.h"
+/* A comment is not a token, so a directive may follow it. */ #include "block_amd64.h"
+/* A block comment may
+   open on one line. */ #include "multiline_amd64.h"
 
 // A comment may include many·special∕asm·runes and it's okay.
 //No space: many·special∕asm·runes.
@@ -237,7 +269,7 @@ DATA ·nameData+0(SB)/16, $"Args__size::data"
 
 // The // inside each string operand is program data, not a comment.
 GLOBL ·commentData(SB), RODATA|NOPTR, $12
-DATA ·commentData+0(SB)/12, $"http://a.com" // A real inline comment.
+DATA ·commentData+0(SB)/12, $"http://a.com" /* see http://a.com too */ // A real inline comment.
 
 GLOBL ·commentDataHeader(SB), RODATA|NOPTR, $12
 COMMENT_DATA_HEADER
@@ -286,6 +318,34 @@ TEXT ·dupValues(SB), $0-8
 	MOVQ AX, ret+0(FP)
 	RET
 
+// The header this reads is reached through an include directive which a block
+// comment precedes, and the one below through a comment that opens on one line
+// and closes on the include line; both are local includes like any other.
+TEXT ·blockOffset(SB), $0-8
+	MOVQ $BLOCK_OFFSET+MULTILINE_OFFSET, AX
+	MOVQ AX, ret+0(FP)
+	RET
+
+// A block comment is not code: an unpaired quote or a $' rune opener in its
+// text does not open a span, so the names which follow the comment on the same
+// line still have to be rewritten. The last call keeps the comment behind the
+// symbol, where the name is found before any question about the comment.
+TEXT ·quotedCommentCall(SB), $0-0
+	/* 6" */ CALL ·noteQuotedComment(SB)
+	/* $' */ CALL ·noteQuotedComment(SB)
+	CALL ·noteQuotedComment(SB) /* 6" */
+	RET
+
+TEXT ·quotedCommentSize(SB), $0-8
+	/* 6" */ MOVQ $Args__size, AX
+	MOVQ AX, ret+0(FP)
+	RET
+
+// The same comment before a data symbol: the symbol has to be renamed like any
+// other, or its plaintext definition collides with the Go variable's.
+GLOBL ·quotedCommentData(SB), RODATA|NOPTR, $8
+/* 6" */ DATA ·quotedCommentData+0(SB)/8, $"abcdefgh"
+
 -- nested_amd64.h --
 // This header names a go_asm.h constant and a package symbol from a header it
 // includes, so both have to be rewritten in the copy the assembler reads.
@@ -301,6 +361,12 @@ TEXT ·dupValues(SB), $0-8
 // legal; this header names a go_asm.h constant and is reached that way, so the
 // constant still has to be rewritten in the copy the assembler reads.
 #define SPACED_OFFSET Args_a1
+
+-- block_amd64.h --
+#define BLOCK_OFFSET Args_a123
+
+-- multiline_amd64.h --
+#define MULTILINE_OFFSET Args__size
 
 -- one/shared.h --
 #define ONE_VALUE 5
@@ -373,6 +439,29 @@ TEXT ·AddImpl(SB),$0-16
 	ADDL BP, BX
 	MOVL BX, ret+8(FP)
 	RET
+-- asmdecl/main.go --
+package main
+
+import "fmt"
+
+// asmDecl adds two integers and is implemented in assembly, so a control flow
+// directive has no statements to convert and the declaration has to keep its
+// missing body.
+//
+//garble:controlflow
+func asmDecl(a, b int) int
+
+func main() { fmt.Println("sum:", asmDecl(20, 22)) }
+
+-- asmdecl/decl_amd64.s --
+#include "textflag.h"
+
+TEXT ·asmDecl(SB), $0-24
+	MOVQ a+0(FP), AX
+	ADDQ b+8(FP), AX
+	MOVQ AX, ret+16(FP)
+	RET
+
 -- main.stderr --
 3
 3
@@ -387,7 +476,9 @@ TEXT ·AddImpl(SB),$0-16
 8
 10
 11
-dot=2e6162636465666768696a6b6c6d0000 header=2e6162636465666768696a6b6c6d0000 rune=2e00 comment=http://a.com commentHeader=http://b.com macro=2e6162636465666768696a6b6c6d0000 macroHeader=2e6162636465666768696a6b6c6d0000 name=Args__size::data
+40
+3 24
+dot=2e6162636465666768696a6b6c6d0000 header=2e6162636465666768696a6b6c6d0000 rune=2e00 comment=http://a.com commentHeader=http://b.com macro=2e6162636465666768696a6b6c6d0000 macroHeader=2e6162636465666768696a6b6c6d0000 name=Args__size::data quoted=abcdefgh
 -- overlay.json --
 {"Replace":{"imported/imported_amd64.s":"imported/backing.txt"}}
 -- empty-reverse.txt --

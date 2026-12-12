@@ -206,13 +206,13 @@ func ObfuscateWithGlobalInits(rand *mathrand.Rand, file *ast.File, info *types.I
 			// A constant string converted to a byte or rune slice has an
 			// exact capacity. Decoding first can make the allocation larger.
 			if call, ok := node.(*ast.CallExpr); ok && len(call.Args) == 1 {
-				if slice, ok := info.TypeOf(call.Fun).Underlying().(*types.Slice); ok && (byteElemType(slice.Elem()) || slice.Elem() == types.Universe.Lookup("rune").Type()) {
-					elem := slice.Elem()
+				if slice := conversionSlice(info.TypeOf(call.Fun)); slice != nil && (byteElemType(slice.Elem()) || runeElemType(slice.Elem())) {
+					isRune := runeElemType(slice.Elem())
 					if value := info.Types[call.Args[0]].Value; value != nil && value.Kind() == constant.String {
 						text := constant.StringVal(value)
 						if len(text) >= MinSize {
 							size := len(text)
-							if elem == types.Universe.Lookup("rune").Type() {
+							if isRune {
 								size = utf8.RuneCountInString(text)
 							}
 							name := or.nameFunc(or.rnd, "literalSlice")
@@ -732,6 +732,59 @@ func (r *obfRand) nextLiftedFuncName(base string) string {
 func byteElemType(elem types.Type) bool {
 	basic, ok := types.Unalias(elem).Underlying().(*types.Basic)
 	return ok && basic.Kind() == types.Uint8
+}
+
+// runeElemType reports whether a string conversion can fill elem with runes.
+// Besides the predeclared rune type, that covers types whose underlying kind is
+// int32, which a string conversion accepts as its element type.
+func runeElemType(elem types.Type) bool {
+	basic, ok := types.Unalias(elem).Underlying().(*types.Basic)
+	return ok && basic.Kind() == types.Int32
+}
+
+// conversionSlice returns the slice type a string conversion lands in. A type
+// parameter has no underlying slice type, so its type set is inspected for one
+// shared slice core type; without one the conversion cannot be rewritten.
+func conversionSlice(t types.Type) *types.Slice {
+	t = types.Unalias(t)
+	if tp, ok := t.(*types.TypeParam); ok {
+		return coreSliceType(tp)
+	}
+	slice, _ := t.Underlying().(*types.Slice)
+	return slice
+}
+
+// coreSliceType returns the slice type that every type in tp's type set has as
+// its underlying type, or nil when the set has none or more than one.
+func coreSliceType(tp *types.TypeParam) *types.Slice {
+	iface, ok := tp.Constraint().Underlying().(*types.Interface)
+	if !ok {
+		return nil
+	}
+	var core *types.Slice
+	consider := func(term types.Type) bool {
+		slice, ok := term.Underlying().(*types.Slice)
+		if !ok || core != nil && !types.Identical(core, slice) {
+			return false
+		}
+		core = slice
+		return true
+	}
+	for i := 0; i < iface.NumEmbeddeds(); i++ {
+		switch embedded := iface.EmbeddedType(i).(type) {
+		case *types.Union:
+			for j := 0; j < embedded.Len(); j++ {
+				if !consider(embedded.Term(j).Type()) {
+					return nil
+				}
+			}
+		default:
+			if !consider(embedded) {
+				return nil
+			}
+		}
+	}
+	return core
 }
 
 // handleCompositeLiteral checks if the input node is a byte slice or byte array

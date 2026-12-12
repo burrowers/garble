@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 	"strconv"
 )
 
@@ -180,59 +181,117 @@ func exportedMethodInterface(named *types.Named) *types.Interface {
 	return types.NewInterfaceType(methods, nil).Complete()
 }
 
+// Writable reports whether Convert writes typ as itself when the converted file
+// belongs to pkg, without substituting an underlying type or an emulated
+// interface anywhere inside it. A caller that uses the result as a conversion
+// target rather than as a declaration needs this check: an emulated interface is
+// not assignable back to the type it emulates, so converting into it produces a
+// value of the wrong type. Unlike spellable it answers from pkg rather than from
+// the import resolver, so asking whether a candidate is usable does not add an
+// import to the generated file.
+func (tc *TypeConverter) Writable(pkg *types.Package, typ types.Type) bool {
+	return spellableAs(typ, func(typ types.Type) bool {
+		named, ok := typ.(*types.Named)
+		if !ok {
+			return false
+		}
+		obj := named.Obj()
+		if obj.Pkg() != nil && obj.Parent() != obj.Pkg().Scope() {
+			return false
+		}
+		return obj.Pkg() == nil || obj.Pkg() == pkg || token.IsExported(obj.Name())
+	})
+}
+
+// writesExact checks the type written inside new. Convert expands local
+// named types wherever they occur, but substituting an interface for a
+// foreign type would change the allocation's element type.
+func (tc *TypeConverter) writesExact(typ types.Type) bool {
+	var expanding []*types.Named
+	var checkName func(types.Type) bool
+	checkName = func(t types.Type) bool {
+		named := t.(*types.Named)
+		obj := named.Obj()
+		if obj.Pkg() != nil && obj.Parent() != obj.Pkg().Scope() {
+			// A recursive local type has no finite anonymous spelling.
+			if slices.Contains(expanding, named) {
+				return false
+			}
+			expanding = append(expanding, named)
+			ok := spellableAs(named.Underlying(), checkName)
+			expanding = expanding[:len(expanding)-1]
+			return ok
+		}
+		if !tc.canName(named) {
+			return false
+		}
+		for i := range named.TypeArgs().Len() {
+			if !spellableAs(named.TypeArgs().At(i), checkName) {
+				return false
+			}
+		}
+		return true
+	}
+	return spellableAs(typ, checkName)
+}
+
 // spellable reports whether Convert writes typ as itself, without substituting
 // an underlying type or an emulated interface anywhere inside it.
 func (tc *TypeConverter) spellable(typ types.Type) bool {
+	return spellableAs(typ, tc.canName)
+}
+
+func spellableAs(typ types.Type, canName func(types.Type) bool) bool {
 	switch typ := types.Unalias(typ).(type) {
 	case *types.Basic:
 		return true
 	case *types.Named:
-		return tc.canName(typ)
+		return canName(typ)
 	case *types.Array:
-		return tc.spellable(typ.Elem())
+		return spellableAs(typ.Elem(), canName)
 	case *types.Chan:
-		return tc.spellable(typ.Elem())
+		return spellableAs(typ.Elem(), canName)
 	case *types.Interface:
 		for i := range typ.NumEmbeddeds() {
-			if !tc.spellable(typ.EmbeddedType(i)) {
+			if !spellableAs(typ.EmbeddedType(i), canName) {
 				return false
 			}
 		}
 		for i := range typ.NumExplicitMethods() {
-			if !tc.spellable(typ.ExplicitMethod(i).Type()) {
+			if !spellableAs(typ.ExplicitMethod(i).Type(), canName) {
 				return false
 			}
 		}
 		return true
 	case *types.Map:
-		return tc.spellable(typ.Key()) && tc.spellable(typ.Elem())
+		return spellableAs(typ.Key(), canName) && spellableAs(typ.Elem(), canName)
 	case *types.Pointer:
-		return tc.spellable(typ.Elem())
+		return spellableAs(typ.Elem(), canName)
 	case *types.Signature:
 		if typeParams := typ.TypeParams(); typeParams != nil {
 			for i := range typeParams.Len() {
 				// Convert writes the underlying type of the constraint.
-				if !tc.spellable(typeParams.At(i).Constraint().Underlying()) {
+				if !spellableAs(typeParams.At(i).Constraint().Underlying(), canName) {
 					return false
 				}
 			}
 		}
-		return tc.spellableTuple(typ.Params()) && tc.spellableTuple(typ.Results())
+		return spellableTupleAs(typ.Params(), canName) && spellableTupleAs(typ.Results(), canName)
 	case *types.TypeParam:
 		// Convert writes the type parameter's own name.
 		return true
 	case *types.Union:
 		for i := range typ.Len() {
-			if !tc.spellable(typ.Term(i).Type()) {
+			if !spellableAs(typ.Term(i).Type(), canName) {
 				return false
 			}
 		}
 		return true
 	case *types.Slice:
-		return tc.spellable(typ.Elem())
+		return spellableAs(typ.Elem(), canName)
 	case *types.Struct:
 		for i := range typ.NumFields() {
-			if !tc.spellable(typ.Field(i).Type()) {
+			if !spellableAs(typ.Field(i).Type(), canName) {
 				return false
 			}
 		}
@@ -241,12 +300,12 @@ func (tc *TypeConverter) spellable(typ types.Type) bool {
 	return false
 }
 
-func (tc *TypeConverter) spellableTuple(tuple *types.Tuple) bool {
+func spellableTupleAs(tuple *types.Tuple, canName func(types.Type) bool) bool {
 	if tuple == nil {
 		return true
 	}
 	for i := range tuple.Len() {
-		if !tc.spellable(tuple.At(i).Type()) {
+		if !spellableAs(tuple.At(i).Type(), canName) {
 			return false
 		}
 	}
