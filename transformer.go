@@ -357,6 +357,11 @@ type transformer struct {
 	// usedAllImportsFiles is used to prevent multiple calls of tf.useAllImports function on one file
 	// in case of simultaneously applied control flow and literals obfuscation
 	usedAllImportsFiles map[*ast.File]bool
+
+	// hiddenEmbeddedAliases holds the alias names this package already declares
+	// for embedded fields which hide a promoted method. The aliases are
+	// package-scoped, so only the first file which needs one declares it.
+	hiddenEmbeddedAliases map[string]*types.TypeName
 }
 
 var transformMethods = map[string]func(*transformer, []string) ([]string, error){
@@ -651,19 +656,9 @@ func (tf *transformer) saveGoAsmNames() error {
 		obfTypeName := hashWithPackage(tf.curPkg, name)
 		nameMap[name+"__size"] = obfTypeName + "__size"
 		for field := range strct.Fields() {
-			obfFieldName := hashWithStruct(strct, field)
-			if field.Embedded() {
-				// go_asm.h names an embedded field's offset constant after the
-				// type it embeds, not after the field object, so the constant
-				// has to follow that type's obfuscated name. A field hash would
-				// name a symbol which go_asm.h never declares.
-				obfFieldName = field.Name()
-				if tname := namedType(field.Type()); tname != nil {
-					if newName, ok := tf.obfuscatedObjectName(tname); ok {
-						obfFieldName = newName
-					}
-				}
-			}
+			// go_asm.h names an embedded field's offset constant after the type
+			// it embeds, which is the name obfuscatedFieldName reports for it.
+			obfFieldName := obfuscatedFieldName(tf.curPkg, strct, field)
 			nameMap[name+"_"+field.Name()] = obfTypeName + "_" + obfFieldName
 		}
 	}
@@ -2023,6 +2018,119 @@ func (tf *transformer) useAllImports(file *ast.File) {
 	}
 }
 
+func hasEmbeddedField(strct *types.Struct) bool {
+	for i := range strct.NumFields() {
+		if strct.Field(i).Embedded() {
+			return true
+		}
+	}
+	return false
+}
+
+// promotedHidingMethod returns the method which a field named name hides in
+// strct, or nil when no method of that name is promoted.
+//
+// Go drops a promoted method from a type's method set when a field of the same
+// name is declared at a shallower depth. Renaming the field with the struct
+// hash would make the two spellings differ, so the field would stop hiding the
+// method and the method set would grow. The lookup therefore uses a copy of the
+// struct without that field: the hiding field sits at depth zero, so the copy
+// resolves the method exactly as a selector would without it.
+func promotedHidingMethod(strct *types.Struct, name string, pkg *types.Package) *types.Func {
+	fields := make([]*types.Var, 0, strct.NumFields())
+	tags := make([]string, 0, strct.NumFields())
+	for i := range strct.NumFields() {
+		field := strct.Field(i)
+		if field.Name() == name {
+			continue
+		}
+		fields = append(fields, field)
+		tags = append(tags, strct.Tag(i))
+	}
+	// The pointer form resolves methods with a pointer receiver promoted from an
+	// embedded value as well, and the field's hiding covers both method sets.
+	obj, _, _ := types.LookupFieldOrMethod(types.NewPointer(types.NewStruct(fields, tags)), true, pkg, name)
+	fn, _ := obj.(*types.Func)
+	return fn
+}
+
+// promotedSelfMethod returns the method a struct hides by embedding tname, or
+// nil when the embedded type has no method named after itself.
+//
+// An embedded field is named after the type it embeds and sits at depth zero, so
+// a method of that same name is out of the method set. Here the promoting path
+// and the hiding field are the same declaration, so unlike for a named field
+// there is no copy of the struct to resolve the method through: ask the embedded
+// type's own method set instead. The pointer form covers pointer receivers, whose
+// methods are hidden from the pointer form of the embedding struct as well; an
+// interface is only ever embedded by value, and a pointer to an interface has no
+// methods.
+func promotedSelfMethod(tname *types.TypeName) *types.Func {
+	typ := tname.Type()
+	if _, isInterface := typ.Underlying().(*types.Interface); !isInterface {
+		typ = types.NewPointer(typ)
+	}
+	obj, _, _ := types.LookupFieldOrMethod(typ, true, tname.Pkg(), tname.Name())
+	fn, _ := obj.(*types.Func)
+	return fn
+}
+
+// obfuscatedFieldName returns the obfuscated name of a struct field.
+//
+// A field whose name hides a promoted method has to keep hiding it, so it takes
+// the method's obfuscated name: the global spelling for an exported method, the
+// declaring package's salt for an unexported one from the field's own package,
+// and the plain name for a method from a package which is not obfuscated. A
+// field of the same name in another package cannot be a hiding candidate,
+// because unexported identifiers are package-scoped. Every other field keeps the
+// struct-shape hash, which is what keeps one struct converted to another across
+// packages hashing its fields identically.
+//
+// An embedded field is named after the type it embeds, which is what keeps
+// embedding working, so its name is that type's obfuscated name. When that type
+// carries a method named after itself, the field hides it in plain Go, and
+// [transformer.aliasHiddenEmbeddedFields] names the field after the method
+// through an alias of the embedded type; this function reports that same name so
+// the reflection records and go_asm.h agree with the declaration.
+func obfuscatedFieldName(from *listedPackage, strct *types.Struct, field *types.Var) string {
+	// Only a struct with an embedded field can promote a method.
+	if hasEmbeddedField(strct) {
+		if field.Embedded() {
+			if tname := namedType(field.Type()); tname != nil {
+				if tname.Pkg() == nil {
+					// A predeclared embedded type such as error is never renamed,
+					// so the field which embeds it keeps that name too.
+					return tname.Name()
+				}
+				// The field hides a method of its own name either when another
+				// embedded field promotes one, or when the field's own type
+				// carries a method named after itself.
+				fn := promotedHidingMethod(strct, field.Name(), field.Pkg())
+				if fn == nil {
+					fn = promotedSelfMethod(tname)
+				}
+				if fn != nil {
+					return methodName(listedPackageFor(from, fn.Pkg().Path()), fn.Name())
+				}
+				return obfuscatedPackageObjectName(listedPackageFor(from, tname.Pkg().Path()), tname.Name())
+			}
+		} else if fn := promotedHidingMethod(strct, field.Name(), field.Pkg()); fn != nil {
+			return methodName(listedPackageFor(from, fn.Pkg().Path()), fn.Name())
+		}
+	}
+	return hashWithStruct(strct, field)
+}
+
+// listedPackageFor resolves the listed package of path from the package being
+// transformed, which may name the same package under a test variant path.
+func listedPackageFor(from *listedPackage, path string) *listedPackage {
+	lpkg, err := listPackage(from, path)
+	if err != nil {
+		panic(err)
+	}
+	return lpkg
+}
+
 // obfuscatedObjectName returns obj's obfuscated name and whether it is obfuscated
 // at all. It is the single source of truth for garble's name obfuscation, used by
 // transformGoFile to rewrite identifiers and by "garble map" to report names.
@@ -2082,7 +2190,7 @@ func (tf *transformer) obfuscatedObjectName(obj types.Object) (string, bool) {
 			if strct == nil {
 				panic("could not find struct for field " + name)
 			}
-			newName := hashWithStruct(strct, originObj)
+			newName := obfuscatedFieldName(tf.curPkg, strct, originObj)
 			if flagDebug { // TODO(mvdan): remove once https://go.dev/issue/53465 if fixed
 				log.Printf("%s %q hashed with struct fields to %q", debugName, name, newName)
 			}
@@ -2137,8 +2245,99 @@ func (tf *transformer) staticLiteralInits() map[*types.Var]bool {
 	return map[*types.Var]bool{obj: true}
 }
 
+// aliasHiddenEmbeddedFields gives an embedded field which hides a promoted
+// method that method's spelling, by declaring an alias of the embedded type
+// under the name and spelling the field as the alias.
+//
+// The field's name is the embedded type's name, so it cannot take the method
+// spelling on its own, and respelling the type would rename every reference to
+// it. An alias keeps the field's type, and with it the promoted method set and
+// the conversions between identical structs, unchanged.
+func (tf *transformer) aliasHiddenEmbeddedFields(file *ast.File) {
+	type hiddenField struct {
+		field *ast.Field
+		alias string
+		tname *types.TypeName
+	}
+	var hidden []hiddenField
+	ast.Inspect(file, func(node ast.Node) bool {
+		strctType, ok := node.(*ast.StructType)
+		if !ok {
+			return true
+		}
+		strct, ok := tf.info.TypeOf(strctType).Underlying().(*types.Struct)
+		if !ok {
+			return true
+		}
+		index := 0
+		for _, astField := range strctType.Fields.List {
+			width := len(astField.Names)
+			if width == 0 {
+				width = 1
+			}
+			if index+width > strct.NumFields() {
+				return true
+			}
+			if len(astField.Names) == 0 {
+				field := strct.Field(index)
+				if field.Embedded() {
+					tname := namedType(field.Type())
+					if tname != nil {
+						emitted := tname.Name()
+						if newName, ok := tf.obfuscatedObjectName(tname); ok {
+							emitted = newName
+						}
+						if want := obfuscatedFieldName(tf.curPkg, strct, field); want != emitted {
+							hidden = append(hidden, hiddenField{field: astField, alias: want, tname: tname})
+						}
+					}
+				}
+			}
+			index += width
+		}
+		return true
+	})
+	if len(hidden) == 0 {
+		return
+	}
+	// The aliases are package-scoped, so a package declares each one only once.
+	// An alias under a name which the package already uses, or which another
+	// embedded type already claims, is not declared, and that field keeps the
+	// type's name and the divergence it has today.
+	if tf.hiddenEmbeddedAliases == nil {
+		tf.hiddenEmbeddedAliases = make(map[string]*types.TypeName, len(hidden))
+	}
+	var decls []ast.Decl
+	for _, h := range hidden {
+		pos := h.field.Type.Pos()
+		if prev, ok := tf.hiddenEmbeddedAliases[h.alias]; ok {
+			if prev != h.tname {
+				continue
+			}
+		} else {
+			if tf.pkg.Scope().Lookup(h.alias) != nil {
+				continue
+			}
+			tf.hiddenEmbeddedAliases[h.alias] = h.tname
+			decls = append(decls, &ast.GenDecl{
+				TokPos: pos,
+				Tok:    token.TYPE,
+				Specs: []ast.Spec{&ast.TypeSpec{
+					Name:   &ast.Ident{NamePos: pos, Name: h.alias},
+					Assign: pos,
+					Type:   h.field.Type,
+				}},
+			})
+		}
+		h.field.Type = &ast.Ident{NamePos: pos, Name: h.alias}
+	}
+	file.Decls = append(file.Decls, decls...)
+}
+
 // transformGoFile obfuscates the provided Go syntax file.
 func (tf *transformer) transformGoFile(file *ast.File) *ast.File {
+	tf.aliasHiddenEmbeddedFields(file)
+
 	// Only obfuscate the literals here if the flag is on
 	// and if the package in question is to be obfuscated.
 	//
