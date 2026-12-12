@@ -16,11 +16,11 @@ stderr -count=1 'broken[/\\]asm[/\\].*MissingType'
 stderr -count=1 'broken[/\\]syntax[/\\].*unexpected newline'
 
 # A function without a Go body is implemented in assembly and has no
-# statements to convert, yet the control flow pass replaces its body with an
-# empty block, so the package fails its type check. Assert that failure until
-# the pass leaves such declarations alone.
-! exec garble build -o=asmdecl-bin$exe ./asmdecl
-stderr 'typecheck error: -: missing return'
+# statements to convert, so the directive leaves the declaration alone and
+# the assembly implementation stays in use.
+exec garble build -o=asmdecl-bin$exe ./asmdecl
+exec ./asmdecl-bin$exe
+stdout 'sum: 42'
 
 [short] stop # no need to verify this with -short
 
