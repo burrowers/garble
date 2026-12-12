@@ -114,7 +114,9 @@ func TestMainLinknameTargetNaming(t *testing.T) {
 		{"pointer method", "package p\n//go:linkname inc main.(*T).inc\nfunc inc(*T, int) int\n", "T,inc"},
 		{"value method", "package p\n//go:linkname inc main.T.inc\nfunc inc(T, int) int\n", "T,inc"},
 		{"exported method", "package p\n//go:linkname count main.(*T).Count\nfunc count(*T) int\n", "T"},
-		{"indented and tabs", "package p\n	//go:linkname	counter	main.counter\n", "counter"},
+		{"indented and tabs", "package p\n\t//go:linkname counter\tmain.counter\n", "counter"},
+		{"tab separator", "package p\n//go:linkname\tcounter main.counter\n", "counter"},             // TODO: ignored by cmd/compile
+		{"non-breaking space", "package p\n//go:linknamestd\u00a0counter main.counter\n", "counter"}, // TODO: ignored by cmd/compile
 		{"other package", "package p\n//go:linkname marker other.Marker\nfunc marker() string\n", ""},
 		{"local only", "package p\n//go:linkname marker\nfunc marker() string\n", ""},
 		{"main subpackage", "package p\n//go:linkname value main/sub.Value\nvar value int\n", ""},
