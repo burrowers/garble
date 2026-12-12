@@ -3,6 +3,8 @@
 # TODO: support arm64, at least
 [!amd64] skip 'the assembly is only written for amd64'
 
+env GARBLE_EXPERIMENTAL_CONTROLFLOW=1
+
 exec garble -literals build
 exec ./main
 cmp stderr main.stderr
@@ -12,6 +14,13 @@ cmp stderr main.stderr
 ! exec garble build ./broken/...
 stderr -count=1 'broken[/\\]asm[/\\].*MissingType'
 stderr -count=1 'broken[/\\]syntax[/\\].*unexpected newline'
+
+# A function without a Go body is implemented in assembly and has no
+# statements to convert, yet the control flow pass replaces its body with an
+# empty block, so the package fails its type check. Assert that failure until
+# the pass leaves such declarations alone.
+! exec garble build -o=asmdecl-bin$exe ./asmdecl
+stderr 'typecheck error: -: missing return'
 
 [short] stop # no need to verify this with -short
 
@@ -373,6 +382,29 @@ TEXT ·AddImpl(SB),$0-16
 	ADDL BP, BX
 	MOVL BX, ret+8(FP)
 	RET
+-- asmdecl/main.go --
+package main
+
+import "fmt"
+
+// asmDecl adds two integers and is implemented in assembly, so a control flow
+// directive has no statements to convert and the declaration has to keep its
+// missing body.
+//
+//garble:controlflow
+func asmDecl(a, b int) int
+
+func main() { fmt.Println("sum:", asmDecl(20, 22)) }
+
+-- asmdecl/decl_amd64.s --
+#include "textflag.h"
+
+TEXT ·asmDecl(SB), $0-24
+	MOVQ a+0(FP), AX
+	ADDQ b+8(FP), AX
+	MOVQ AX, ret+16(FP)
+	RET
+
 -- main.stderr --
 3
 3
