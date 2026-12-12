@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 	"strconv"
 )
 
@@ -202,22 +203,36 @@ func (tc *TypeConverter) Writable(pkg *types.Package, typ types.Type) bool {
 	})
 }
 
-// writesExact reports whether Convert writes typ, or the underlying type it
-// already writes for a type declared in a local scope, without substituting an
-// emulated interface anywhere inside it. A declaration of an allocation's
-// element type needs exactly this: the emulated interface of an unexported type
-// of another package has no elements and no fields, so a variable declared with
-// it cannot hold the value at all. ConvertVar answers the same question for
-// cross-block variables, where a substitute is usable; an allocation has no
-// substitute, because the emitted variable keeps every operation of the value
-// the allocation stands for.
+// writesExact checks the type written inside new. Convert expands local
+// named types wherever they occur, but substituting an interface for a
+// foreign type would change the allocation's element type.
 func (tc *TypeConverter) writesExact(typ types.Type) bool {
-	if named, ok := types.Unalias(typ).(*types.Named); ok {
-		if obj := named.Obj(); obj.Pkg() != nil && obj.Parent() != obj.Pkg().Scope() {
-			return tc.writesExact(named.Underlying())
+	var expanding []*types.Named
+	var checkName func(types.Type) bool
+	checkName = func(t types.Type) bool {
+		named := t.(*types.Named)
+		obj := named.Obj()
+		if obj.Pkg() != nil && obj.Parent() != obj.Pkg().Scope() {
+			// A recursive local type has no finite anonymous spelling.
+			if slices.Contains(expanding, named) {
+				return false
+			}
+			expanding = append(expanding, named)
+			ok := spellableAs(named.Underlying(), checkName)
+			expanding = expanding[:len(expanding)-1]
+			return ok
 		}
+		if !tc.canName(named) {
+			return false
+		}
+		for i := range named.TypeArgs().Len() {
+			if !spellableAs(named.TypeArgs().At(i), checkName) {
+				return false
+			}
+		}
+		return true
 	}
-	return tc.spellable(typ)
+	return spellableAs(typ, checkName)
 }
 
 // spellable reports whether Convert writes typ as itself, without substituting
