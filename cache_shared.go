@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tinylib/msgp/msgp"
@@ -753,16 +754,68 @@ func linknameActionID() [sha256.Size]byte {
 	return sum
 }
 
+// readSourceFile reads a listed source file as the build sees it. cmd/go names
+// the replaced path in `go list` but hands the compiler the overlay's
+// replacement, so a scan of listed sources has to apply the same mapping, or it
+// reads a file whose directives the compilation does contain.
+func readSourceFile(overlay map[string]string, path string) ([]byte, error) {
+	if replacement, ok := overlay[path]; ok {
+		if replacement == "" {
+			return nil, os.ErrNotExist // the overlay deletes the file
+		}
+		path = replacement
+	}
+	return os.ReadFile(path)
+}
+
+// sourceOverlay returns the -overlay replacements the build applies, keyed by
+// the replaced path. The go command reads the same file and reports a missing
+// or malformed overlay itself, so a read failure here means this process cannot
+// use the mapping and has to fall back to the files on disk.
+var sourceOverlay = sync.OnceValue(func() map[string]string {
+	flags := effectiveBuildFlags(sharedCache.GoEnv.GOFLAGS, sharedCache.ForwardBuildFlags)
+	path := flagValue(flags, "-overlay")
+	if path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var file struct {
+		Replace map[string]string
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		return nil
+	}
+	overlay := make(map[string]string, len(file.Replace))
+	for from, to := range file.Replace {
+		// Overlay paths are relative to the directory the build runs in.
+		from, err := filepath.Abs(from)
+		if err != nil {
+			return nil
+		}
+		if to != "" {
+			if to, err = filepath.Abs(to); err != nil {
+				return nil
+			}
+		}
+		overlay[from] = to
+	}
+	return overlay
+})
+
 // mainLinknameTargets scans before compilation: with multiple mains, a referrer
 // need not compile before the main whose names it pins.
 func mainLinknameTargets() ([]string, error) {
 	targets := make(map[string]bool)
+	overlay := sourceOverlay()
 	for _, lpkg := range sharedCache.ListedPackages.all() {
 		for _, path := range lpkg.CompiledGoFiles {
 			if !filepath.IsAbs(path) {
 				path = filepath.Join(lpkg.Dir, path)
 			}
-			src, err := os.ReadFile(path)
+			src, err := readSourceFile(overlay, path)
 			if errors.Is(err, os.ErrNotExist) {
 				continue // generated file no longer retained by go list
 			}

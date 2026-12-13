@@ -32,12 +32,14 @@ exec ./app_binary$exe
 stderr 'unique sentinel from imported package for obfuscation'
 stderr 'unique sentinel from main package for obfuscation'
 
-# An overlay backing file need not have a .go extension.
-cp dep/dep.go dep/dep.txt
+# An overlay backing file need not have a .go extension, and its replacement of
+# dep/dep.go names a symbol in main: that directive only exists in what the
+# build compiles, so the scan which pins main's names has to read the
+# replacement rather than the file on disk.
 exec garble build -overlay overlay.json -o=overlay_binary$exe ./importer
 exec ./overlay_binary$exe
 stderr 'overlaid sentinel from main package for obfuscation'
-stderr 'unique sentinel from imported package for obfuscation'
+stderr 'unique sentinel from imported package for obfuscation and an overlay linkname'
 ! binsubstr overlay_binary$exe 'dep.Message'
 
 # Explicit * and an empty value behave like an unset GOGARBLE.
@@ -169,12 +171,29 @@ func main() {
 package dep
 
 func Message() string { return "unique sentinel from imported package for obfuscation" }
+-- dep/dep_overlay.txt --
+package dep
+
+import _ "unsafe"
+
+// The overlay's replacement of dep/dep.go names a symbol in main, which cannot
+// be imported, so the target has to stay plaintext in both packages.
+//
+//go:linkname overlayMessage main.overlayMessage
+func overlayMessage() string
+
+func Message() string {
+	return "unique sentinel from imported package for obfuscation" + overlayMessage()
+}
 -- overlay.json --
-{"Replace":{"importer/main.go":"importer/main.txt","dep/dep.go":"dep/dep.txt"}}
+{"Replace":{"importer/main.go":"importer/main.txt","dep/dep.go":"dep/dep_overlay.txt"}}
 -- importer/main.txt --
 package main
 
 import "test/mainfoo/dep"
+
+// overlayMessage is named only by the overlay's replacement of dep/dep.go.
+func overlayMessage() string { return " and an overlay linkname" }
 
 func main() {
 	println(dep.Message())
