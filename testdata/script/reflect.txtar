@@ -463,6 +463,11 @@ func main() {
 	for _, typ := range []reflect.Type{
 		reflect.TypeOf(GenericFieldStructReflect[GenericFieldArgReflect]{}),
 		reflect.TypeOf(GenericFieldStructReflect[GenericFieldOtherArgReflect]{}),
+		// TODO: enable once both instantiations retain their field names.
+		// func() reflect.Type {
+		// 	type GenericFieldArgReflect struct{ ShadowedArgName int }
+		// 	return reflect.TypeOf(GenericFieldStructReflect[GenericFieldArgReflect]{})
+		// }(),
 	} {
 		field, ok := typ.FieldByName("GenericFieldValue")
 		if !ok {
