@@ -168,6 +168,16 @@ func readFile(path string) string {
 	return string(data)
 }
 
+// parseToolFile parses one Go source file from the toolchain. The generator
+// cannot continue without its input, so a read or syntax error panics.
+func parseToolFile(path string, mode parser.Mode) *ast.File {
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, mode)
+	if err != nil {
+		panic(err)
+	}
+	return file
+}
+
 var rxLinkname = regexp.MustCompile(`^//go:linkname .* ([^.]*)\.[^.]*$`)
 var rxIntrinsic = regexp.MustCompile(`\b(add|addF|alias)\("([^"]*)", "([^"]*)",`)
 
@@ -178,11 +188,19 @@ var (
 	rxSimdHelper    = regexp.MustCompile(`\baddWasmSIMD\("([^"]*)", "([^"]*)"`)
 	rxSimdPackage   = regexp.MustCompile(`(?m)^const simdPackage = "([^"]*)"$`)
 )
-var rxStringEntry = regexp.MustCompile(`^\s*"([^"]+)",$`)
 var rxBuiltinEntry = regexp.MustCompile(`^\s*\{"([^"]+)", [01]\},$`)
 var rxRuntimeSymbol = regexp.MustCompile(`^runtime\.[A-Za-z0-9_]+$`)
 var rxRuntimeTypeSymbol = regexp.MustCompile(`^type:runtime\.[A-Za-z0-9_]+$`)
 var rxLocalLinkname = regexp.MustCompile(`^//go:linkname ([^ ]+)$`)
+
+// addSymbol appends one symbol name under path, tagged with the Go version of
+// the toolchain source it was read from.
+func addSymbol(symbols map[string][]versionedString, path, name string, goroot versionedString) {
+	symbols[path] = append(symbols[path], versionedString{
+		String:        name,
+		GoVersionLang: goroot.GoVersionLang,
+	})
+}
 
 func addVersionedSymbol(symbols map[string][]versionedString, fullName string, goroot versionedString) {
 	dot := strings.LastIndexByte(fullName, '.')
@@ -190,10 +208,7 @@ func addVersionedSymbol(symbols map[string][]versionedString, fullName string, g
 		panic(fmt.Sprintf("invalid builtin symbol %q", fullName))
 	}
 	path, name := fullName[:dot], fullName[dot+1:]
-	symbols[path] = append(symbols[path], versionedString{
-		String:        name,
-		GoVersionLang: goroot.GoVersionLang,
-	})
+	addSymbol(symbols, path, name, goroot)
 }
 
 // addSimdIntrinsics adds the receiver-qualified intrinsic names registered in
@@ -207,12 +222,6 @@ func addSimdIntrinsics(symbols map[string][]versionedString, goroot versionedStr
 		panic("simdPackage constant not found in ssagen/intrinsics.go")
 	}
 	simdPath := match[1]
-	add := func(path, name string) {
-		symbols[path] = append(symbols[path], versionedString{
-			String:        name,
-			GoVersionLang: goroot.GoVersionLang,
-		})
-	}
 	for _, fileName := range []string{
 		"intrinsics.go",
 		"simdAMD64intrinsics.go",
@@ -221,10 +230,10 @@ func addSimdIntrinsics(symbols map[string][]versionedString, goroot versionedStr
 	} {
 		for line := range strings.SplitSeq(readFile(filepath.Join(dir, fileName)), "\n") {
 			if m := rxSimdIntrinsic.FindStringSubmatch(line); m != nil {
-				add(simdPath, m[1])
+				addSymbol(symbols, simdPath, m[1], goroot)
 			}
 			if m := rxSimdHelper.FindStringSubmatch(line); m != nil {
-				add(m[1], m[2])
+				addSymbol(symbols, m[1], m[2], goroot)
 			}
 		}
 	}
@@ -253,10 +262,7 @@ func compilerNamedFunctions(goroots []versionedString) []tmplIntrinsic {
 	for _, goroot := range goroots {
 		for path, filename := range implementations {
 			source := filepath.Join(goroot.String, "src", path, filename)
-			file, err := parser.ParseFile(token.NewFileSet(), source, nil, parser.ParseComments|parser.SkipObjectResolution)
-			if err != nil {
-				panic(err)
-			}
+			file := parseToolFile(source, parser.ParseComments|parser.SkipObjectResolution)
 			for _, comment := range file.Comments {
 				for _, c := range comment.List {
 					if strings.HasPrefix(c.Text, "//go:build ") || strings.HasPrefix(c.Text, "// +build ") {
@@ -280,7 +286,7 @@ func compilerNamedFunctions(goroots []versionedString) []tmplIntrinsic {
 						panic(fmt.Sprintf("late renaming of %s.%s needs an audit of derived symbols", path, fn.Name.Name))
 					}
 				}
-				symbols[path] = append(symbols[path], versionedString{String: fn.Name.Name, GoVersionLang: goroot.GoVersionLang})
+				addSymbol(symbols, path, fn.Name.Name, goroot)
 			}
 		}
 	}
@@ -312,10 +318,7 @@ func isSymbolNameExpr(expr ast.Expr) bool {
 }
 
 func runtimeSymbolsInToolFile(path string) []string {
-	file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-	if err != nil {
-		panic(err)
-	}
+	file := parseToolFile(path, 0)
 	var symbols []string
 	addName := func(value string) {
 		switch {
@@ -486,10 +489,7 @@ func runtimeSourceContracts(goroot versionedString) []string {
 	// The allocation tables are an independent consumer of the generated
 	// declarations. A missing declaration must not silently shrink the map.
 	tablesPath := filepath.Join(root, "malloc_tables_generated.go")
-	tables, err := parser.ParseFile(token.NewFileSet(), tablesPath, nil, 0)
-	if err != nil {
-		panic(err)
-	}
+	tables := parseToolFile(tablesPath, 0)
 	ast.Inspect(tables, func(node ast.Node) bool {
 		if ident, ok := node.(*ast.Ident); ok && allocationHelperName(ident.Name) && !allocationHelpers[ident.Name] {
 			panic(fmt.Sprintf("allocation table references missing runtime helper %s", ident.Name))
@@ -600,10 +600,7 @@ func pkgSpecialListPaths(goroots []versionedString, listName string) []versioned
 	var paths []versionedString
 	for _, goroot := range goroots {
 		path := filepath.Join(goroot.String, "src", "cmd", "internal", "objabi", "pkgspecial.go")
-		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-		if err != nil {
-			panic(err)
-		}
+		file := parseToolFile(path, 0)
 		for _, decl := range file.Decls {
 			gen, ok := decl.(*ast.GenDecl)
 			if !ok || gen.Tok != token.VAR {
@@ -675,10 +672,7 @@ func main() {
 				case "main":
 					continue
 				}
-				runtimeAndLinknamed = append(runtimeAndLinknamed, versionedString{
-					String:        path,
-					GoVersionLang: goroot.GoVersionLang,
-				})
+				runtimeAndLinknamed = append(runtimeAndLinknamed, versionedString{String: path, GoVersionLang: goroot.GoVersionLang})
 			}
 		}
 	}
@@ -695,10 +689,7 @@ func main() {
 				continue
 			}
 			path, name := m[2], m[3]
-			compilerIntrinsicsByPath[path] = append(compilerIntrinsicsByPath[path], versionedString{
-				String:        name,
-				GoVersionLang: goroot.GoVersionLang,
-			})
+			addSymbol(compilerIntrinsicsByPath, path, name, goroot)
 		}
 		addSimdIntrinsics(compilerIntrinsicsByPath, goroot)
 	}
