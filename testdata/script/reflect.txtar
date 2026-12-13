@@ -4,7 +4,7 @@ exec garble -seed=0002deadbeef build
 exec ./main
 cmp stdout main.stdout
 
-! binsubstr main$exe 'garble_main.go' 'test/main' 'importedpkg.','IndirectObfuscated' 'IndirectNamedWithoutReflect' 'AliasIndirectNamedWithReflect' 'AliasIndirectNamedWithoutReflect' 'FmtTypeField' 'LocalObfuscated' 'CallResultObfuscated'
+! binsubstr main$exe 'garble_main.go' 'test/main' 'importedpkg.','IndirectObfuscated' 'IndirectNamedWithoutReflect' 'AliasIndirectNamedWithReflect' 'AliasIndirectNamedWithoutReflect' 'FmtTypeField' 'LocalObfuscated' 'CallResultObfuscated' 'RecurField'
 binsubstr main$exe 'ReflectInDefined' 'ExportedField2' 'unexportedField2' 'IndirectUnobfuscated' 'IndirectNamedWithReflect' 'ForeignNamedType' 'DownstreamField' 'SiblingField' 'anyTableRow' 'PanicCarriedAlpha' 'GenericPanicAlpha' 'InterfacePanicAlpha' 'DepPanicAlpha' 'RecursiveGenericName' 'RecursiveGenericArgName'
 stderr '^\*main\.StoredEarly$'
 stderr '^\*main\.TaintedLate$'
@@ -463,11 +463,11 @@ func main() {
 	for _, typ := range []reflect.Type{
 		reflect.TypeOf(GenericFieldStructReflect[GenericFieldArgReflect]{}),
 		reflect.TypeOf(GenericFieldStructReflect[GenericFieldOtherArgReflect]{}),
-		// TODO: enable once both instantiations retain their field names.
-		// func() reflect.Type {
-		// 	type GenericFieldArgReflect struct{ ShadowedArgName int }
-		// 	return reflect.TypeOf(GenericFieldStructReflect[GenericFieldArgReflect]{})
-		// }(),
+		func() reflect.Type {
+			// This instantiation prints the same as the first one above.
+			type GenericFieldArgReflect struct{ ShadowedArgName int }
+			return reflect.TypeOf(GenericFieldStructReflect[GenericFieldArgReflect]{})
+		}(),
 	} {
 		field, ok := typ.FieldByName("GenericFieldValue")
 		if !ok {
@@ -482,13 +482,10 @@ func main() {
 		fmt.Println("generic field:", arg.Name(), names)
 	}
 
-	// A generic method whose own type parameter instantiates its receiver type
-	// again returns an unbounded family of instantiations: go/types substitutes
-	// a fresh *types.Named for each, so a producer walk guarded only by pointer
-	// identity recurses until the stack overflows while building. Reflecting on
-	// the type must keep its field names and, above all, finish the build.
-	// recursiveGenericHolder reaches the same recursion through a type argument.
-	if field, ok := reflect.TypeOf(RecursiveGenericReflect[RecursiveGenericArg]{}).FieldByName("RecursiveGenericName"); ok {
+	// TypeFor visits the receiver both as a type argument and as a reflected
+	// type. Neither walk should follow the generic method back to its receiver.
+	recursive := reflect.TypeFor[RecursiveGenericReflect[RecursiveGenericArg]]()
+	if field, ok := recursive.FieldByName("RecursiveGenericName"); ok {
 		fmt.Println("recursive generic:", field.Type.Name(), field.Type.Field(0).Name)
 	} else {
 		fmt.Println("recursive generic: field missing")
@@ -2169,12 +2166,6 @@ var _ ormapi.Merger = Inspector{}
 -- recursive_generic.go --
 package main
 
-// RecursiveGenericReflect has a generic method whose own type parameter
-// instantiates the receiver type again and returns a pointer to it. Walking the
-// method set of one instantiation hands back another instantiation whose
-// *types.Named go/types substitutes afresh every time, so a reflect producer
-// walk guarded only by pointer identity recurses until the stack overflows. This
-// mirrors a generic method such as a reactive store's Field.
 type RecursiveGenericReflect[T any] struct {
 	RecursiveGenericName T
 }
@@ -2184,13 +2175,6 @@ func (RecursiveGenericReflect[T]) RecurField[E any](fn func(*T) *E) *RecursiveGe
 }
 
 type RecursiveGenericArg struct{ RecursiveGenericArgName string }
-
-// recursiveGenericHolder names the self-referential type only as another
-// instantiation's type argument, the position recordGenericMethodNames walks.
-// Nothing reflects on it, so it exercises the second recursion the fix bounds.
-type recursiveGenericHolder[T any] struct{ holderValue T }
-
-var _ = recursiveGenericHolder[RecursiveGenericReflect[RecursiveGenericArg]]{}
 -- main.stdout --
 M called
 ok MakeFunc
@@ -2230,6 +2214,7 @@ generic method: GenericMethodArgReflect [GenericMethodArgName]
 generic method: GenericMethodOtherArgReflect [GenericMethodOtherArgName]
 generic field: GenericFieldArgReflect [GenericFieldArgName]
 generic field: GenericFieldOtherArgReflect [GenericFieldOtherArgName]
+generic field: GenericFieldArgReflect [ShadowedArgName]
 recursive generic: RecursiveGenericArg RecursiveGenericArgName
 ReflectValueOf{ExportedField:"abc", unexportedField:""}
 [method: abc]
