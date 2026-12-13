@@ -36,7 +36,23 @@ The source baseline includes Garble's existing Go 1.27 patch series.
  cmd/link/internal/ld/lib.go              |  8 ++--
  cmd/link/internal/ld/pcln.go             | 20 ++++------
  cmd/link/internal/loader/loader.go       |  8 ++--
- 15 files changed, 112 insertions(+), 57 deletions(-)
+ 16 files changed, 124 insertions(+), 58 deletions(-)
+
+diff --git a/cmd/compile/internal/base/garble.go b/cmd/compile/internal/base/garble.go
+index 1aabf37..e0b2e58 100644
+--- a/cmd/compile/internal/base/garble.go
++++ b/cmd/compile/internal/base/garble.go
+@@ -30,3 +30,10 @@ func GarbleRuntimeSymbol(pkgPath, name string) (string, string) {
+ 	}
+ 	return objabi.ObfuscatedPackagePath(pkgPath), name
+ }
++
++// TranslateGarbleName returns the source name of an obfuscated declaration in
++// pkgPath, for name-keyed rules which the patched tools still have to match.
++func TranslateGarbleName(pkgPath, name string) string {
++	_, original := objabi.OriginalPackageSymbol(pkgPath, name)
++	return original
++}
 
 diff --git a/cmd/compile/internal/escape/call.go b/cmd/compile/internal/escape/call.go
 index 746df50..97b540a 100644
@@ -96,10 +112,10 @@ index 60f1d25..1fe205d 100644
  
  	if ir.IsIntrinsicCall(call) {
 diff --git a/cmd/compile/internal/ir/expr.go b/cmd/compile/internal/ir/expr.go
-index 9b4577b..0dfd50c 100644
+index 9b4577b..554d05e 100644
 --- a/cmd/compile/internal/ir/expr.go
 +++ b/cmd/compile/internal/ir/expr.go
-@@ -1147,7 +1147,7 @@ func IsReflectHeaderDataField(l Node) bool {
+@@ -1147,10 +1147,14 @@ func IsReflectHeaderDataField(l Node) bool {
  		return false
  	}
  
@@ -107,7 +123,15 @@ index 9b4577b..0dfd50c 100644
 +	if tsym == nil || l.Sym().Name != "Data" || base.TranslateGarblePkgPath(tsym.Pkg.Path) != "reflect" {
  		return false
  	}
- 	return tsym.Name == "SliceHeader" || tsym.Name == "StringHeader"
+-	return tsym.Name == "SliceHeader" || tsym.Name == "StringHeader"
++	switch base.TranslateGarbleName(tsym.Pkg.Path, tsym.Name) {
++	case "SliceHeader", "StringHeader":
++		return true
++	}
++	return false
+ }
+ 
+ func ParamNames(ft *types.Type) []Node {
 diff --git a/cmd/compile/internal/ir/func.go b/cmd/compile/internal/ir/func.go
 index 1ef310d..c65d86a 100644
 --- a/cmd/compile/internal/ir/func.go

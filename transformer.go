@@ -711,7 +711,7 @@ func isToolchainNameDependency(path, name string) bool {
 // patched tools recover even though their source names are obfuscated.
 var mappedToolchainSymbols = map[string][]string{
 	"internal/abi": {"EscapeNonString", "NoEscape", "FuncPCABI0", "FuncPCABIInternal"},
-	"reflect":      {"Value", "Method", "rtype", "interfaceType", "callMethod", "callReflect", "makeFuncStub", "methodValueCall"},
+	"reflect":      {"Value", "Method", "rtype", "interfaceType", "callMethod", "callReflect", "makeFuncStub", "methodValueCall", "SliceHeader", "StringHeader"},
 	"structs":      {"HostLayout"},
 	"embed":        {"FS"},
 	"runtime":      {"getg"},
@@ -2124,7 +2124,7 @@ func (tf *transformer) objectName(obj types.Object, forSource bool) (string, boo
 			if flagDebug { // TODO(mvdan): remove once https://go.dev/issue/53465 if fixed
 				log.Printf("%s %q hashed with struct fields to %q", debugName, name, newName)
 			}
-			return newName, true
+			return newName, newName != name
 		}
 		if pkg == tf.pkg && obj.Parent() == pkg.Scope() &&
 			name != tf.coverageNames.MetaVar && name != tf.coverageNames.PkgIdVar {
