@@ -136,6 +136,27 @@ stdin tag.stderr
 exec garble reverse -tags sometag ./case/tag
 stdout main\.CallerFuncName
 
+# An -overlay build compiles the backing file, while `go list` keeps naming the
+# replaced one. Both inspection commands parse the listed file from disk, so the
+# map names a declaration the build does not compile, a frame inside the
+# overlaid file keeps its hashed function name, and a file that exists only in
+# the mapping cannot be parsed at all.
+go build -trimpath -overlay=overlay.json -o overlay-plain$exe ./case/overlay
+! exec ./overlay-plain$exe
+stderr 'lib\.go:5\b'
+exec garble build -overlay=overlay.json -o overlay-obfuscated$exe ./case/overlay
+! exec ./overlay-obfuscated$exe
+cp stderr overlay-obfuscated.stderr
+! grep 'case/overlay' overlay-obfuscated.stderr
+stdin overlay-obfuscated.stderr
+exec garble reverse -overlay=overlay.json ./case/overlay
+! stdout 'case/overlay/lib\.Fail\('
+exec garble map -overlay=overlay.json ./case/overlay/lib
+stdout 'DiskOnly'
+! stdout '"Fail"'
+! exec garble map -overlay=overlay-added.json ./case/overlay/lib
+stderr 'no such file or directory'
+
 -- go.mod --
 module test/main
 
@@ -599,3 +620,38 @@ flattened index: test/main/flatten_sites.go:57
 flattened slice: test/main/flatten_sites.go:64
 flattened map: test/main/flatten_sites.go:71
 flattened field: test/main/flatten_sites.go:86
+-- case/overlay/main.go --
+package main
+
+import "test/main/case/overlay/lib"
+
+func main() {
+	println(lib.Common())
+	lib.Fail()
+}
+-- case/overlay/lib/lib.go --
+package lib
+
+// DiskOnly exists only in the file the listing names.
+func DiskOnly() string { return "disk-only" }
+
+// Common is declared on both sides, with different values.
+func Common() string { return "disk-common" }
+-- case/overlay/backing/lib.txt --
+package lib
+
+func Fail() {
+	empty := []string{}
+	println(empty[1])
+}
+
+func Common() string { return "overlay-common" }
+-- case/overlay/backing/extra.txt --
+package lib
+
+// Added exists only in the overlay, which declares its file as well.
+func Added() string { return "added" }
+-- overlay.json --
+{"Replace":{"case/overlay/lib/lib.go":"case/overlay/backing/lib.txt"}}
+-- overlay-added.json --
+{"Replace":{"case/overlay/lib/lib.go":"case/overlay/backing/lib.txt","case/overlay/lib/extra.go":"case/overlay/backing/extra.txt"}}
