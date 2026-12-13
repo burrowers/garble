@@ -1064,56 +1064,46 @@ func (ai *asmIncludes) copy(includePath string) (string, bool, error) {
 	return name, false, nil
 }
 
-// asmIncludeOperand returns the quoted operand of an include directive, the
-// text which follows it on the line, and whether line is such a directive.
-// cmd/asm/internal/lex reads '#' and then the next token, so whitespace between
-// the hash and the directive word is legal and has to be accepted here too;
-// without it the header is neither copied nor rewritten and the assembler falls
-// back to the plaintext file in the package directory. Only the operand of the
-// directive is returned, so a trailing comment stays out of the path.
-func asmIncludeOperand(line string) (operand, rest string, ok bool) {
-	rest, ok = strings.CutPrefix(line, "#")
-	if !ok {
-		return "", "", false
-	}
-	rest = strings.TrimLeft(rest, " 	")
-	rest, ok = strings.CutPrefix(rest, "include")
-	if !ok {
-		return "", "", false
-	}
-	// The directive word ends at whitespace or at the quoted file name.
-	if rest != "" && rest[0] != ' ' && rest[0] != '	' && rest[0] != '"' {
-		return "", "", false
-	}
-	operand = strings.TrimLeft(rest, " 	")
-	if !strings.HasPrefix(operand, "\"") {
-		return "", "", false // cmd/asm expects a quoted path and rejects anything else
-	}
-	end := asmQuoteEnd(operand, 0)
-	return operand[:end], operand[end:], true
-}
+// asmScanPhase is how much of a preprocessor directive the lexer has read when
+// the line ends. asmLineState.include continues a directive whose tokens a
+// block comment separates, because that comment hides the newline which would
+// otherwise end the statement.
+type asmScanPhase int
 
-// asmLineState carries the two facts which cmd/asm/internal/lex keeps from one
-// source line to the next and which decide whether a '#' starts a directive.
-// The lexer skips whitespace and comments before the '#' token, so a directive
-// may follow them; a newline inside a /* */ comment is part of the comment and
-// is not returned as a token, so it does not begin a new statement, which is
-// why a block comment opened after code keeps a '#' on a later line from being
-// a directive.
+const (
+	asmNoDirective asmScanPhase = iota // not inside a preprocessor directive
+	asmAfterHash                       // '#' read, the directive word not yet
+	asmAfterWord                       // 'include' read, its operand not yet
+)
+
+// asmLineState carries the facts which cmd/asm/internal/lex keeps from one
+// source line to the next and which decide whether a '#' starts a directive
+// and how much of one it has read. The lexer skips whitespace and comments
+// before the '#' token, so a directive may follow them; a newline inside a
+// /* */ comment is part of the comment and is not returned as a token, so it
+// does not begin a new statement, which is why a block comment opened after
+// code keeps a '#' on a later line from being a directive.
 type asmLineState struct {
-	inComment bool // a /* */ comment is open at the end of the previous line
-	codeSeen  bool // a token other than whitespace or a comment has been read
+	inComment bool         // a /* */ comment is open at the end of the previous line
+	codeSeen  bool         // a token other than whitespace or a comment has been read
+	phase     asmScanPhase // the directive which the line ends in the middle of
 }
 
-// include reports the include directive on this line, if any, as the text
-// before the '#', its quoted operand and the text after it, and leaves the
-// state at the end of the line.
-func (st *asmLineState) include(line string) (prefix, operand, rest string, ok bool) {
+// include reports the include directive on this line, if any, as the byte range
+// of its quoted operand, and leaves the state at the end of the line. cmd/asm
+// reads '#' and then the next token, skipping the comments and whitespace in
+// between, so the operand is all that has to be recognized: the caller replaces
+// it in place and the directive keeps its spelling and the comments around it.
+// Without this a header reached through such a spelling is neither copied nor
+// rewritten, and the assembler falls back to the plaintext file in the package
+// directory.
+func (st *asmLineState) include(line string) (start, end int, ok bool) {
 	// A newline which ends the line while a block comment is open is part of
 	// the comment, so only a line that ends outside one begins a new statement.
 	defer func() {
 		if !st.inComment {
 			st.codeSeen = false
+			st.phase = asmNoDirective
 		}
 	}()
 	dollar := false // the last non-space byte was $, so 'c' is a rune operand
@@ -1121,10 +1111,37 @@ func (st *asmLineState) include(line string) (prefix, operand, rest string, ok b
 		if st.inComment {
 			end := strings.Index(line[i:], "*/")
 			if end < 0 {
-				return // the comment continues on the next line
+				return start, end, ok // the comment continues on the next line
 			}
 			i += end + 2
 			st.inComment = false
+			continue
+		}
+		if st.phase != asmNoDirective {
+			next, more := st.skipSpaceAndComments(line, i)
+			if !more {
+				return start, end, ok // the directive continues on the next line
+			}
+			i = next
+			if st.phase == asmAfterHash {
+				n := asmDirectiveWordLen(line[i:])
+				st.phase = asmNoDirective
+				if line[i:i+n] != "include" {
+					st.codeSeen = true
+				} else {
+					st.phase = asmAfterWord
+				}
+				i += n
+				continue
+			}
+			// asmAfterWord: the quoted file name of the include follows.
+			st.phase = asmNoDirective
+			st.codeSeen = true
+			if line[i] != '"' {
+				continue // cmd/asm expects a quoted path and rejects anything else
+			}
+			start, end, ok = i, asmQuoteEnd(line, i), true
+			i = end
 			continue
 		}
 		c := line[i]
@@ -1136,25 +1153,16 @@ func (st *asmLineState) include(line string) (prefix, operand, rest string, ok b
 		dollar = c == '$'
 		switch {
 		case strings.HasPrefix(line[i:], "//"):
-			return // the rest of the line is a comment
+			return start, end, ok // the rest of the line is a comment
 		case strings.HasPrefix(line[i:], "/*"):
-			st.inComment = true
-			i += 2
+			next, more := st.skipSpaceAndComments(line, i)
+			if !more {
+				return start, end, ok
+			}
+			i = next
 		case c == '#' && !st.codeSeen:
-			op, after, found := asmIncludeOperand(line[i:])
-			if !found {
-				st.codeSeen = true
-				i++
-				continue
-			}
-			if !ok {
-				ok = true
-				prefix = line[:i]
-				operand = op
-				rest = after
-			}
-			st.codeSeen = true
-			i = len(line) - len(after)
+			st.phase = asmAfterHash
+			i++
 		case c == '"' || (c == '\'' && prevDollar):
 			st.codeSeen = true
 			i = asmQuoteEnd(line, i)
@@ -1163,7 +1171,47 @@ func (st *asmLineState) include(line string) (prefix, operand, rest string, ok b
 			i++
 		}
 	}
-	return prefix, operand, rest, ok
+	return start, end, ok
+}
+
+// skipSpaceAndComments advances past the whitespace and comments which
+// cmd/asm/internal/lex drops between the tokens of a directive, and reports
+// whether text which is not part of a comment remains on the line. An
+// unterminated /* */ comment leaves inComment set, because its newline belongs
+// to the comment and the tokens before the newline continue after it.
+func (st *asmLineState) skipSpaceAndComments(line string, i int) (next int, more bool) {
+	for i < len(line) {
+		switch {
+		case line[i] == ' ' || line[i] == '\t' || line[i] == '\r':
+			i++
+		case strings.HasPrefix(line[i:], "//"):
+			return len(line), false
+		case strings.HasPrefix(line[i:], "/*"):
+			end := strings.Index(line[i+2:], "*/")
+			if end < 0 {
+				st.inComment = true
+				return len(line), false
+			}
+			i += 2 + end + 2
+		default:
+			return i, true
+		}
+	}
+	return len(line), false
+}
+
+// asmDirectiveWordLen returns the length of the identifier which starts s, so
+// that "include" is a whole directive word and not the prefix of "includedir" or
+// "include_next", which cmd/asm rejects.
+func asmDirectiveWordLen(s string) int {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '_' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || i > 0 && '0' <= c && c <= '9' {
+			continue
+		}
+		return i
+	}
+	return len(s)
 }
 
 // rewrite copies the headers which src includes, rewrites the names in src and
@@ -1187,22 +1235,24 @@ func (ai *asmIncludes) rewrite(src []byte) ([]byte, error) {
 		text := string(line)
 		inComment := state.inComment // a block comment open before this line
 		// Preprocessor lines to include another file, which cmd/asm accepts
-		// behind whitespace or a comment and with or without whitespace
-		// between '#' and the directive word.
-		// For example: #include "foo.h", # include "foo.h" or
-		// /* a note */ #include "foo.h"
-		if prefix, quoted, following, ok := state.include(text); ok {
-			name, found, err := ai.include(quoted)
+		// behind whitespace or a comment, with or without whitespace between
+		// '#' and the directive word, and with a comment between any of those
+		// and the quoted name.
+		// For example: #include "foo.h", # include "foo.h",
+		// /* a note */ #include "foo.h" or #/* a note */include "foo.h"
+		if start, end, ok := state.include(text); ok {
+			name, found, err := ai.include(text[start:end])
 			if err != nil {
 				return nil, err
 			}
 			if !found {
 				out.WriteString(text) // a header file provided by Go or the system
 			} else {
-				out.WriteString(prefix)
-				out.WriteString("#include ")
+				// Only the operand is replaced, so the directive keeps its
+				// spelling and any comment around it.
+				out.WriteString(text[:start])
 				out.WriteString(strconv.Quote(name))
-				out.WriteString(following)
+				out.WriteString(text[end:])
 			}
 			out.WriteByte('\n')
 			continue

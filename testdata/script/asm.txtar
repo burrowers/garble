@@ -161,8 +161,11 @@ func nestedAdd()
 func dupValues() int64
 
 // blockOffset reads go_asm.h constants from headers the .s file reaches
-// through include directives which a comment precedes, which cmd/asm accepts
-// because a comment is not a token.
+// through include directives which a comment surrounds. cmd/asm accepts them
+// because a comment is not a token: it reads '#' and then the next token, so a
+// comment may precede the directive, separate '#' from the directive word, or
+// stand between the word and the quoted file name, and a block comment may hold
+// the newline which would otherwise end the line.
 func blockOffset() int64
 
 func main() {
@@ -206,6 +209,10 @@ func main() {
 /* A comment is not a token, so a directive may follow it. */ #include "block_amd64.h"
 /* A block comment may
    open on one line. */ #include "multiline_amd64.h"
+#/* A comment may also stand between the hash and the directive word. */include "tight_amd64.h"
+#/* A block comment there may hold the newline, so the directive continues
+   on the next line. */include "split_amd64.h"
+#include /* and between the word and the quoted file name */"between_amd64.h"
 
 // A comment may include many·special∕asm·runes and it's okay.
 //No space: many·special∕asm·runes.
@@ -322,7 +329,7 @@ TEXT ·dupValues(SB), $0-8
 // comment precedes, and the one below through a comment that opens on one line
 // and closes on the include line; both are local includes like any other.
 TEXT ·blockOffset(SB), $0-8
-	MOVQ $BLOCK_OFFSET+MULTILINE_OFFSET, AX
+	MOVQ $BLOCK_OFFSET+MULTILINE_OFFSET+TIGHT_OFFSET+SPLIT_OFFSET+BETWEEN_OFFSET, AX
 	MOVQ AX, ret+0(FP)
 	RET
 
@@ -367,6 +374,15 @@ GLOBL ·quotedCommentData(SB), RODATA|NOPTR, $8
 
 -- multiline_amd64.h --
 #define MULTILINE_OFFSET Args__size
+
+-- tight_amd64.h --
+#define TIGHT_OFFSET Args_a1
+
+-- split_amd64.h --
+#define SPLIT_OFFSET Args_a12
+
+-- between_amd64.h --
+#define BETWEEN_OFFSET Args__size
 
 -- one/shared.h --
 #define ONE_VALUE 5
@@ -476,7 +492,7 @@ TEXT ·asmDecl(SB), $0-24
 8
 10
 11
-40
+72
 3 24
 dot=2e6162636465666768696a6b6c6d0000 header=2e6162636465666768696a6b6c6d0000 rune=2e00 comment=http://a.com commentHeader=http://b.com macro=2e6162636465666768696a6b6c6d0000 macroHeader=2e6162636465666768696a6b6c6d0000 name=Args__size::data quoted=abcdefgh
 -- overlay.json --
