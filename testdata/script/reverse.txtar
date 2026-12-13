@@ -136,11 +136,11 @@ stdin tag.stderr
 exec garble reverse -tags sometag ./case/tag
 stdout main\.CallerFuncName
 
-# An -overlay build compiles the backing file, while `go list` keeps naming the
-# replaced one. Both inspection commands parse the listed file from disk, so the
-# map names a declaration the build does not compile, a frame inside the
-# overlaid file keeps its hashed function name, and a file that exists only in
-# the mapping cannot be parsed at all.
+# An -overlay replacement is what the build compiles, so both inspection
+# commands describe that source rather than the file the listing names: the
+# map lists the object the build emits, and a frame inside the overlaid file
+# reverses to the file and line plain Go reports. The overlay also adds a file
+# that exists only in the mapping, which the map has to parse as well.
 go build -trimpath -overlay=overlay.json -o overlay-plain$exe ./case/overlay
 ! exec ./overlay-plain$exe
 stderr 'lib\.go:5\b'
@@ -150,12 +150,14 @@ cp stderr overlay-obfuscated.stderr
 ! grep 'case/overlay' overlay-obfuscated.stderr
 stdin overlay-obfuscated.stderr
 exec garble reverse -overlay=overlay.json ./case/overlay
-! stdout 'case/overlay/lib\.Fail\('
+stdout 'case/overlay/lib\.Fail\('
+stdout 'lib\.go:5\b'
+! stdout '\?\?:'
 exec garble map -overlay=overlay.json ./case/overlay/lib
-stdout 'DiskOnly'
-! stdout '"Fail"'
-! exec garble map -overlay=overlay-added.json ./case/overlay/lib
-stderr 'no such file or directory'
+stdout '"Fail"'
+! stdout 'DiskOnly'
+exec garble map -overlay=overlay-added.json ./case/overlay/lib
+stdout '"Added"'
 
 -- go.mod --
 module test/main

@@ -149,6 +149,16 @@ func parseFiles(lpkg *listedPackage, dir string, paths []string) (files []*ast.F
 
 		var src any
 
+		// The build may compile another file than the one the listing names,
+		// and the parsed name decides which file the emitted position markers
+		// are derived from.
+		name := path
+		if content, listed, ok, err := overlaySource(path); err != nil {
+			return nil, err
+		} else if ok {
+			src, name = content, listed
+		}
+
 		base := patchedBasename(filepath.Base(path))
 		if flagTiny && lpkg.baseImportPath() == "runtime" && (base == "panic.go" || base == "print.go" || base == "symtab.go") {
 			if base == "symtab.go" {
@@ -171,7 +181,7 @@ func parseFiles(lpkg *listedPackage, dir string, paths []string) (files []*ast.F
 			}
 		}
 
-		file, err := parser.ParseFile(fset, path, src, parser.SkipObjectResolution|parser.ParseComments)
+		file, err := parser.ParseFile(fset, name, src, parser.SkipObjectResolution|parser.ParseComments)
 		if err != nil {
 			return nil, err
 		}
