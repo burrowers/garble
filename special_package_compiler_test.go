@@ -39,12 +39,12 @@ func TestMappedReflectHeaderWriteBarrier(t *testing.T) {
 		}
 		return path
 	}
-	compile := func(mapping string, args ...string) string {
+	compile := func(mapping, symbols string, args ...string) string {
 		t.Helper()
 		cmd := exec.Command(compiler, args...)
 		cmd.Env = append(os.Environ(),
 			patcher.PkgPathMapEnv+"="+write("pkgpath-map.txt", mapping),
-			patcher.SymbolMapEnv+"="+write("symbol-map.txt", ""),
+			patcher.SymbolMapEnv+"="+write("symbol-map.txt", symbols),
 			patcher.LiteralInitsEnv+"=")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -53,20 +53,27 @@ func TestMappedReflectHeaderWriteBarrier(t *testing.T) {
 		return string(out)
 	}
 	header := write("header.go", "package reflect\ntype SliceHeader struct { Data uintptr; Len, Cap int }\ntype StringHeader struct { Data uintptr; Len int }\n")
+	// An obfuscated reflect package hashes the two header type names, along with
+	// the fields around Data, which cmd/compile matches by its source spelling.
+	obfuscatedHeader := write("obfuscated.go", "package h7Ks\n"+
+		"type ZVUsai struct { Data uintptr; WLGpeXtpsTH int; Za60UVzA int }\n"+
+		"type Qoti_11N8 struct { Data uintptr; ZdDkiJ_zAd int }\n")
+	const obfuscatedSymbols = "h7Ks.ZVUsai=reflect.SliceHeader,h7Ks.Qoti_11N8=reflect.StringHeader"
 	for _, tc := range []struct {
-		name, path, mapping string
-		barriers            int
+		name, path, mapping, symbols, header, sliceType, stringType string
+		barriers                                                    int
 	}{
-		{"ordinary", "reflect", "", 2},
-		{"mapped", "hashedreflect", "hashedreflect=reflect", 2},
-		{"unrelated", "unrelated", "", 0},
+		{"ordinary", "reflect", "", "", header, "SliceHeader", "StringHeader", 2},
+		{"mapped", "hashedreflect", "hashedreflect=reflect", "", header, "SliceHeader", "StringHeader", 2},
+		{"obfuscated", "h7Ks", "h7Ks=reflect", obfuscatedSymbols, obfuscatedHeader, "ZVUsai", "Qoti_11N8", 2},
+		{"unrelated", "unrelated", "", "", header, "SliceHeader", "StringHeader", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			archive := filepath.Join(dir, tc.name+".a")
-			compile(tc.mapping, "-p", tc.path, "-pack", "-o", archive, header)
+			compile(tc.mapping, tc.symbols, "-p", tc.path, "-pack", "-o", archive, tc.header)
 			importcfg := write(tc.name+".importcfg", "packagefile "+tc.path+"="+archive+"\n")
-			probe := write(tc.name+".go", "package p\nimport reflect \""+tc.path+"\"\nvar S reflect.SliceHeader\nvar T reflect.StringHeader\nfunc Store(p uintptr) { S.Data = p; T.Data = p }\n")
-			out := compile(tc.mapping, "-p", "p", "-importcfg", importcfg, "-d=wb", "-o", filepath.Join(dir, tc.name+".o"), probe)
+			probe := write(tc.name+".go", "package p\nimport pkg \""+tc.path+"\"\nvar S pkg."+tc.sliceType+"\nvar T pkg."+tc.stringType+"\nfunc Store(p uintptr) { S.Data = p; T.Data = p }\n")
+			out := compile(tc.mapping, tc.symbols, "-p", "p", "-importcfg", importcfg, "-d=wb", "-o", filepath.Join(dir, tc.name+".o"), probe)
 			if got := strings.Count(out, "write barrier"); got != tc.barriers {
 				t.Fatalf("reflect header stores generated %d write barriers, want %d:\n%s", got, tc.barriers, out)
 			}

@@ -48,6 +48,13 @@ stderr -count=1 'write barrier'
 [amd64] stderr 'STEXT nosplit'
 [amd64] ! stderr 'morestack'
 
+# Package unsafe documents storing a pointer into a reflect header's Data field,
+# so cmd/compile keeps the pointee on the heap even though the store goes
+# through a uintptr. It recognizes that pattern by the field name and the two
+# header type names, which the obfuscated build has to preserve.
+exec garble build -gcflags=test/runtimeobfuscation/headerdata=-m ./headerdata
+stderr -count=2 'moved to heap'
+
 # The inliner marks internal/byteorder helpers as cheap, so all six hash/fnv
 # AppendBinary methods inline through them.
 exec garble build -gcflags=hash/fnv=-m hash/fnv
@@ -120,6 +127,39 @@ func Store(p *int) { Sink = p }
 package boundscheck
 
 func At(s []int, i int) int { return s[i] }
+-- headerdata/headerdata.go --
+package headerdata
+
+import (
+	"reflect"
+	"unsafe"
+)
+
+var sliceHeader *reflect.SliceHeader
+var stringHeader *reflect.StringHeader
+
+// Build stores a pointer into each header's Data field. Package unsafe
+// documents that pattern as valid, so cmd/compile keeps both buffers on the
+// heap, and it recognizes the field and the two header types by name.
+func Build(seed byte) {
+	buf := [8]byte{}
+	for i := range buf {
+		buf[i] = seed + byte(i)
+	}
+	h := &reflect.SliceHeader{}
+	h.Data = uintptr(unsafe.Pointer(&buf[0]))
+	h.Len, h.Cap = len(buf), len(buf)
+	sliceHeader = h
+
+	s := [8]byte{}
+	for i := range s {
+		s[i] = seed + byte(i)
+	}
+	sh := &reflect.StringHeader{}
+	sh.Data = uintptr(unsafe.Pointer(&s[0]))
+	sh.Len = len(s)
+	stringHeader = sh
+}
 -- panic/main.go --
 package main
 
