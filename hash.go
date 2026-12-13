@@ -14,6 +14,7 @@ import (
 	"io"
 	mathrand "math/rand"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -263,6 +264,14 @@ func hashWithListingIdentity(pkg *listedPackage, name string) string {
 // In practice this means omitting struct field tags and unaliasing field types,
 // given that those do not affect whether two types are identical.
 func hashWithStruct(strct *types.Struct, field *types.Var) string {
+	if isReflectHeaderDataField(strct, field) {
+		// cmd/compile treats a store into this field as an escape to the heap
+		// because package unsafe documents it, and it recognizes the field by
+		// the name Data. The patched compiler recovers the two header type
+		// names through the symbol map, but a hashed field name has no symbol
+		// map entry to recover it, so this one name stays as written.
+		return field.Name()
+	}
 	// Here we use a bundled and modified version of x/tools/go/types/typeutil.NewHasher.Hash
 	// which includes two crucial modifications:
 	//
@@ -280,6 +289,35 @@ func hashWithStruct(strct *types.Struct, field *types.Var) string {
 		salt = withGarbleHash[:]
 	}
 	return hashWithCustomSalt(salt, field.Name())
+}
+
+// isReflectHeaderDataField reports whether field is the Data field of a struct
+// laid out like reflect.SliceHeader or reflect.StringHeader, which are
+// {Data uintptr; Len, Cap int} and {Data uintptr; Len int}.
+//
+// The shape decides this rather than the declaration: fields are hashed with
+// the identity of their struct precisely so that equal-shaped structs in
+// different packages keep converting to one another, and exempting only the
+// two reflect declarations would give the same field two different names in
+// two convertible types.
+func isReflectHeaderDataField(strct *types.Struct, field *types.Var) bool {
+	uintptrType := types.Typ[types.Uintptr]
+	if field.Name() != "Data" || !types.Identical(field.Type(), uintptrType) {
+		return false
+	}
+	fields := slices.Collect(strct.Fields())
+	if len(fields) != 2 && len(fields) != 3 {
+		return false
+	}
+	intType := types.Typ[types.Int]
+	if fields[1].Name() != "Len" || !types.Identical(fields[1].Type(), intType) {
+		return false
+	}
+	if len(fields) == 3 &&
+		(fields[2].Name() != "Cap" || !types.Identical(fields[2].Type(), intType)) {
+		return false
+	}
+	return true
 }
 
 // minHashLength and maxHashLength define the range for the number of base64
