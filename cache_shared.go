@@ -523,6 +523,9 @@ var specialPkgPaths = [...]string{
 	"structs",
 	"syscall",
 	"internal/runtime/startlinetest",
+	// The b.Loop keep-alive pass recognizes the testing package by its import
+	// path, so the path has to be translated back for obfuscated builds.
+	"testing",
 }
 
 // buildRuntimePkgPathMap builds a mapping of obfuscated->original paths for

@@ -1,0 +1,61 @@
+From 56f491a2a08c5231683f93de7d8e296c00afa2b8 Mon Sep 17 00:00:00 2001
+From: Paul Scheduikat <luantak@pm.me>
+Date: Mon, 14 Dec 2026 04:36:26 +0000
+Subject: [PATCH] compile: keep the b.Loop keep-alive rule under obfuscation
+
+The compiler keeps the values a for b.Loop() body computes alive by
+matching the loop condition's callee against the package path "testing"
+and the receiver-qualified method symbol "(*B).Loop". Garble obfuscates
+both, so the pass skips every obfuscated package and the values a
+benchmark body discards are dead-code-eliminated, which makes garble
+test -bench measure a different program than go test -bench.
+
+Resolve both halves through objabi, which already translates the other
+name-keyed compiler checks, and recognize the package by its original
+import path.
+
+Refs burrowers/garble#1511
+---
+ cmd/compile/internal/bloop/bloop.go | 11 +++++++----
+ 1 file changed, 7 insertions(+), 4 deletions(-)
+
+diff --git a/cmd/compile/internal/bloop/bloop.go b/cmd/compile/internal/bloop/bloop.go
+index d5f001ab..2d4cd29f 100644
+--- a/cmd/compile/internal/bloop/bloop.go
++++ b/cmd/compile/internal/bloop/bloop.go
+@@ -41,6 +41,7 @@ import (
+ 	"cmd/compile/internal/ir"
+ 	"cmd/compile/internal/typecheck"
+ 	"cmd/compile/internal/types"
++	"cmd/internal/objabi"
+ 	"cmd/internal/src"
+ )
+ 
+@@ -298,10 +299,12 @@ func isTestingBLoop(t ir.Node) bool {
+ 	if name == nil {
+ 		return false
+ 	}
+-	if fSym := name.Sym(); fSym != nil && name.Class == ir.PFUNC && fSym.Pkg != nil &&
+-		fSym.Name == "(*B).Loop" && fSym.Pkg.Path == "testing" {
++	if fSym := name.Sym(); fSym != nil && name.Class == ir.PFUNC && fSym.Pkg != nil {
++		pkgPath, method := objabi.OriginalReceiverSymbol(fSym.Pkg.Path, fSym.Name)
+ 		// Attempting to match a function call to testing.(*B).Loop
+-		return true
++		if method == "(*B).Loop" && pkgPath == "testing" {
++			return true
++		}
+ 	}
+ 	return false
+ }
+@@ -347,7 +350,7 @@ func (e editor) edit(n ir.Node) ir.Node {
+ func Walk(pkg *ir.Package) {
+ 	hasTesting := false
+ 	for _, i := range pkg.Imports {
+-		if i.Path == "testing" {
++		if objabi.OriginalPackagePath(i.Path) == "testing" {
+ 			hasTesting = true
+ 			break
+ 		}
+-- 
+2.47.3
+
