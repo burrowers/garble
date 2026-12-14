@@ -2,6 +2,12 @@ env GARBLE_EXPERIMENTAL_CONTROLFLOW=1
 exec garble -literals -debugdir=debug -seed=0002deadbeef build -o=main$exe
 
 stderr '"test/main.func1" function has no effect on the resulting binary'
+# A defer inside a range-over-func loop body has no source form: the loop body
+# runs in a synthesized function that receives the defer stack from the
+# enclosing frame. The function keeps its original body instead of failing the
+# build, and the golden output below proves the deferred calls still run at the
+# end of the enclosing function.
+stderr 'control flow obfuscation for "test/main\.deferRangeFunction" is skipped: a defer inside a range-over-func loop body cannot be converted back to source'
 
 exec ./main
 cmp stderr main.stderr
@@ -179,6 +185,21 @@ func rangeFunction() {
 	for n, label := range pairs {
 		println("pair", n, label)
 	}
+}
+
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func deferRangeFunction() {
+	seq := func(yield func(int) bool) {
+		for i := range 3 {
+			if !yield(i) {
+				return
+			}
+		}
+	}
+	for n := range seq {
+		defer println("deferred", n)
+	}
+	println("defer range done")
 }
 
 //garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
@@ -520,6 +541,7 @@ func main() {
 	println(multiHardeningTest(0))
 	ModifyValue()
 	rangeFunction()
+	deferRangeFunction()
 
 	genericBoxCheck()
 
@@ -744,6 +766,10 @@ yielded 3
 stopped at 3
 pair 0 pair
 pair 1 pair
+defer range done
+deferred 2
+deferred 1
+deferred 0
 5 9
 6
 cross
