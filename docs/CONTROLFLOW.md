@@ -598,8 +598,11 @@ _s2a_l4:
 * Obfuscation breaks the lazy iteration over maps. See: [ssa2ast/polyfill.go](../internal/ssa2ast/polyfill.go)
 * A value that has to survive a block boundary is declared once for the whole flattened function.
   That declaration cannot be written when neither the value's type nor an unnamed equivalent is
-  writable from the converted file, for example a named basic type of another package, or a pointer
-  to an unexported struct of another package. The build then fails with an error naming the
+  writable from the converted file, for example a methodless unexported named basic type of another
+  package, or a pointer to an unexported struct of another package. An exported named type of
+  another package is writable, and an unexported one whose exported method set is all the value
+  needs is declared through an emulated interface, so values of those types do cross block
+  boundaries. When the declaration cannot be written, the build fails with an error naming the
   function, the variable and the type; keep that value inside one block, or remove the directive
   from the function.
 
