@@ -48,6 +48,16 @@ stderr -count=1 'write barrier'
 [amd64] stderr 'STEXT nosplit'
 [amd64] ! stderr 'morestack'
 
+# The b.Loop keep-alive pass recognizes the testing package by its import path
+# and the loop condition by the receiver-qualified method symbol
+# testing.(*B).Loop. Garble obfuscates both, so a benchmark body whose computed
+# values are discarded would lose its work and measure a different program.
+# Both builds should report keeping the discarded value alive.
+exec go build -gcflags=test/runtimeobfuscation/bloop=-m=2 ./bloop
+stderr 'will be kept alive'
+exec garble build -gcflags=test/runtimeobfuscation/bloop=-m=2 ./bloop
+stderr 'will be kept alive'
+
 # Package unsafe documents storing a pointer into a reflect header's Data field,
 # so cmd/compile keeps the pointee on the heap even though the store goes
 # through a uintptr. It recognizes that pattern by the field name and the two
@@ -127,6 +137,25 @@ func Store(p *int) { Sink = p }
 package boundscheck
 
 func At(s []int, i int) int { return s[i] }
+-- bloop/bloop.go --
+package bloop
+
+import "testing"
+
+var floats = []float64{1.5, 2.5, 3.5, 4.5}
+
+// BenchmarkDiscarded discards the value its body computes, as a benchmark that
+// only measures the work does. Inside a for b.Loop() body the compiler keeps
+// such values alive so the work is not eliminated.
+func BenchmarkDiscarded(b *testing.B) {
+	for b.Loop() {
+		x := 1.5
+		for i := range floats {
+			x *= floats[i]
+		}
+		_ = x
+	}
+}
 -- headerdata/headerdata.go --
 package headerdata
 

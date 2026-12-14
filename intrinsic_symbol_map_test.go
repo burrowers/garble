@@ -111,3 +111,32 @@ func TestRuntimeSentinelUsesMappedDeclaration(t *testing.T) {
 		t.Fatal("runtime sentinel declaration must be eligible for renaming")
 	}
 }
+
+// The compiler's b.Loop keep-alive pass recovers the callee
+// testing.(*B).Loop from the symbol map, which stores a receiver type and a
+// method as separate declarations, so both halves need an entry.
+func TestSymbolMapCarriesTestingBLoop(t *testing.T) {
+	oldCache := sharedCache
+	defer func() { sharedCache = oldCache }()
+	pkg := &listedPackage{ImportPath: "testing", Name: "testing", Standard: true, CompiledGoFiles: []string{"testing.go"}}
+	pkg.GarbleActionID[0] = 87
+	sharedCache = &sharedCacheType{ListedPackages: newListedPackages(), BinaryContentID: []byte("test")}
+	sharedCache.ListedPackages.set(pkg.ImportPath, pkg)
+	mapText := "," + buildSymbolMap() + ","
+	for _, want := range []struct {
+		name   string
+		method bool
+	}{
+		{name: "B"},
+		{name: "Loop", method: true},
+	} {
+		obfuscated := obfuscatedPackageObjectName(pkg, want.name)
+		if want.method {
+			obfuscated = methodName(pkg, want.name)
+		}
+		entry := pkg.obfuscatedImportPath() + "." + obfuscated + "=testing." + want.name
+		if !strings.Contains(mapText, ","+entry+",") {
+			t.Fatalf("missing testing symbol mapping %s", entry)
+		}
+	}
+}
