@@ -87,6 +87,39 @@ func parseDirective(comment string) (directiveParamMap, bool) {
 	return m, true
 }
 
+// usesRangeFuncDefer reports whether fn, or a function literal inside it, defers
+// inside a range-over-func loop body. go/ssa lowers such a loop with a synthetic
+// ssa:deferstack() call in the enclosing function and attaches the load of that
+// cell to the deferred call as its DeferStack operand, because the loop body runs
+// in a synthesized function. Neither the intrinsic call nor the operand has a
+// source spelling, and writing the defer back into the body would attach it to
+// that synthesized function instead of the enclosing frame, so the converted
+// program would run the deferred calls at the wrong time.
+func usesRangeFuncDefer(fn *ssa.Function) bool {
+	pending := []*ssa.Function{fn}
+	for len(pending) > 0 {
+		fn := pending[len(pending)-1]
+		pending = append(pending[:len(pending)-1], fn.AnonFuncs...)
+		for _, block := range fn.Blocks {
+			for _, instr := range block.Instrs {
+				switch instr := instr.(type) {
+				case *ssa.Defer:
+					// An ordinary defer's stack cell is lifted into registers and
+					// its operand cleared; a cell that escaped keeps the operand.
+					if instr.DeferStack != nil {
+						return true
+					}
+				case *ssa.Call:
+					if builtin, ok := instr.Call.Value.(*ssa.Builtin); ok && strings.HasPrefix(builtin.Name(), "ssa:") {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
 // Obfuscate obfuscates control flow of all functions with directive using control flattening.
 // All obfuscated functions are removed from the original file and moved to the new one.
 // Obfuscation can be customized by passing parameters from the directive, example:
@@ -125,6 +158,13 @@ func Obfuscate(fset *token.FileSet, ssaPkg *ssa.Package, files []*ast.File, obfR
 				ssaFunc := ssa.EnclosingFunction(ssaPkg, path)
 				if ssaFunc == nil {
 					panic("function exists in ast but not found in ssa")
+				}
+				// Such a function cannot be converted back to source without
+				// changing when its deferred calls run, so it keeps its original
+				// body instead of failing the build.
+				if usesRangeFuncDefer(ssaFunc) {
+					fmt.Fprintf(os.Stderr, "control flow obfuscation for %q is skipped: a defer inside a range-over-func loop body cannot be converted back to source\n", ssaFunc)
+					continue
 				}
 
 				ssaFuncs = append(ssaFuncs, ssaFunc)
