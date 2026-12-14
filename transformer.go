@@ -718,6 +718,19 @@ var mappedToolchainSymbols = map[string][]string{
 	// CalcStructSize recognizes the SIMD tag types by name to give the vector
 	// types their ABI layout, and an obfuscated comparison never matches.
 	"simd/archsimd": {"v128", "v256", "v512"},
+	// The inliner discounts an encoding/binary byte-order read, store or
+	// append when costing a function for mid-stack inlining, keyed on the
+	// callee's package path and a receiver-qualified method name. Both halves
+	// are obfuscated, so the patched compiler resolves the declarations the
+	// call came from.
+	"encoding/binary": {
+		"littleEndian.Uint16", "littleEndian.Uint32", "littleEndian.Uint64",
+		"bigEndian.Uint16", "bigEndian.Uint32", "bigEndian.Uint64",
+		"littleEndian.PutUint16", "littleEndian.PutUint32", "littleEndian.PutUint64",
+		"bigEndian.PutUint16", "bigEndian.PutUint32", "bigEndian.PutUint64",
+		"littleEndian.AppendUint16", "littleEndian.AppendUint32", "littleEndian.AppendUint64",
+		"bigEndian.AppendUint16", "bigEndian.AppendUint32", "bigEndian.AppendUint64",
+	},
 }
 
 func renameFunctionAtEmission(lpkg *listedPackage, name string) bool {
