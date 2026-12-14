@@ -64,6 +64,12 @@ stderr 'type \[2\]test/main/alloclit/other\.rank: type cannot be written from an
 stderr 'controlflow directive on test/main/allocfield\.main: variable _s2a_[0-9]+'
 stderr 'type test/main/allocfield/other\.purse: type cannot be written from another package, and no unnamed equivalent is assignable'
 
+# An exported named basic type of another package is writable from the converted
+# file, so a cross-block value of it builds and prints plain Go's result.
+exec garble build -o=writable-bin$exe ./writable
+exec ./writable-bin$exe
+stderr '^2$'
+
 # The trash generator synthesizes arguments for dependency functions it picks.
 # It must skip a function whose parameter type the generated file cannot write:
 # an unexported named type of another package converts into the emulated
@@ -779,6 +785,34 @@ package other
 type rank int
 
 func MakeRank(n int) rank { return rank(n) }
+-- writable/main.go --
+package main
+
+import (
+	"os"
+
+	"test/main/writable/other"
+)
+
+// A value of an exported named basic type of another package can cross a block
+// boundary: the converted file spells the type through the rewritten import, so
+// the declaration is writable.
+//
+//garble:controlflow flatten_passes=1
+func main() {
+	r := other.MakeRank(1)
+	if len(os.Args) > 1 {
+		r = other.MakeRank(5)
+	}
+	println(int(r * 2))
+}
+-- writable/other/other.go --
+package other
+
+// Rank is an exported named basic type.
+type Rank int
+
+func MakeRank(n int) Rank { return Rank(n) }
 -- mixed/main.go --
 package main
 
