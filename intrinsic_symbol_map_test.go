@@ -78,6 +78,45 @@ func TestIntrinsicSymbolMapSplitsReceiverQualifiedNames(t *testing.T) {
 	}
 }
 
+// The inliner's cheap-call rule for encoding/binary compares the callee's
+// package path and a receiver-qualified method name, both of which Garble
+// hashes. Every spelling the rule switches on has to resolve through the
+// symbol map, or those calls silently cost 31 more units than plain Go.
+func TestEncodingBinaryCostRuleSymbols(t *testing.T) {
+	oldCache := sharedCache
+	defer func() { sharedCache = oldCache }()
+	pkg := &listedPackage{ImportPath: "encoding/binary", Name: "binary", Standard: true, CompiledGoFiles: []string{"binary.go"}}
+	pkg.GarbleActionID[0] = 87
+	sharedCache = &sharedCacheType{ListedPackages: newListedPackages(), BinaryContentID: []byte("test")}
+	sharedCache.ListedPackages.set(pkg.ImportPath, pkg)
+	mapText := "," + buildSymbolMap() + ","
+	for _, want := range []struct {
+		name   string
+		method bool
+	}{
+		{name: "littleEndian"},
+		{name: "bigEndian"},
+		{name: "Uint16", method: true},
+		{name: "Uint32", method: true},
+		{name: "Uint64", method: true},
+		{name: "PutUint16", method: true},
+		{name: "PutUint32", method: true},
+		{name: "PutUint64", method: true},
+		{name: "AppendUint16", method: true},
+		{name: "AppendUint32", method: true},
+		{name: "AppendUint64", method: true},
+	} {
+		obfuscated := obfuscatedPackageObjectName(pkg, want.name)
+		if want.method {
+			obfuscated = methodName(pkg, want.name)
+		}
+		entry := pkg.obfuscatedImportPath() + "." + obfuscated + "=" + pkg.ImportPath + "." + want.name
+		if !strings.Contains(mapText, ","+entry+",") {
+			t.Errorf("missing encoding/binary cost-rule mapping %s", entry)
+		}
+	}
+}
+
 func TestIntrinsicAndBuiltinSymbolProducersAgree(t *testing.T) {
 	oldCache := sharedCache
 	defer func() { sharedCache = oldCache }()
