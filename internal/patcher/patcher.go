@@ -74,6 +74,7 @@ var compilerOverlayFiles = []string{
 	"cmd/compile/internal/noder/reader.go",
 	"cmd/compile/internal/noder/writer.go",
 	"cmd/compile/internal/staticdata/embed.go",
+	"cmd/compile/internal/pkginit/initAsanGlobals.go",
 	"cmd/compile/internal/coverage/cover.go",
 	"cmd/compile/internal/ssagen/nowb.go",
 	"cmd/compile/internal/typecheck/syms.go",
