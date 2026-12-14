@@ -1,0 +1,40 @@
+From 6e183b3fd5a06e7cf7ff456b9a5cb6042b570887 Mon Sep 17 00:00:00 2001
+From: Paul Scheduikat <luantak@pm.me>
+Date: Mon, 14 Dec 2026 20:45:00 +0100
+Subject: [PATCH] compile: keep the fuzz counter ASan exemption under
+ obfuscation
+
+cmd/compile's ASan global instrumentation skips the two zero-size internal/fuzz coverage counters because cmd/link replaces them with its own symbols. The exemption compares the plaintext package path and declaration names, which Garble hashes, so under obfuscation both globals receive redzones and the coverage read in internal/fuzz aborts the fuzzing worker.
+
+Resolve the package path and declaration name through objabi.OriginalPackageSymbol, which already carries the _counters and _ecounters entries from the linker symbol table.
+
+Refs burrowers/garble#1515
+---
+ cmd/compile/internal/pkginit/initAsanGlobals.go | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/cmd/compile/internal/pkginit/initAsanGlobals.go b/cmd/compile/internal/pkginit/initAsanGlobals.go
+index 96c0522..bb5dbad 100644
+--- a/cmd/compile/internal/pkginit/initAsanGlobals.go
++++ b/cmd/compile/internal/pkginit/initAsanGlobals.go
+@@ -11,6 +11,7 @@ import (
+ 	"cmd/compile/internal/ir"
+ 	"cmd/compile/internal/typecheck"
+ 	"cmd/compile/internal/types"
++	"cmd/internal/objabi"
+ 	"cmd/internal/src"
+ )
+ 
+@@ -229,7 +230,8 @@ func canInstrumentGlobal(g ir.Node) bool {
+ 
+ 	// Do not instrument counter globals in internal/fuzz. These globals are replaced by the linker.
+ 	// See go.dev/issue/72766 for more details.
+-	if n.Sym().Pkg.Path == "internal/fuzz" && (n.Sym().Name == "_counters" || n.Sym().Name == "_ecounters") {
++	pkgPath, name := objabi.OriginalPackageSymbol(n.Sym().Pkg.Path, n.Sym().Name)
++	if pkgPath == "internal/fuzz" && (name == "_counters" || name == "_ecounters") {
+ 		return false
+ 	}
+ 
+-- 
+2.47.3
+
