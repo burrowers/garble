@@ -62,6 +62,18 @@ stdin stderr
 exec garble reverse -gcflags=hash/fnv=-m hash/fnv
 stdout -count=6 'can inline .*\.AppendBinary'
 
+# The inliner also discounts encoding/binary's byte-order reads, keyed on the
+# callee's package path and a receiver-qualified method name. Both halves are
+# obfuscated, so the rule loses the discount and costs the same function 31
+# units more than plain Go, which turns an inlinable function into a refused
+# one. The plain build calibrates the probe against the current inliner.
+[amd64] exec go build -gcflags=test/runtimeobfuscation/binaryread=-m ./binaryread
+[amd64] stderr 'can inline Read'
+[amd64] exec garble build -gcflags=test/runtimeobfuscation/binaryread=-m ./binaryread
+[amd64] stdin stderr
+[amd64] exec garble reverse -gcflags=test/runtimeobfuscation/binaryread=-m ./binaryread
+[amd64] stdout 'can inline Read'
+
 # Recognizing the obfuscated runtime.newobject without also translating the
 # package-path check in computeZeroMap crashes the compiler when building the
 # runtime with inlining disabled. Guard against that regression.
@@ -159,6 +171,35 @@ func Build(seed byte) {
 	sh.Data = uintptr(unsafe.Pointer(&s[0]))
 	sh.Len = len(s)
 	stringHeader = sh
+}
+-- binaryread/binaryread.go --
+package binaryread
+
+import "encoding/binary"
+
+// Read holds one encoding/binary read plus enough arithmetic to sit just under
+// the inliner's budget in plain Go, so a lost discount for the call flips its
+// verdict from "can inline" to "cannot inline".
+func Read(b []byte) (uint32, bool) {
+	v := binary.LittleEndian.Uint32(b)
+	v += 1
+	v += 2
+	v += 3
+	v += 4
+	v += 5
+	v += 6
+	v += 7
+	v += 8
+	v += 9
+	v += 10
+	v += 11
+	v += 12
+	v += 13
+	v += 14
+	if v&1 == 0 {
+		return v, true
+	}
+	return v, false
 }
 -- panic/main.go --
 package main
