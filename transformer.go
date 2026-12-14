@@ -715,6 +715,10 @@ var mappedToolchainSymbols = map[string][]string{
 	"structs":      {"HostLayout"},
 	"embed":        {"FS"},
 	"runtime":      {"getg"},
+	// The compiler's b.Loop keep-alive pass recognizes testing.(*B).Loop by
+	// its package path and receiver-qualified method symbol, so both halves
+	// need their original spelling back.
+	"testing": {"B.Loop"},
 	// CalcStructSize recognizes the SIMD tag types by name to give the vector
 	// types their ABI layout, and an obfuscated comparison never matches.
 	"simd/archsimd": {"v128", "v256", "v512"},
