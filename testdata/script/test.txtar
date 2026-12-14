@@ -164,6 +164,15 @@ stdout 'gathering baseline coverage:'
 go test -fuzz=FuzzGuided -fuzztime=1x -run='^$' .
 stdout 'gathering baseline coverage:'
 
+# -asan must keep internal/fuzz's counter globals out of ASan redzones. The
+# linker replaces those globals, so they stay zero-size and adjacent; hashing
+# their names makes the compiler's exemption miss and instruments them, and the
+# coverage read aborts the fuzzing worker.
+[linux] [cgo] go test -asan -fuzz=FuzzGuided -fuzztime=1x -run='^$' .
+[linux] [cgo] stdout 'gathering baseline coverage:'
+[linux] [cgo] exec garble -seed=AAAAAAAAAAA test -asan -fuzz=FuzzGuided -fuzztime=1x -run='^$' .
+[linux] [cgo] stdout 'gathering baseline coverage:'
+
 -- go.mod --
 module test/bar
 
