@@ -602,6 +602,12 @@ _s2a_l4:
   to an unexported struct of another package. The build then fails with an error naming the
   function, the variable and the type; keep that value inside one block, or remove the directive
   from the function.
+* A `defer` inside a range-over-func loop body keeps its function as written, and the build prints
+  a warning naming it. go/ssa lowers such a loop with a synthetic `ssa:deferstack()` call in the
+  enclosing function and attaches the load of that cell to the deferred call, so the loop body runs
+  in a synthesized function that receives the defer stack. Neither the call nor the operand has a
+  source form, and a converted body would run the deferred calls when that synthesized function
+  returns instead of at the end of the enclosing function, so the function is not flattened.
 
 ### Complexity benchmark
 
