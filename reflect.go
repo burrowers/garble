@@ -1766,14 +1766,19 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 		// A closure reads a captured variable through a FreeVar, which names
 		// no operand of its own. Follow the MakeClosure sites which build this
 		// function, so a value reflected inside a closure is traced back to
-		// the producer in the enclosing function.
+		// the producer in the enclosing function. The binding can be a heap
+		// cell holding an enclosing function's parameter; that parameter's
+		// callers are the only place the boxed concrete type exists, so mark
+		// it reflected even though it does not belong to this function.
 		for i, freeVar := range val.Parent().FreeVars {
 			if freeVar != val {
 				continue
 			}
 			for _, bindings := range ri.closureBindings[val.Parent()] {
 				if i < len(bindings) {
-					ri.recordArgReflected(fun, bindings[i], visited)
+					if param := ri.recordArgReflected(fun, bindings[i], visited); param != nil {
+						ri.markReflectedParam(param.Parent(), param)
+					}
 				}
 			}
 			break
