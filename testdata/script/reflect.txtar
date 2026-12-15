@@ -746,6 +746,7 @@ func main() {
 	checkProducerAny()
 	checkForeignStores()
 	checkClosureCaptureAny()
+	checkForeignChan()
 }
 
 func rangeFuncSequence(yield func(int) bool) {
@@ -2527,6 +2528,54 @@ var Holder HolderBox
 // SetHolder stores the value in the package-level struct.
 func SetHolder(v any) { Holder.Value = v }
 
+// SendChan sends the value through an interface-typed channel parameter.
+func SendChan(ch chan any, v any) { ch <- v }
+
+// SendChanOnly sends the value through a send-only channel parameter.
+func SendChanOnly(ch chan<- any, v any) { ch <- v }
+
+// SendChanPtr sends the value through a channel reached from a pointer.
+func SendChanPtr(ch *chan any, v any) { *ch <- v }
+
+// ChanCarrier holds an interface channel its SendChan method sends through.
+type ChanCarrier struct{ Ch chan any }
+
+func (c ChanCarrier) SendChan(v any) { c.Ch <- v }
+
+// ChanBox holds an interface channel its SendChanBox function sends through.
+type ChanBox struct{ Ch chan any }
+
+func SendChanBox(b *ChanBox, v any) { b.Ch <- v }
+
+// RelayChan forwards a received interface value into another channel.
+func RelayChan(in, out chan any) { out <- <-in }
+
+// GlobalChan is a package-level interface channel filled by SendGlobal.
+var GlobalChan = make(chan any, 1)
+
+// SendGlobal sends the value through the package-level channel.
+func SendGlobal(v any) { GlobalChan <- v }
+
+// SendMap sends the value through a channel stored in a map parameter.
+func SendMap(m map[string]chan any, v any) { m["k"] <- v }
+
+// SendSlice sends the value through a channel stored in a slice parameter.
+func SendSlice(s []chan any, v any) { s[0] <- v }
+
+// WrapSend forwards the value to SendChan in this package.
+func WrapSend(ch chan any, v any) { SendChan(ch, v) }
+
+// PtrCarrier holds an interface channel its SendPtr method sends through.
+type PtrCarrier struct{ Ch chan any }
+
+func (c *PtrCarrier) SendPtr(v any) { c.Ch <- v }
+
+// OwnSend is declared and boxed in this package before it crosses the channel.
+type OwnSend struct{ OwnSendAlpha string }
+
+// SendOwn sends a value this package declared through an interface channel.
+func SendOwn(ch chan any) { ch <- OwnSend{OwnSendAlpha: "own"} }
+
 -- foreign_store.go --
 package main
 
@@ -2587,6 +2636,114 @@ func checkForeignStores() {
 
 	foreignstore.SetHolder(foreignHolderPayload{ForeignHolderAlpha: "h", ForeignHolderBeta: 6})
 	reportForeign("holder", foreignstore.Holder.Value, "ForeignHolderAlpha")
+}
+
+// The foreign package sends these values into an interface-typed channel, so
+// only that package's summary carries the position back to the call sites here.
+type foreignSendPayload struct {
+	ForeignSendAlpha string
+	ForeignSendBeta  int
+}
+
+type foreignSendOnlyPayload struct {
+	ForeignSendOnlyAlpha string
+	ForeignSendOnlyBeta  int
+}
+
+type foreignSendPtrPayload struct {
+	ForeignSendPtrAlpha string
+	ForeignSendPtrBeta  int
+}
+
+type foreignMethodPayload struct {
+	ForeignMethodAlpha string
+	ForeignMethodBeta  int
+}
+
+type foreignBoxPayload struct {
+	ForeignBoxAlpha string
+	ForeignBoxBeta  int
+}
+
+type foreignRelayPayload struct {
+	ForeignRelayAlpha string
+	ForeignRelayBeta  int
+}
+
+type foreignGlobalPayload struct {
+	ForeignGlobalAlpha string
+	ForeignGlobalBeta  int
+}
+
+type foreignChanMapPayload struct {
+	ForeignChanMapAlpha string
+	ForeignChanMapBeta  int
+}
+
+type foreignChanSlicePayload struct {
+	ForeignChanSliceAlpha string
+	ForeignChanSliceBeta  int
+}
+
+type foreignChanWrapPayload struct {
+	ForeignChanWrapAlpha string
+	ForeignChanWrapBeta  int
+}
+
+type foreignPtrMethodPayload struct {
+	ForeignPtrMethodAlpha string
+	ForeignPtrMethodBeta  int
+}
+
+func checkForeignChan() {
+	direct := make(chan any, 1)
+	foreignstore.SendChan(direct, foreignSendPayload{ForeignSendAlpha: "a", ForeignSendBeta: 1})
+	reportForeign("chan send", <-direct, "ForeignSendAlpha")
+
+	only := make(chan any, 1)
+	foreignstore.SendChanOnly(only, foreignSendOnlyPayload{ForeignSendOnlyAlpha: "b", ForeignSendOnlyBeta: 2})
+	reportForeign("chan send-only", <-only, "ForeignSendOnlyAlpha")
+
+	ptr := make(chan any, 1)
+	foreignstore.SendChanPtr(&ptr, foreignSendPtrPayload{ForeignSendPtrAlpha: "c", ForeignSendPtrBeta: 3})
+	reportForeign("chan ptr", <-ptr, "ForeignSendPtrAlpha")
+
+	method := make(chan any, 1)
+	foreignstore.ChanCarrier{Ch: method}.SendChan(foreignMethodPayload{ForeignMethodAlpha: "d", ForeignMethodBeta: 4})
+	reportForeign("chan method", <-method, "ForeignMethodAlpha")
+
+	boxField := make(chan any, 1)
+	foreignstore.SendChanBox(&foreignstore.ChanBox{Ch: boxField}, foreignBoxPayload{ForeignBoxAlpha: "e", ForeignBoxBeta: 5})
+	reportForeign("chan box", <-boxField, "ForeignBoxAlpha")
+
+	in := make(chan any, 1)
+	out := make(chan any, 1)
+	in <- foreignRelayPayload{ForeignRelayAlpha: "f", ForeignRelayBeta: 6}
+	foreignstore.RelayChan(in, out)
+	reportForeign("chan relay", <-out, "ForeignRelayAlpha")
+
+	foreignstore.SendGlobal(foreignGlobalPayload{ForeignGlobalAlpha: "g", ForeignGlobalBeta: 7})
+	reportForeign("chan global", <-foreignstore.GlobalChan, "ForeignGlobalAlpha")
+
+	byMap := map[string]chan any{"k": make(chan any, 1)}
+	foreignstore.SendMap(byMap, foreignChanMapPayload{ForeignChanMapAlpha: "h", ForeignChanMapBeta: 8})
+	reportForeign("chan map", <-byMap["k"], "ForeignChanMapAlpha")
+
+	bySlice := []chan any{make(chan any, 1)}
+	foreignstore.SendSlice(bySlice, foreignChanSlicePayload{ForeignChanSliceAlpha: "i", ForeignChanSliceBeta: 9})
+	reportForeign("chan slice", <-bySlice[0], "ForeignChanSliceAlpha")
+
+	wrapped := make(chan any, 1)
+	foreignstore.WrapSend(wrapped, foreignChanWrapPayload{ForeignChanWrapAlpha: "j", ForeignChanWrapBeta: 10})
+	reportForeign("chan wrap", <-wrapped, "ForeignChanWrapAlpha")
+
+	ptrCarrier := &foreignstore.PtrCarrier{Ch: make(chan any, 1)}
+	ptrCarrier.SendPtr(foreignPtrMethodPayload{ForeignPtrMethodAlpha: "k", ForeignPtrMethodBeta: 11})
+	reportForeign("chan ptr method", <-ptrCarrier.Ch, "ForeignPtrMethodAlpha")
+
+	own := make(chan any, 1)
+	foreignstore.SendOwn(own)
+	reportForeign("chan own", <-own, "OwnSendAlpha")
 }
 
 func reportForeign(route string, value any, field string) {
@@ -2729,6 +2886,18 @@ closure capture nested: {"ClosureCaptureNestedAlpha":"e"} <nil> true "e"
 closure capture method: {"ClosureCaptureMethodAlpha":"f"} <nil> true "f"
 closure capture named iface: {"ClosureCaptureInterfaceAlpha":"g"} <nil> true "g"
 closure capture explicit: {"ClosureCaptureExplicitAlpha":"h"} <nil> true "h"
+foreign store chan send: type=foreignSendPayload field=ForeignSendAlpha ok=true
+foreign store chan send-only: type=foreignSendOnlyPayload field=ForeignSendOnlyAlpha ok=true
+foreign store chan ptr: type=foreignSendPtrPayload field=ForeignSendPtrAlpha ok=true
+foreign store chan method: type=foreignMethodPayload field=ForeignMethodAlpha ok=true
+foreign store chan box: type=foreignBoxPayload field=ForeignBoxAlpha ok=true
+foreign store chan relay: type=foreignRelayPayload field=ForeignRelayAlpha ok=true
+foreign store chan global: type=foreignGlobalPayload field=ForeignGlobalAlpha ok=true
+foreign store chan map: type=foreignChanMapPayload field=ForeignChanMapAlpha ok=true
+foreign store chan slice: type=foreignChanSlicePayload field=ForeignChanSliceAlpha ok=true
+foreign store chan wrap: type=foreignChanWrapPayload field=ForeignChanWrapAlpha ok=true
+foreign store chan ptr method: type=foreignPtrMethodPayload field=ForeignPtrMethodAlpha ok=true
+foreign store chan own: type=OwnSend field=OwnSendAlpha ok=true
 range defer 2
 range defer 1
 range defer 0
