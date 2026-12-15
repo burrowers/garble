@@ -132,12 +132,21 @@ func (tf *transformer) obfuscateEmbeds(files []*ast.File, flags []string) error 
 					continue
 				}
 				var names []string
+				seen := make(map[string]bool)
 				for _, pattern := range patterns {
 					matches, ok := cfg.Patterns[pattern]
 					if !ok || len(matches) == 0 {
 						return fmt.Errorf("embed: no files for pattern %q", pattern)
 					}
-					names = append(names, matches...)
+					// cmd/compile deduplicates resolved files across all
+					// patterns of a variable before checking the count, so
+					// repeated patterns naming one file stay valid.
+					for _, name := range matches {
+						if !seen[name] {
+							seen[name] = true
+							names = append(names, name)
+						}
+					}
 				}
 				if len(names) != 1 {
 					return fmt.Errorf("embed: %s matches %d files; string and []byte require one", spec.Names[0].Name, len(names))
