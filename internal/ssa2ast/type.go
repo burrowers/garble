@@ -143,7 +143,7 @@ func (tc *TypeConverter) varType(typ types.Type, uses VarUses) (types.Type, bool
 				return nil, false
 			}
 			iface := exportedMethodInterface(named)
-			if iface != nil {
+			if iface.NumMethods() > 0 {
 				if uses.MethodSet && uses.Structural {
 					return nil, false
 				}
@@ -175,7 +175,7 @@ func isGenericMethod(method *types.Func) bool {
 }
 
 // exportedMethodInterface reports the interface of a named type's exported
-// non-generic methods, or nil when it has none.
+// non-generic methods, which is empty when it has none.
 func exportedMethodInterface(named *types.Named) *types.Interface {
 	var methods []*types.Func
 	for i := range named.NumMethods() {
@@ -188,9 +188,6 @@ func exportedMethodInterface(named *types.Named) *types.Interface {
 		sig := method.Type().(*types.Signature)
 		methods = append(methods, types.NewFunc(method.Pos(), method.Pkg(), method.Name(),
 			types.NewSignatureType(nil, nil, nil, sig.Params(), sig.Results(), sig.Variadic())))
-	}
-	if len(methods) == 0 {
-		return nil
 	}
 	return types.NewInterfaceType(methods, nil).Complete()
 }
@@ -418,16 +415,7 @@ func (tc *TypeConverter) Convert(typ types.Type) (ast.Expr, error) {
 		if pkgIdent := tc.resolver(obj.Pkg()); pkgIdent != nil {
 			// reference to unexported named emulated through new interface with explicit declarated methods
 			if !token.IsExported(obj.Name()) {
-				var methods []*types.Func
-				for i := range typ.NumMethods() {
-					method := typ.Method(i)
-					if token.IsExported(method.Name()) && !isGenericMethod(method) {
-						methods = append(methods, method)
-					}
-				}
-
-				fakeInterface := types.NewInterfaceType(methods, nil)
-				return tc.Convert(fakeInterface)
+				return tc.Convert(exportedMethodInterface(typ))
 			}
 			namedExpr = &ast.SelectorExpr{X: pkgIdent, Sel: ast.NewIdent(obj.Name())}
 		} else {
