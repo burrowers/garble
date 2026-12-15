@@ -410,11 +410,20 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 		return
 	}
 	ri.paramStoresDone = true
+	// The visitor sees a function's instructions together. Resolve its
+	// summary key once, even when it contains many stores.
+	var last *ssa.Function
+	var name string
 	scanPackageInstrs(ssaPkg, func(fun *ssa.Function, inst ssa.Instruction) {
-		name := declaredFuncName(fun)
+		if fun != last {
+			last, name = fun, declaredFuncName(fun)
+		}
+		if name == "" || fun.Signature.Params().Len() == 0 {
+			return
+		}
 		switch inst := inst.(type) {
 		case *ssa.Store:
-			if name == "" || !hasInterfaceData(inst.Val.Type()) {
+			if !hasInterfaceData(inst.Val.Type()) {
 				return
 			}
 			params := ri.paramSources(fun, inst.Val)
@@ -437,9 +446,6 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 				}
 			}
 		case *ssa.MapUpdate:
-			if name == "" {
-				return
-			}
 			global := globalOfAddr(inst.Map)
 			if global == nil {
 				return
@@ -455,9 +461,6 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 				}
 			}
 		case *ssa.Return:
-			if name == "" {
-				return
-			}
 			for i, result := range inst.Results {
 				if !hasInterfaceData(result.Type()) {
 					continue
@@ -1620,9 +1623,11 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 		// A sync.Map is the canonical case: Store and Load are both calls on
 		// the same receiver, and only this package sees what went in.
 		ri.recordContainerStores(fun, callReceiver(&val.Call), visited)
-		// A callee which returns its argument unchanged hands reflection the
-		// type boxed here, even though the callee is another package.
-		ri.recordReturnedParam(fun, &val.Call, 0, visited)
+		// For a tuple, the Extract below selects the reflected result.
+		// Following result zero here would also mark an unrelated argument.
+		if _, tuple := val.Type().(*types.Tuple); !tuple {
+			ri.recordReturnedParam(fun, &val.Call, 0, visited)
+		}
 		// A returned slice can contain the input models after reordering.
 		// Only follow same-typed arguments rather than tainting every input.
 		if _, ok := val.Type().(*types.Slice); ok {
