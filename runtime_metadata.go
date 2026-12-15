@@ -3,23 +3,9 @@ package main
 import (
 	"go/ast"
 	"go/token"
-	"slices"
 	"strconv"
 	"strings"
 )
-
-// runtimePackagePrefixes lists the string literals with which a
-// standard-library package compares stack frame function names against its own
-// import path. A frame names its package by the obfuscated import path, so the
-// comparison only keeps working once it uses that path too. Only the exact
-// literal is rewritten: neighbouring messages such as "net/http: " keep the
-// path they print for the user. Standard-library packages are listed one by
-// one because some of them, such as runtime and reflect, keep the plain path
-// in their symbol names for toolchain reasons, so a single rule over the
-// obfuscated import path does not hold for all of them.
-var runtimePackagePrefixes = map[string][]string{
-	"net/http": {"net/http."},
-}
 
 // transformRuntimeMetadataNames keeps runtime consumers in step with the
 // linker's hashed function metadata. Package prefixes still carry runtime
@@ -28,23 +14,19 @@ var runtimePackagePrefixes = map[string][]string{
 // use the same spelling as the source, including during literal obfuscation.
 func transformRuntimeMetadataNames(lpkg *listedPackage, file *ast.File) {
 	consumer := lpkg.baseImportPath()
-	prefixes := runtimePackagePrefixes[consumer]
-	// Packages outside the standard library always carry their obfuscated
-	// import path, so a frame filter which compares against their own path
-	// follows that path directly. Package main keeps the plain "main" prefix
-	// in both builds and has nothing to rewrite, unless it is a main package
-	// compiled into a test binary, which is imported and therefore hashed.
-	selfPrefix := ""
-	if !lpkg.Standard && (lpkg.Name != "main" || lpkg.ForTest != "") {
-		selfPrefix = consumer + "."
-	}
 	var root ast.Node = file
 	switch consumer {
 	case "runtime", "runtime/pprof", "testing":
-	case "reflect":
+	case "reflect", "net/http":
+		// Limit these literals to their stack frame consumers. The same
+		// text elsewhere can be ordinary program data.
+		target := "valueMethodName"
+		if consumer == "net/http" {
+			target = "relevantCaller"
+		}
 		root = nil
 		for _, decl := range file.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == "valueMethodName" {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == target && fn.Body != nil {
 				root = fn.Body
 				break
 			}
@@ -53,9 +35,7 @@ func transformRuntimeMetadataNames(lpkg *listedPackage, file *ast.File) {
 			return
 		}
 	default:
-		if selfPrefix == "" && len(prefixes) == 0 {
-			return
-		}
+		return
 	}
 	ast.Inspect(root, func(node ast.Node) bool {
 		literal, ok := node.(*ast.BasicLit)
@@ -66,11 +46,12 @@ func transformRuntimeMetadataNames(lpkg *listedPackage, file *ast.File) {
 		if err != nil {
 			panic(err)
 		}
-		if (selfPrefix != "" && value == selfPrefix) || slices.Contains(prefixes, value) {
-			literal.Value = strconv.Quote(lpkg.obfuscatedImportPath() + ".")
-			return true
-		}
 		switch consumer {
+		case "net/http":
+			if value == "net/http." {
+				literal.Value = strconv.Quote(lpkg.obfuscatedImportPath() + ".")
+			}
+			return true
 		case "testing":
 			if value != "runtime.gopanic" {
 				return true
@@ -80,14 +61,12 @@ func transformRuntimeMetadataNames(lpkg *listedPackage, file *ast.File) {
 				return true
 			}
 			value = strings.TrimSuffix(value, ".")
-		case "runtime", "runtime/pprof":
+		default:
 			switch value {
 			case "runtime.goexit", "runtime.gopanic", "reflect.makeFuncStub", "reflect.methodValueCall":
 			default:
 				return true
 			}
-		default:
-			return true
 		}
 		path, name, _ := strings.Cut(value, ".")
 		pkg, _ := sharedCache.ListedPackages.get(path)
