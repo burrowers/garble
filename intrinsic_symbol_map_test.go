@@ -49,33 +49,16 @@ func TestSymbolMapDefersGoFunctionRenaming(t *testing.T) {
 // compiler looks up the original spelling of each half, so the symbol map has
 // to carry each declaration instead of the qualified combination.
 func TestIntrinsicSymbolMapSplitsReceiverQualifiedNames(t *testing.T) {
-	oldCache := sharedCache
-	defer func() { sharedCache = oldCache }()
 	pkg := &listedPackage{ImportPath: "simd/archsimd", Name: "archsimd", CompiledGoFiles: []string{"types_amd64.go"}}
-	pkg.GarbleActionID[0] = 85
-	sharedCache = &sharedCacheType{ListedPackages: newListedPackages(), BinaryContentID: []byte("test")}
-	sharedCache.ListedPackages.set(pkg.ImportPath, pkg)
-	mapText := buildSymbolMap()
+	mapText := buildTestSymbolMap(t, pkg, 85)
 	if strings.Contains(mapText, "=simd/archsimd.Uint8x16.Add") {
 		t.Fatal("symbol map maps a receiver-qualified name instead of its declarations")
 	}
-	for _, want := range []struct {
-		name   string
-		method bool
-	}{
+	requireSymbolMappings(t, pkg, mapText, true, "missing SIMD symbol mapping %s", []symbolMapEntry{
 		{name: "Uint8x16"},
 		{name: "Add", method: true},
 		{name: "v128"},
-	} {
-		obfuscated := obfuscatedPackageObjectName(pkg, want.name)
-		if want.method {
-			obfuscated = methodName(pkg, want.name)
-		}
-		entry := pkg.obfuscatedImportPath() + "." + obfuscated + "=" + pkg.ImportPath + "." + want.name
-		if !strings.Contains(","+mapText+",", ","+entry+",") {
-			t.Fatalf("missing SIMD symbol mapping %s", entry)
-		}
-	}
+	})
 }
 
 // The inliner's cheap-call rule for encoding/binary compares the callee's
@@ -83,17 +66,9 @@ func TestIntrinsicSymbolMapSplitsReceiverQualifiedNames(t *testing.T) {
 // hashes. Every spelling the rule switches on has to resolve through the
 // symbol map, or those calls silently cost 31 more units than plain Go.
 func TestEncodingBinaryCostRuleSymbols(t *testing.T) {
-	oldCache := sharedCache
-	defer func() { sharedCache = oldCache }()
 	pkg := &listedPackage{ImportPath: "encoding/binary", Name: "binary", Standard: true, CompiledGoFiles: []string{"binary.go"}}
-	pkg.GarbleActionID[0] = 87
-	sharedCache = &sharedCacheType{ListedPackages: newListedPackages(), BinaryContentID: []byte("test")}
-	sharedCache.ListedPackages.set(pkg.ImportPath, pkg)
-	mapText := "," + buildSymbolMap() + ","
-	for _, want := range []struct {
-		name   string
-		method bool
-	}{
+	mapText := buildTestSymbolMap(t, pkg, 87)
+	requireSymbolMappings(t, pkg, mapText, false, "missing encoding/binary cost-rule mapping %s", []symbolMapEntry{
 		{name: "littleEndian"},
 		{name: "bigEndian"},
 		{name: "Uint16", method: true},
@@ -105,16 +80,7 @@ func TestEncodingBinaryCostRuleSymbols(t *testing.T) {
 		{name: "AppendUint16", method: true},
 		{name: "AppendUint32", method: true},
 		{name: "AppendUint64", method: true},
-	} {
-		obfuscated := obfuscatedPackageObjectName(pkg, want.name)
-		if want.method {
-			obfuscated = methodName(pkg, want.name)
-		}
-		entry := pkg.obfuscatedImportPath() + "." + obfuscated + "=" + pkg.ImportPath + "." + want.name
-		if !strings.Contains(mapText, ","+entry+",") {
-			t.Errorf("missing encoding/binary cost-rule mapping %s", entry)
-		}
-	}
+	})
 }
 
 func TestIntrinsicAndBuiltinSymbolProducersAgree(t *testing.T) {
@@ -155,27 +121,42 @@ func TestRuntimeSentinelUsesMappedDeclaration(t *testing.T) {
 // testing.(*B).Loop from the symbol map, which stores a receiver type and a
 // method as separate declarations, so both halves need an entry.
 func TestSymbolMapCarriesTestingBLoop(t *testing.T) {
-	oldCache := sharedCache
-	defer func() { sharedCache = oldCache }()
 	pkg := &listedPackage{ImportPath: "testing", Name: "testing", Standard: true, CompiledGoFiles: []string{"testing.go"}}
-	pkg.GarbleActionID[0] = 87
-	sharedCache = &sharedCacheType{ListedPackages: newListedPackages(), BinaryContentID: []byte("test")}
-	sharedCache.ListedPackages.set(pkg.ImportPath, pkg)
-	mapText := "," + buildSymbolMap() + ","
-	for _, want := range []struct {
-		name   string
-		method bool
-	}{
+	mapText := buildTestSymbolMap(t, pkg, 87)
+	requireSymbolMappings(t, pkg, mapText, true, "missing testing symbol mapping %s", []symbolMapEntry{
 		{name: "B"},
 		{name: "Loop", method: true},
-	} {
+	})
+}
+
+// buildTestSymbolMap installs one listed package in a fresh shared cache and
+// returns the symbol map wrapped in commas for whole-entry lookups.
+func buildTestSymbolMap(t *testing.T, pkg *listedPackage, actionID byte) string {
+	t.Helper()
+	oldCache := sharedCache
+	t.Cleanup(func() { sharedCache = oldCache })
+	pkg.GarbleActionID[0] = actionID
+	sharedCache = &sharedCacheType{ListedPackages: newListedPackages(), BinaryContentID: []byte("test")}
+	sharedCache.ListedPackages.set(pkg.ImportPath, pkg)
+	return "," + buildSymbolMap() + ","
+}
+
+// requireSymbolMappings checks that the symbol map carries the declaration
+// mapping of every wanted name, preserving the caller's failure message style.
+func requireSymbolMappings(t *testing.T, pkg *listedPackage, mapText string, fatal bool, format string, wants []symbolMapEntry) {
+	t.Helper()
+	for _, want := range wants {
 		obfuscated := obfuscatedPackageObjectName(pkg, want.name)
 		if want.method {
 			obfuscated = methodName(pkg, want.name)
 		}
-		entry := pkg.obfuscatedImportPath() + "." + obfuscated + "=testing." + want.name
-		if !strings.Contains(mapText, ","+entry+",") {
-			t.Fatalf("missing testing symbol mapping %s", entry)
+		entry := pkg.obfuscatedImportPath() + "." + obfuscated + "=" + pkg.ImportPath + "." + want.name
+		if strings.Contains(mapText, ","+entry+",") {
+			continue
 		}
+		if fatal {
+			t.Fatalf(format, entry)
+		}
+		t.Errorf(format, entry)
 	}
 }
