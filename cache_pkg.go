@@ -63,6 +63,10 @@ type pkgCache struct {
 	// from one of its parameters, so a caller which reflects on the result
 	// reaches its own argument.
 	ReflectResultParams []reflectResultParam
+	// ReflectChannelSends record the channels this package's functions send
+	// their parameters into. A caller which reflects on such a channel has to
+	// reach the argument its own call site passes to the value parameter.
+	ReflectChannelSends []reflectChannelSend
 
 	// ReflectedObjects is the transitive set used to propagate reflection through
 	// stores and conversions. Only ReflectObjectNames is sent to the linker.
@@ -102,6 +106,17 @@ type reflectResultParam struct {
 	Result int
 }
 
+// reflectChannelSend records that a function sends a value derived from one of
+// its parameters into a channel reached from another parameter or from its
+// receiver. The package which reflects on that channel is another process and
+// only sees its own call arguments, so the position has to travel here.
+type reflectChannelSend struct {
+	Func      string
+	Param     int
+	ChanParam int
+	Recv      bool
+}
+
 func (c *pkgCache) CopyFrom(c2 pkgCache) {
 	maps.Copy(c.PureConstructors, c2.PureConstructors)
 	for name, params := range c2.ReflectAPIs {
@@ -114,6 +129,7 @@ func (c *pkgCache) CopyFrom(c2 pkgCache) {
 	c.ReflectCallEdges = appendUnique(c.ReflectCallEdges, c2.ReflectCallEdges)
 	c.ReflectParamStores = appendUnique(c.ReflectParamStores, c2.ReflectParamStores)
 	c.ReflectResultParams = appendUnique(c.ReflectResultParams, c2.ReflectResultParams)
+	c.ReflectChannelSends = appendUnique(c.ReflectChannelSends, c2.ReflectChannelSends)
 }
 
 // appendUnique appends the entries of src which dst does not hold yet. The
