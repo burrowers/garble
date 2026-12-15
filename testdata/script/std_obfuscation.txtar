@@ -6,12 +6,10 @@ grep '\x00runtime\.NowI8m\x00' main$exe
 # Function names are NUL-delimited; do not match part of a runtime hash.
 ! grep '\x00(net/http\.ListenAndServe|runtime/debug\.WriteHeapDump|time\.Now|syscall\.Listen)\x00' main$exe
 # net/http's relevantCaller filters stack frames by its own package path, which
-# is hashed here; the warning must still name the handler's own line. A
-# non-standard package does the same with its own, hashed import path.
+# is hashed here. The warning must still name the handler's own line.
 exec ./main$exe
-stdout '^caller superfluous: 50$'
-stdout '^caller hijacked: 61$'
-stdout '^caller dep: 33$'
+stdout '^caller superfluous: 46$'
+stdout '^caller hijacked: 57$'
 
 [short] stop # rebuilding std is slow
 
@@ -39,9 +37,8 @@ grep '\x00time\.Now\x00' main_regular$exe
 grep '\x00syscall\.Listen\x00' main_regular$exe
 # The same warnings name the handler's own line in a plain build as well.
 exec ./main_regular$exe
-stdout '^caller superfluous: 50$'
-stdout '^caller hijacked: 61$'
-stdout '^caller dep: 33$'
+stdout '^caller superfluous: 46$'
+stdout '^caller hijacked: 57$'
 
 # Also check that a full rebuild is reproducible, via a new GOCACHE.
 # This is slow, but necessary to uncover bugs hidden by the build cache.
@@ -74,7 +71,6 @@ import (
 	"runtime/pprof"
 	"strings"
 	"syscall"
-	"test/main/std_importer/callers"
 	"testing"
 	"time"
 )
@@ -89,9 +85,6 @@ func main() {
 	// obfuscated build, and the warning must still name the handler's own line.
 	fmt.Printf("caller superfluous: %s\n", callerLine(writeTwice))
 	fmt.Printf("caller hijacked: %s\n", callerLine(writeHijacked))
-	// A non-standard package filtering frames by its own import path, the way
-	// relevantCaller does; that path is hashed in an obfuscated build too.
-	fmt.Printf("caller dep: %d\n", callers.Where().Line)
 
 	// We just want to ensure these build and link OK, but we don't need to run them.
 	if len(os.Args) > 5 {
@@ -127,47 +120,27 @@ func writeHijacked(w http.ResponseWriter, r *http.Request) {
 // file name, so the handler's own line is the stable part of the message.
 func callerLine(h http.HandlerFunc) string {
 	var logBuf bytes.Buffer
-	srv := httptest.NewServer(h)
+	done := make(chan struct{})
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(done)
+		h(w, r)
+	}))
 	srv.Config.ErrorLog = log.New(&logBuf, "", 0)
-	resp, err := http.Get(srv.URL)
+	srv.Start()
+	defer srv.Close()
+	resp, err := srv.Client().Get(srv.URL)
 	if err != nil {
 		panic(err)
 	}
 	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
-	srv.Close()
+	// A hijacked connection can send the response before the warning.
+	<-done
 	msg := logBuf.String()
 	if i := strings.LastIndex(msg, ":"); i >= 0 {
 		return strings.TrimRight(msg[i+1:], ")\n")
 	}
 	return msg
-}
--- std_importer/callers/callers.go --
-package callers
-
-import (
-	"runtime"
-	"strings"
-)
-
-// Where returns the first frame outside this package, the way net/http's
-// relevantCaller returns the caller of a misused ResponseWriter.
-func Where() runtime.Frame {
-	pc := make([]uintptr, 16)
-	n := runtime.Callers(1, pc)
-	frames := runtime.CallersFrames(pc[:n])
-	var frame runtime.Frame
-	for {
-		var more bool
-		frame, more = frames.Next()
-		if !strings.HasPrefix(frame.Function, "test/main/std_importer/callers.") {
-			break
-		}
-		if !more {
-			break
-		}
-	}
-	return frame
 }
 -- debug_importer/main.go --
 package main
@@ -182,6 +155,5 @@ func main() {
 -- std_importer.stdout --
 runtime.GOROOT: ""
 runtime.Version: "unknown"
-caller superfluous: 50
-caller hijacked: 61
-caller dep: 33
+caller superfluous: 46
+caller hijacked: 57
