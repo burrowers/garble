@@ -744,6 +744,7 @@ func main() {
 	checkChanTransportAny()
 	checkProducerAny()
 	checkForeignStores()
+	checkClosureCaptureAny()
 }
 
 func rangeFuncSequence(yield func(int) bool) {
@@ -1680,6 +1681,91 @@ func checkProducerAny() {
 	reportField("method global param any", methodGlobalParamAny, "MethodGlobalParamAlpha")
 }
 
+// A closure can capture an interface-typed parameter whose concrete type is
+// only named at the enclosing function's call site. The capture binds the heap
+// cell through a FreeVar, so the parameter must still be marked reflected for
+// its callers to record the boxed type. Each shape uses its own type and field
+// names, because reflection records a field by the identity of its struct.
+type closureCaptureCopiedRow struct {
+	ClosureCaptureCopiedAlpha string
+}
+
+type closureCaptureNamedRow struct {
+	ClosureCaptureNamedAlpha string
+}
+
+type closureCaptureReturnedRow struct {
+	ClosureCaptureReturnedAlpha string
+}
+
+type closureCaptureNestedRow struct {
+	ClosureCaptureNestedAlpha string
+}
+
+type closureCaptureMethodRow struct {
+	ClosureCaptureMethodAlpha string
+}
+
+type closureCaptureInterfaceRow struct {
+	ClosureCaptureInterfaceAlpha string
+}
+
+func (closureCaptureInterfaceRow) captureMarker() {}
+
+type closureCaptureInterface interface{ captureMarker() }
+
+type closureCaptureExplicitRow struct {
+	ClosureCaptureExplicitAlpha string
+}
+
+func captureAnonAny(v any) {
+	func() { reportField("closure capture anon", v, "ClosureCaptureAnonAlpha") }()
+}
+
+func captureCopiedAny(v any) {
+	w := v
+	func() { reportField("closure capture copied", w, "ClosureCaptureCopiedAlpha") }()
+}
+
+func captureNamedAny(v any) {
+	func() { reportField("closure capture named", v, "ClosureCaptureNamedAlpha") }()
+}
+
+func captureReturnedAny(v any) func() {
+	return func() { reportField("closure capture returned", v, "ClosureCaptureReturnedAlpha") }
+}
+
+func captureNestedAny(v any) {
+	func() {
+		func() { reportField("closure capture nested", v, "ClosureCaptureNestedAlpha") }()
+	}()
+}
+
+type closureCaptureMethodHolder struct{}
+
+func (closureCaptureMethodHolder) capture(v any) {
+	func() { reportField("closure capture method", v, "ClosureCaptureMethodAlpha") }()
+}
+
+func captureNamedInterfaceAny(v closureCaptureInterface) {
+	func() { reportField("closure capture named iface", v, "ClosureCaptureInterfaceAlpha") }()
+}
+
+func captureExplicitAny(v any) {
+	func(w any) { reportField("closure capture explicit", w, "ClosureCaptureExplicitAlpha") }(v)
+}
+
+func checkClosureCaptureAny() {
+	captureAnonAny(&struct{ ClosureCaptureAnonAlpha string }{ClosureCaptureAnonAlpha: "a"})
+	captureCopiedAny(&closureCaptureCopiedRow{ClosureCaptureCopiedAlpha: "b"})
+	captureNamedAny(&closureCaptureNamedRow{ClosureCaptureNamedAlpha: "c"})
+	captureReturnedAny(&closureCaptureReturnedRow{ClosureCaptureReturnedAlpha: "d"})()
+	captureNestedAny(&closureCaptureNestedRow{ClosureCaptureNestedAlpha: "e"})
+	closureCaptureMethodHolder{}.capture(&closureCaptureMethodRow{ClosureCaptureMethodAlpha: "f"})
+	captureNamedInterfaceAny(&closureCaptureInterfaceRow{ClosureCaptureInterfaceAlpha: "g"})
+	captureExplicitAny(&closureCaptureExplicitRow{ClosureCaptureExplicitAlpha: "h"})
+}
+
 -- importedpkg/imported.go --
 package importedpkg
 
@@ -2399,6 +2485,14 @@ foreign store map: type=foreignMapPayload field=ForeignEpsilon ok=true
 foreign store pass: type=foreignPassPayload field=ForeignIota ok=true
 foreign store wrap: type=foreignWrapPayload field=ForeignWrapAlpha ok=true
 foreign store holder: type=foreignHolderPayload field=ForeignHolderAlpha ok=true
+closure capture anon: {"ClosureCaptureAnonAlpha":"a"} <nil> true "a"
+closure capture copied: {"ClosureCaptureCopiedAlpha":"b"} <nil> true "b"
+closure capture named: {"ClosureCaptureNamedAlpha":"c"} <nil> true "c"
+closure capture returned: {"ClosureCaptureReturnedAlpha":"d"} <nil> true "d"
+closure capture nested: {"ClosureCaptureNestedAlpha":"e"} <nil> true "e"
+closure capture method: {"ClosureCaptureMethodAlpha":"f"} <nil> true "f"
+closure capture named iface: {"ClosureCaptureInterfaceAlpha":"g"} <nil> true "g"
+closure capture explicit: {"ClosureCaptureExplicitAlpha":"h"} <nil> true "h"
 range defer 2
 range defer 1
 range defer 0
