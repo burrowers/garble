@@ -120,6 +120,31 @@ func usesRangeFuncDefer(fn *ssa.Function) bool {
 	return false
 }
 
+// freshPrefixes extends each generated prefix past the longest run of
+// underscores that follows it in a user identifier. This keeps local names,
+// labels and import aliases distinct from the original declarations and uses.
+func freshPrefixes(files []*ast.File, pkg *types.Package, local, imp string) (string, string) {
+	avoid := func(name string) {
+		for _, prefix := range []*string{&local, &imp} {
+			if rest, ok := strings.CutPrefix(name, *prefix); ok {
+				n := len(rest) - len(strings.TrimLeft(rest, "_"))
+				*prefix += strings.Repeat("_", n+1)
+			}
+		}
+	}
+	for _, name := range pkg.Scope().Names() {
+		avoid(name)
+	}
+	for _, file := range files {
+		for node := range ast.Preorder(file) {
+			if id, ok := node.(*ast.Ident); ok {
+				avoid(id.Name)
+			}
+		}
+	}
+	return local, imp
+}
+
 // Obfuscate obfuscates control flow of all functions with directive using control flattening.
 // All obfuscated functions are removed from the original file and moved to the new one.
 // Obfuscation can be customized by passing parameters from the directive, example:
@@ -133,6 +158,8 @@ func usesRangeFuncDefer(fn *ssa.Function) bool {
 func Obfuscate(fset *token.FileSet, ssaPkg *ssa.Package, files []*ast.File, obfRand *mathrand.Rand) (newFileName string, newFile *ast.File, affectedFiles []*ast.File, err error) {
 	var ssaFuncs []*ssa.Function
 	var ssaParams []directiveParamMap
+	funcConfig := ssa2ast.DefaultConfig()
+	var importNamePrefix string
 
 	for _, file := range files {
 		affected := false
@@ -167,6 +194,10 @@ func Obfuscate(fset *token.FileSet, ssaPkg *ssa.Package, files []*ast.File, obfR
 					continue
 				}
 
+				// Scan once before removing any parameters, results or captures.
+				if len(ssaFuncs) == 0 {
+					funcConfig.NamePrefix, importNamePrefix = freshPrefixes(files, ssaPkg.Pkg, funcConfig.NamePrefix, importPrefix)
+				}
 				ssaFuncs = append(ssaFuncs, ssaFunc)
 				ssaParams = append(ssaParams, params)
 
@@ -199,7 +230,6 @@ func Obfuscate(fset *token.FileSet, ssaPkg *ssa.Package, files []*ast.File, obfR
 	}
 	fset.AddFile(mergedFileName, int(newFile.Package), 1) // required for correct printer output
 
-	funcConfig := ssa2ast.DefaultConfig()
 	imports := make(map[string]string)
 	funcConfig.ImportNameResolver = func(pkg *types.Package) *ast.Ident {
 		if pkg == nil || pkg.Path() == ssaPkg.Pkg.Path() {
@@ -208,7 +238,7 @@ func Obfuscate(fset *token.FileSet, ssaPkg *ssa.Package, files []*ast.File, obfR
 
 		name, ok := imports[pkg.Path()]
 		if !ok {
-			name = importPrefix + strconv.Itoa(len(imports))
+			name = importNamePrefix + strconv.Itoa(len(imports))
 			imports[pkg.Path()] = name
 			astutil.AddNamedImport(fset, newFile, name, pkg.Path())
 		}
