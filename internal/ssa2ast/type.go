@@ -70,6 +70,10 @@ type VarUses struct {
 	// a group whose only other use is a comparison keeps its interface and
 	// keeps building.
 	Structural bool
+	// GenericMethod reports a use that calls a method with type parameters of
+	// its own. An interface method cannot declare them, so the emulated
+	// interface cannot carry the call and the group fails closed.
+	GenericMethod bool
 }
 
 // ConvertVar converts the type of a variable declared by the converted
@@ -135,6 +139,9 @@ func (tc *TypeConverter) varType(typ types.Type, uses VarUses) (types.Type, bool
 			// the user never wrote, so this group fails closed with
 			// ErrUnwritableVarType like the other shapes the file cannot
 			// express.
+			if uses.GenericMethod {
+				return nil, false
+			}
 			iface := exportedMethodInterface(named)
 			if iface != nil {
 				if uses.MethodSet && uses.Structural {
@@ -160,13 +167,20 @@ func (tc *TypeConverter) varType(typ types.Type, uses VarUses) (types.Type, bool
 	return nil, false
 }
 
+// isGenericMethod reports whether method declares type parameters of its own.
+// An interface method cannot declare them, so an emulated interface has to
+// omit such a method.
+func isGenericMethod(method *types.Func) bool {
+	return method.Signature().TypeParams().Len() > 0
+}
+
 // exportedMethodInterface reports the interface of a named type's exported
-// methods, or nil when it has none.
+// non-generic methods, or nil when it has none.
 func exportedMethodInterface(named *types.Named) *types.Interface {
 	var methods []*types.Func
 	for i := range named.NumMethods() {
 		method := named.Method(i)
-		if !token.IsExported(method.Name()) {
+		if !token.IsExported(method.Name()) || isGenericMethod(method) {
 			continue
 		}
 		// An interface method carries no receiver, and the assignability
@@ -407,7 +421,7 @@ func (tc *TypeConverter) Convert(typ types.Type) (ast.Expr, error) {
 				var methods []*types.Func
 				for i := range typ.NumMethods() {
 					method := typ.Method(i)
-					if token.IsExported(method.Name()) {
+					if token.IsExported(method.Name()) && !isGenericMethod(method) {
 						methods = append(methods, method)
 					}
 				}

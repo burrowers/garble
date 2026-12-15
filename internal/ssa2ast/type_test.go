@@ -231,6 +231,21 @@ func TestConvertVar(t *testing.T) {
 		types.NewTuple(types.NewVar(token.NoPos, other, "", types.Typ[types.Int])),
 		false,
 	)))
+	genericMethoded := newNamed("genericMethoded", byteSlice)
+	genericMethoded.AddMethod(types.NewFunc(token.NoPos, other, "Size", types.NewSignatureType(
+		types.NewVar(token.NoPos, other, "", genericMethoded),
+		nil, nil, nil,
+		types.NewTuple(types.NewVar(token.NoPos, other, "", types.Typ[types.Int])),
+		false,
+	)))
+	typeParam := types.NewTypeParam(types.NewTypeName(token.NoPos, other, "T", nil), types.Universe.Lookup("any").Type())
+	genericMethoded.AddMethod(types.NewFunc(token.NoPos, other, "Echo", types.NewSignatureType(
+		types.NewVar(token.NoPos, other, "", genericMethoded),
+		nil, []*types.TypeParam{typeParam},
+		types.NewTuple(types.NewVar(token.NoPos, other, "v", typeParam)),
+		types.NewTuple(types.NewVar(token.NoPos, other, "", typeParam)),
+		false,
+	)))
 	exported := newNamed("Exported", byteSlice)
 	basicRank := newNamed("rank", types.Typ[types.Int])
 	ptrCell := types.NewPointer(cell)
@@ -245,6 +260,13 @@ func TestConvertVar(t *testing.T) {
 		wantErr bool
 	}{
 		{"unexported slice without methods", blob, VarUses{}, "[]uint8", false},
+		// A method with its own type parameters cannot be part of an interface,
+		// so the emulated interface omits it when the value only calls the
+		// ordinary methods.
+		{"unexported type with a generic method", genericMethoded, VarUses{MethodSet: true}, "interface {\n\tSize() int\n}", false},
+		// Calling the generic method has no writable declaration: no interface
+		// can declare the method, and the underlying type has no methods.
+		{"generic method called", genericMethoded, VarUses{MethodSet: true, GenericMethod: true}, "", true},
 		{"unexported struct of writable fields", cell, VarUses{}, "struct {\n\tN int\n}", false},
 		{"unexported type with a value-receiver method", valueMethoded, VarUses{}, "interface {\n\tSize() int\n}", false},
 		{"unexported type with a pointer-receiver method", methoded, VarUses{}, "[]uint8", false},
@@ -281,6 +303,10 @@ func TestConvertVar(t *testing.T) {
 			qt.Assert(t, qt.Equals(exprString(t, expr), test.want))
 		})
 	}
+
+	expr, err := tc.Convert(genericMethoded)
+	qt.Assert(t, qt.IsNil(err))
+	qt.Assert(t, qt.Equals(exprString(t, expr), "interface {\n\tSize() int\n}"))
 }
 
 func exprString(t *testing.T, expr ast.Expr) string {

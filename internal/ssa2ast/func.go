@@ -926,6 +926,10 @@ func (fc *funcConverter) crossBlockVarUses() map[string]VarUses {
 			case useMethodSet:
 				valUses.MethodSet = true
 				classified = true
+			case useGenericMethod:
+				valUses.MethodSet = true
+				valUses.GenericMethod = true
+				classified = true
 			case useStructural:
 				valUses.Concrete = true
 				valUses.Structural = true
@@ -942,9 +946,10 @@ func (fc *funcConverter) crossBlockVarUses() map[string]VarUses {
 		// phi, so the uses accumulate rather than replace each other.
 		prev := uses[name]
 		uses[name] = VarUses{
-			MethodSet:  prev.MethodSet || valUses.MethodSet,
-			Concrete:   prev.Concrete || valUses.Concrete,
-			Structural: prev.Structural || valUses.Structural,
+			MethodSet:     prev.MethodSet || valUses.MethodSet,
+			Concrete:      prev.Concrete || valUses.Concrete,
+			Structural:    prev.Structural || valUses.Structural,
+			GenericMethod: prev.GenericMethod || valUses.GenericMethod,
 		}
 	}
 	return uses
@@ -960,6 +965,9 @@ const (
 	// useMethodSet needs the value's method set, which only the emulated
 	// interface of an unexported type of another package keeps.
 	useMethodSet
+	// useGenericMethod calls a method with type parameters of its own, which no
+	// interface method can declare.
+	useGenericMethod
 	// useStructural needs the value's structure, which the emulated interface
 	// replaces: its length, elements, fields, or the range it spans.
 	useStructural
@@ -1023,6 +1031,9 @@ func classifyCallUse(call *ssa.CallCommon, val ssa.Value) varUseKind {
 		return useMethodSet
 	}
 	if fn, ok := call.Value.(*ssa.Function); ok && fn.Signature.Recv() != nil {
+		if method, ok := fn.Object().(*types.Func); ok && isGenericMethod(method) {
+			return useGenericMethod
+		}
 		return useMethodSet
 	}
 	return useConcrete
@@ -1728,6 +1739,7 @@ func (fc *funcConverter) convertToStmts(ssaFunc *ssa.Function) ([]ast.Stmt, erro
 			uses.MethodSet = uses.MethodSet || groupUses.MethodSet
 			uses.Concrete = uses.Concrete || groupUses.Concrete
 			uses.Structural = uses.Structural || groupUses.Structural
+			uses.GenericMethod = uses.GenericMethod || groupUses.GenericMethod
 		}
 		if !anyKnown {
 			// Without any classified use the group keeps the method set, which
