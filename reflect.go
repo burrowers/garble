@@ -128,12 +128,17 @@ type reflectInspector struct {
 	// resultParams indexes the parameters a callee returns unchanged, keyed by
 	// the callee's name.
 	resultParams map[string][]reflectResultParam
+	// channelSends indexes the parameters a callee sends into a channel
+	// reached from another parameter or its receiver, keyed by the callee's
+	// name.
+	channelSends map[string][]reflectChannelSend
 	// paramStoresDone guards the summary scan, which only has to run once.
 	paramStoresDone bool
-	// seenParamStores and seenResultParams deduplicate the summaries this
-	// package records for its own functions.
+	// seenParamStores, seenResultParams and seenChannelSends deduplicate the
+	// summaries this package records for its own functions.
 	seenParamStores  map[reflectParamStore]bool
 	seenResultParams map[reflectResultParam]bool
+	seenChannelSends map[reflectChannelSend]bool
 
 	result pkgCache
 }
@@ -386,6 +391,7 @@ func (ri *reflectInspector) indexParamSummaries() {
 	ri.fieldParamStores = make(map[fieldPosition][]reflectParamStore)
 	ri.globalParamStores = make(map[string][]reflectParamStore)
 	ri.resultParams = make(map[string][]reflectResultParam)
+	ri.channelSends = make(map[string][]reflectChannelSend)
 	for _, store := range ri.result.ReflectParamStores {
 		if store.Global != "" {
 			ri.globalParamStores[store.Global] = append(ri.globalParamStores[store.Global], store)
@@ -396,6 +402,9 @@ func (ri *reflectInspector) indexParamSummaries() {
 	}
 	for _, result := range ri.result.ReflectResultParams {
 		ri.resultParams[result.Func] = append(ri.resultParams[result.Func], result)
+	}
+	for _, send := range ri.result.ReflectChannelSends {
+		ri.channelSends[send.Func] = append(ri.channelSends[send.Func], send)
 	}
 }
 
@@ -410,67 +419,129 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 		return
 	}
 	ri.paramStoresDone = true
-	// The visitor sees a function's instructions together. Resolve its
-	// summary key once, even when it contains many stores.
-	var last *ssa.Function
-	var name string
-	scanPackageInstrs(ssaPkg, func(fun *ssa.Function, inst ssa.Instruction) {
-		if fun != last {
-			last, name = fun, declaredFuncName(fun)
-		}
-		if name == "" || fun.Signature.Params().Len() == 0 {
+	for {
+		before := len(ri.result.ReflectChannelSends)
+		// The visitor sees a function's instructions together. Resolve its
+		// summary key once, even when it contains many stores.
+		var last *ssa.Function
+		var name string
+		scanPackageInstrs(ssaPkg, func(fun *ssa.Function, inst ssa.Instruction) {
+			if fun != last {
+				last, name = fun, declaredFuncName(fun)
+			}
+			if name == "" || fun.Signature.Params().Len() == 0 {
+				return
+			}
+			switch inst := inst.(type) {
+			case *ssa.Store:
+				if !hasInterfaceData(inst.Val.Type()) {
+					return
+				}
+				params := ri.paramSources(fun, inst.Val)
+				if len(params) == 0 {
+					return
+				}
+				if field, ok := fieldPositionOfAddr(inst.Addr); ok {
+					for _, param := range params {
+						ri.addParamStore(reflectParamStore{
+							Func: name, Param: param, Type: field.typ, Field: field.field,
+						})
+					}
+					return
+				}
+				if global := globalOfAddr(inst.Addr); global != nil {
+					for _, param := range params {
+						ri.addParamStore(reflectParamStore{
+							Func: name, Param: param, Field: -1, Global: globalPositionName(global),
+						})
+					}
+				}
+			case *ssa.MapUpdate:
+				global := globalOfAddr(inst.Map)
+				if global == nil {
+					return
+				}
+				for _, value := range []ssa.Value{inst.Value, inst.Key} {
+					if !hasInterfaceData(value.Type()) {
+						continue
+					}
+					for _, param := range ri.paramSources(fun, value) {
+						ri.addParamStore(reflectParamStore{
+							Func: name, Param: param, Field: -1, Global: globalPositionName(global),
+						})
+					}
+				}
+			case *ssa.Return:
+				for i, result := range inst.Results {
+					if !hasInterfaceData(result.Type()) {
+						continue
+					}
+					for _, param := range ri.paramSources(fun, result) {
+						ri.addResultParam(reflectResultParam{Func: name, Param: param, Result: i})
+					}
+				}
+			case *ssa.Send:
+				if !hasInterfaceData(inst.X.Type()) {
+					return
+				}
+				params := ri.paramSources(fun, inst.X)
+				if len(params) == 0 {
+					return
+				}
+				chanParam, recv, ok := channelSendSource(fun, inst.Chan)
+				if ok {
+					for _, param := range params {
+						ri.addChannelSend(reflectChannelSend{
+							Func: name, Param: param, ChanParam: chanParam, Recv: recv,
+						})
+					}
+					return
+				}
+				if global := globalOfAddr(inst.Chan); global != nil {
+					for _, param := range params {
+						ri.addParamStore(reflectParamStore{
+							Func: name, Param: param, Field: -1, Global: globalPositionName(global),
+						})
+					}
+				}
+			case ssa.CallInstruction:
+				call := inst.Common()
+				calleeName := staticCallName(call)
+				if calleeName == "" {
+					return
+				}
+				sig := call.Signature()
+				if sig == nil {
+					return
+				}
+				for _, send := range ri.channelSends[calleeName] {
+					chanPos := channelArgPos(call, send)
+					if chanPos < 0 {
+						continue
+					}
+					chanParam, recv, ok := channelSendSource(fun, call.Args[chanPos])
+					if !ok {
+						continue
+					}
+					if send.Param < 0 || send.Param >= sig.Params().Len() {
+						continue
+					}
+					valPos := len(call.Args) - sig.Params().Len() + send.Param
+					if valPos < 0 || valPos >= len(call.Args) {
+						continue
+					}
+					for _, param := range ri.paramSources(fun, call.Args[valPos]) {
+						ri.addChannelSend(reflectChannelSend{
+							Func: name, Param: param, ChanParam: chanParam, Recv: recv,
+						})
+					}
+				}
+			}
+		})
+		if len(ri.result.ReflectChannelSends) == before {
 			return
 		}
-		switch inst := inst.(type) {
-		case *ssa.Store:
-			if !hasInterfaceData(inst.Val.Type()) {
-				return
-			}
-			params := ri.paramSources(fun, inst.Val)
-			if len(params) == 0 {
-				return
-			}
-			if field, ok := fieldPositionOfAddr(inst.Addr); ok {
-				for _, param := range params {
-					ri.addParamStore(reflectParamStore{
-						Func: name, Param: param, Type: field.typ, Field: field.field,
-					})
-				}
-				return
-			}
-			if global := globalOfAddr(inst.Addr); global != nil {
-				for _, param := range params {
-					ri.addParamStore(reflectParamStore{
-						Func: name, Param: param, Field: -1, Global: globalPositionName(global),
-					})
-				}
-			}
-		case *ssa.MapUpdate:
-			global := globalOfAddr(inst.Map)
-			if global == nil {
-				return
-			}
-			for _, value := range []ssa.Value{inst.Value, inst.Key} {
-				if !hasInterfaceData(value.Type()) {
-					continue
-				}
-				for _, param := range ri.paramSources(fun, value) {
-					ri.addParamStore(reflectParamStore{
-						Func: name, Param: param, Field: -1, Global: globalPositionName(global),
-					})
-				}
-			}
-		case *ssa.Return:
-			for i, result := range inst.Results {
-				if !hasInterfaceData(result.Type()) {
-					continue
-				}
-				for _, param := range ri.paramSources(fun, result) {
-					ri.addResultParam(reflectResultParam{Func: name, Param: param, Result: i})
-				}
-			}
-		}
-	})
+	}
 }
 
 func (ri *reflectInspector) addParamStore(store reflectParamStore) {
@@ -499,6 +570,86 @@ func (ri *reflectInspector) addResultParam(result reflectResultParam) {
 	}
 	ri.seenResultParams[result] = true
 	ri.result.ReflectResultParams = append(ri.result.ReflectResultParams, result)
+}
+
+func (ri *reflectInspector) addChannelSend(send reflectChannelSend) {
+	if ri.seenChannelSends == nil {
+		ri.seenChannelSends = make(map[reflectChannelSend]bool, len(ri.result.ReflectChannelSends))
+		for _, existing := range ri.result.ReflectChannelSends {
+			ri.seenChannelSends[existing] = true
+		}
+	}
+	if ri.seenChannelSends[send] {
+		return
+	}
+	ri.seenChannelSends[send] = true
+	ri.result.ReflectChannelSends = append(ri.result.ReflectChannelSends, send)
+	if ri.channelSends != nil {
+		ri.channelSends[send.Func] = append(ri.channelSends[send.Func], send)
+	}
+}
+
+// channelSendSource names the declared parameter, or the receiver, a send's
+// channel is reached from. It reports false when the channel does not come
+// from one of the function's parameters, such as a package-level channel or a
+// fresh make(chan).
+func channelSendSource(fun *ssa.Function, ch ssa.Value) (param int, recv bool, ok bool) {
+	offset := len(fun.Params) - fun.Signature.Params().Len()
+	seen := make(map[ssa.Value]bool)
+	var trace func(ssa.Value) (int, bool, bool)
+	trace = func(v ssa.Value) (int, bool, bool) {
+		if v == nil || seen[v] {
+			return 0, false, false
+		}
+		seen[v] = true
+		switch v := v.(type) {
+		case *ssa.Parameter:
+			if v.Parent() != fun {
+				return 0, false, false
+			}
+			idx := slices.Index(fun.Params, v)
+			if idx < 0 {
+				return 0, false, false
+			}
+			decl := idx - offset
+			if decl >= 0 {
+				return decl, false, true
+			}
+			if idx == 0 && fun.Signature.Recv() != nil {
+				return -1, true, true
+			}
+		case *ssa.UnOp:
+			if v.Op == token.MUL {
+				return trace(v.X)
+			}
+		case *ssa.FieldAddr:
+			return trace(v.X)
+		case *ssa.IndexAddr:
+			return trace(v.X)
+		case *ssa.Lookup:
+			return trace(v.X)
+		case *ssa.Slice:
+			return trace(v.X)
+		case *ssa.ChangeType:
+			return trace(v.X)
+		case *ssa.ChangeInterface:
+			return trace(v.X)
+		case *ssa.Alloc:
+			// A value receiver is copied into a local allocation before its
+			// field is addressed.
+			if refs := v.Referrers(); refs != nil {
+				for _, ref := range *refs {
+					if store, ok := ref.(*ssa.Store); ok && store.Addr == v {
+						if param, recv, ok := trace(store.Val); ok {
+							return param, recv, true
+						}
+					}
+				}
+			}
+		}
+		return 0, false, false
+	}
+	return trace(ch)
 }
 
 // declaredFuncName returns the name the reflection records key a function by, or
@@ -1048,6 +1199,13 @@ func (ri *reflectInspector) checkFunction(fun *ssa.Function) {
 					if param != nil {
 						ri.markReflectedParam(param.Parent(), param)
 					}
+				}
+			case *ssa.Send:
+				// A channel parameter can carry a value boxed here to a
+				// receiver in another package, which reflects on it. Record
+				// the concrete type where it still exists.
+				if hasInterfaceData(inst.X.Type()) {
+					ri.recordArgReflected(fun, inst.X, make(map[ssa.Value]bool))
 				}
 			case *ssa.Store:
 				obj := typeToObj(inst.Addr.Type())
@@ -1872,7 +2030,8 @@ func (ri *reflectInspector) recordContainerStores(fun *ssa.Function, recv ssa.Va
 // made it: a send in another function of the package receives the channel as a
 // parameter, and a send in a closure receives it as a free variable. Both still
 // belong to this package, so the calls and the closure bindings which hand the
-// channel on are followed here.
+// channel on are followed here. A send in another package is only visible
+// through the summary that package recorded.
 func (ri *reflectInspector) recordChannelSends(fun *ssa.Function, ch ssa.Value, visited map[ssa.Value]bool) {
 	walked := make(map[ssa.Value]bool)
 	var walk func(fun *ssa.Function, ch ssa.Value)
@@ -1884,16 +2043,6 @@ func (ri *reflectInspector) recordChannelSends(fun *ssa.Function, ch ssa.Value, 
 			if parent := sibling.Parent(); parent != nil {
 				walk(parent, sibling)
 			}
-		}
-	}
-	// walkLoad follows a load of a captured variable, which a send takes as
-	// its channel once the cell holds one.
-	walkLoad := func(fun *ssa.Function, load *ssa.UnOp) {
-		if load.Op != token.MUL {
-			return
-		}
-		if _, ok := load.Type().(*types.Chan); ok {
-			walk(fun, load)
 		}
 	}
 	// walkBound follows the free variable a closure reads a bound value
@@ -1937,21 +2086,38 @@ func (ri *reflectInspector) recordChannelSends(fun *ssa.Function, ch ssa.Value, 
 					walkBound(closure, ref.Bindings, ch)
 				}
 			case *ssa.UnOp:
-				walkLoad(fun, ref)
+				// A load of a cell or a struct keeps the channel in the value
+				// it produces, whether the loaded type is the channel itself
+				// or a container holding it.
+				if ref.Op == token.MUL {
+					walk(fun, ref)
+				}
 			case *ssa.ChangeType:
 				// Passing the channel where only one direction is allowed
 				// converts it, and the send uses the converted value.
 				if _, ok := ref.Type().(*types.Chan); ok {
 					walk(fun, ref)
 				}
+			case *ssa.Slice:
+				// A slice of a backing array keeps the channel in its
+				// elements, and the slice value is passed to the callee.
+				walk(fun, ref)
 			case *ssa.Store:
 				// A captured variable lives in a cell, so the channel is
 				// stored into it before a closure loads it again. A struct
 				// field or a slice element keeps it in the same position at
 				// every store, so the loads of that position read it back.
+				// The container itself can be handed to another package's
+				// function, which sends through it.
 				if ref.Val == ch {
 					if cell, ok := ref.Addr.(*ssa.Alloc); ok {
 						walk(fun, cell)
+					}
+					switch addr := ref.Addr.(type) {
+					case *ssa.FieldAddr:
+						walk(fun, addr.X)
+					case *ssa.IndexAddr:
+						walk(fun, addr.X)
 					}
 					if key, ok := channelPositionOfAddr(ref.Addr); ok {
 						follow(key)
@@ -1962,11 +2128,12 @@ func (ri *reflectInspector) recordChannelSends(fun *ssa.Function, ch ssa.Value, 
 				// the map rather than the channel stored in it.
 				if ref.Value == ch {
 					follow(channelPositionOfMap(ref.Map))
+					walk(fun, ref.Map)
 				}
 			case ssa.CallInstruction:
 				call := ref.Common()
 				callee := call.StaticCallee()
-				if callee == nil || callee.Blocks == nil {
+				if callee == nil {
 					continue
 				}
 				// An instantiated generic function belongs to no package of
@@ -1977,6 +2144,10 @@ func (ri *reflectInspector) recordChannelSends(fun *ssa.Function, ch ssa.Value, 
 					pkg = ssaFuncOrigin(callee).Pkg
 				}
 				if pkg == nil || pkg.Pkg != ri.pkg {
+					ri.markChannelSendArguments(fun, call, ch, visited)
+					continue
+				}
+				if callee.Blocks == nil {
 					continue
 				}
 				for i, arg := range call.Args {
@@ -1988,6 +2159,50 @@ func (ri *reflectInspector) recordChannelSends(fun *ssa.Function, ch ssa.Value, 
 		}
 	}
 	walk(fun, ch)
+}
+
+// markChannelSendArguments marks the arguments this package passes to a
+// callee's value parameters when the callee sends them into a channel reached
+// from one of its other parameters or its receiver, and the walked channel is
+// that parameter or its container at this call.
+func (ri *reflectInspector) markChannelSendArguments(fun *ssa.Function, call *ssa.CallCommon, ch ssa.Value, visited map[ssa.Value]bool) {
+	name := staticCallName(call)
+	if name == "" {
+		return
+	}
+	for _, send := range ri.channelSends[name] {
+		argPos := channelArgPos(call, send)
+		if argPos < 0 || call.Args[argPos] != ch {
+			continue
+		}
+		ri.markCallArgument(fun, call, send.Param, visited)
+	}
+}
+
+// channelArgPos returns the position in call.Args at which a call passes the
+// argument a send summary's channel is reached from, or -1 when the summary
+// does not match the call.
+func channelArgPos(call *ssa.CallCommon, send reflectChannelSend) int {
+	sig := call.Signature()
+	if sig == nil {
+		return -1
+	}
+	var argPos int
+	if send.Recv {
+		if sig.Recv() == nil || len(call.Args) == 0 {
+			return -1
+		}
+		argPos = 0
+	} else {
+		if send.ChanParam < 0 || send.ChanParam >= sig.Params().Len() {
+			return -1
+		}
+		argPos = len(call.Args) - sig.Params().Len() + send.ChanParam
+	}
+	if argPos < 0 || argPos >= len(call.Args) {
+		return -1
+	}
+	return argPos
 }
 
 // recordReferrersReflected records the values derived from a reflected value,
