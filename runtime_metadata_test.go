@@ -85,3 +85,26 @@ const diagnostic = "reflect.Value."
 		})
 	}
 }
+
+func TestFramePrefixScope(t *testing.T) {
+	for _, path := range []string{"example.org/pkg", "net/http"} {
+		pkg := &listedPackage{ImportPath: path, Standard: path == "net/http", CompiledGoFiles: []string{"file.go"}, GarbleActionID: [32]byte{87}}
+		file, err := parser.ParseFile(token.NewFileSet(), "file.go", fmt.Sprintf(`package p
+const diagnostic = %q
+func relevantCaller() string { return %q }
+`, path+".", path+"."), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		transformRuntimeMetadataNames(pkg, file)
+		for lit := range ast.Preorder(file) {
+			if str, ok := lit.(*ast.BasicLit); ok {
+				// TODO: confine the rewrite to net/http's frame filter.
+				want := strconv.Quote(pkg.obfuscatedImportPath() + ".")
+				if str.Value != want {
+					t.Errorf("%s: got %s, want %s", path, str.Value, want)
+				}
+			}
+		}
+	}
+}
