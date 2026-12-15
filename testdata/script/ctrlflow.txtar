@@ -78,11 +78,22 @@ stdout 'trash ok 46'
 exec garble build -o=stores-bin$exe ./stores
 exec ./stores-bin$exe
 stderr 'store total 22'
+stderr 'badge total 11 12'
+
+# An unexported foreign type with an exported generic method still crosses a
+# block boundary through its ordinary methods: an emulated interface cannot
+# declare a method with its own type parameters, so the declaration omits it.
+# Calling that generic method needs a declaration no substitute can write, so it
+# must fail closed with the documented diagnostic instead of emitting a call
+# the generated interface does not have.
+! exec garble build -o=foreigncall-bin$exe ./foreigncall
+stderr 'controlflow directive on test/main/foreigncall\.use: variable _s2a_[0-9]+'
+stderr 'type test/main/foreigncall/other\.hidden: type cannot be written from another package, and no unnamed equivalent is assignable'
 
 -- go.mod --
 module test/main
 
-go 1.23
+go 1.27
 -- garble_main.go --
 package main
 
@@ -697,6 +708,24 @@ func main() {
 	levels[0] = 6
 	other.Queue <- 7
 	println("store total", other.PurseTotal(purse)+other.LedgerTotal(ledger)+other.LevelsTotal(levels)+other.QueueTotal())
+	println("badge total", BadgeTotal(true), BadgeTotal(false))
+}
+
+// badge and badges are unexported foreign types whose exported method sets
+// include a generic method, which an emulated interface cannot declare. The
+// value's ordinary methods still work across the block boundary.
+//
+//garble:controlflow flatten_passes=1
+func BadgeTotal(flag bool) int {
+	b := other.MakeBadge(4)
+	s := other.MakeBadges()
+	total := 0
+	if flag {
+		total += b.Value() + s.Value()
+	} else {
+		total += b.Value() + s.Value() + 1
+	}
+	return total
 }
 -- stores/other/other.go --
 package other
@@ -727,6 +756,24 @@ func LevelsTotal(s Levels) int { return int(s[0]) }
 var Queue = make(chan rank, 1)
 
 func QueueTotal() int { return int(<-Queue) }
+
+// badge is an unexported named struct with an exported generic method.
+type badge struct{ n int }
+
+func MakeBadge(n int) badge { return badge{n: n} }
+
+func (b badge) Value() int { return b.n }
+
+func (b badge) Echo[T any](v T) T { return v }
+
+// badges is an unexported named slice type with an exported generic method.
+type badges []int
+
+func MakeBadges() badges { return badges{7} }
+
+func (s badges) Value() int { return s[0] }
+
+func (s badges) Echo[T any](v T) T { return v }
 -- main.stderr --
 LittleEndian
 binary.LittleEndian
@@ -924,3 +971,36 @@ type purse struct {
 
 func Make() purse       { return purse{} }
 func Total(p purse) int { return int(p.L) + p.N }
+
+-- foreigncall/main.go --
+package main
+
+import "test/main/foreigncall/other"
+
+// A cross-block value of an unexported foreign type with an exported generic
+// method keeps building through its ordinary methods, but calling the generic
+// method needs a declaration that no writable substitute can carry.
+//
+//garble:controlflow flatten_passes=1
+func use(flag bool) int {
+	h := other.Make(10)
+	total := 0
+	if flag {
+		total += h.Echo[int](7)
+	} else {
+		total += h.Value()
+	}
+	return total
+}
+
+func main() { println(use(true), use(false)) }
+-- foreigncall/other/other.go --
+package other
+
+type hidden struct{ n int }
+
+func Make(n int) hidden { return hidden{n: n} }
+
+func (h hidden) Value() int { return h.n }
+
+func (h hidden) Echo[T any](v T) T { return v }
