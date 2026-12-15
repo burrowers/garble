@@ -36,8 +36,7 @@ func second(a, b any) any { _, y := pair(a, b); return y }
 		}
 	}
 	got := consumer.reflectedParams[fn]
-	// TODO: reflecting only result one should leave parameter zero alone.
-	if !got[0] || !got[1] {
-		t.Fatalf("reflected parameters = %v, want both", got)
+	if got[0] || !got[1] {
+		t.Fatalf("reflected parameters = %v, want only parameter 1", got)
 	}
 }
