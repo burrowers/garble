@@ -91,6 +91,7 @@ exec garble build -o=stores-bin$exe ./stores
 exec ./stores-bin$exe
 stderr 'store total 22'
 stderr 'badge total 11 12'
+stderr 'collide p:a r:ok 3 42 global:OK9 IMP3'
 
 # An unexported foreign type with an exported generic method still crosses a
 # block boundary through its ordinary methods: an emulated interface cannot
@@ -737,6 +738,8 @@ func main() {
 	other.Queue <- 7
 	println("store total", other.PurseTotal(purse)+other.LedgerTotal(ledger)+other.LevelsTotal(levels)+other.QueueTotal())
 	println("badge total", BadgeTotal(true), BadgeTotal(false))
+	s, n := collideResult(2)
+	println("collide", collideParam("a", 1), s, n, collideAnon(41), collidePackage(1), collideImportName(3))
 }
 
 // badge and badges are unexported foreign types whose exported method sets
@@ -754,6 +757,75 @@ func BadgeTotal(flag bool) int {
 		total += b.Value() + s.Value() + 1
 	}
 	return total
+}
+-- stores/collide.go --
+package main
+
+import "strings"
+
+// Package-level identifiers with the converter's generated spellings. A
+// flattened function of this package must still compile and agree with plain
+// Go, even when it refers to these names or its parameters shadow them.
+var (
+	_s2a_0            = "global"
+	___garble_import0 = 7
+)
+
+type _s2a_1 struct{ V int }
+
+func _s2a_2(v int) int { return v * 2 }
+
+// A parameter with the generated local spelling.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func collideParam(_s2a_0 string, n int) string {
+	if n > 0 {
+		return "p:" + _s2a_0
+	}
+	return "p:none"
+}
+
+// A named result with the generated local spelling, reached through a bare return.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func collideResult(n int) (out string, _s2a_0 int) {
+	if n > 0 {
+		out = "r:ok"
+		_s2a_0 = n + 1
+		return
+	}
+	return "r:none", 0
+}
+
+// A closure whose parameter carries the generated closure variable spelling.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func collideAnon(_s2a_anonFunc0 int) int {
+	g := func() int { return _s2a_anonFunc0 + 1 }
+	return g()
+}
+
+// References to package-level identifiers with the generated spellings and to
+// an imported package whose generated alias carries the import prefix.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func collidePackage(n int) string {
+	v := _s2a_1{V: _s2a_2(n) + ___garble_import0}
+	if n > 0 {
+		return _s2a_0 + ":" + strings.ToUpper("ok") + string(rune('0'+v.V))
+	}
+	return "none"
+}
+
+// A parameter that shadows a package-level identifier of the generated import
+// alias spelling while the body still imports another package.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func collideImportName(___garble_import0 int) string {
+	if ___garble_import0 > 0 {
+		return strings.ToUpper("imp") + string(rune('0'+___garble_import0))
+	}
+	return "imp:none"
 }
 -- stores/other/other.go --
 package other
