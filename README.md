@@ -105,6 +105,11 @@ Injected strings use the same size limits as source literals. Variables in the
 runtime and its dependencies are not covered. With `-literals`, `-ldflags` must
 be unpatterned; build commands separately if they need different injected values.
 
+A value for a variable whose initializer is not a constant expression is left to
+the linker, which applies it exactly as in a plain build when the compiler folds
+that initializer. Such a value stays in the binary in plaintext, since only the
+linker can apply it.
+
 Literals used in constant expressions cannot be obfuscated, since they are
 resolved at compile time. This includes any expressions part of a `const`
 declaration, for example.
