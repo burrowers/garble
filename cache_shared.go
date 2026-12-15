@@ -757,7 +757,7 @@ func linknameActionID() [sha256.Size]byte {
 // readSourceFile reads a listed source file as the build sees it. cmd/go names
 // the replaced path in `go list` but hands the compiler the overlay's
 // replacement, so a scan of listed sources has to apply the same mapping, or it
-// reads a file whose directives the compilation does contain.
+// may pick up directives absent from the compilation.
 func readSourceFile(overlay map[string]string, path string) ([]byte, error) {
 	if replacement, ok := overlay[path]; ok {
 		if replacement == "" {
@@ -804,52 +804,6 @@ var sourceOverlay = sync.OnceValue(func() map[string]string {
 	}
 	return overlay
 })
-
-// overlayListedPath maps the path cmd/go hands to the compiler back to the file
-// the go command lists, for the overlay replacements that make the two differ.
-// One backing file given to two listed files would make the mapping ambiguous;
-// the smaller listed path wins so that the choice is deterministic.
-var overlayListedPath = sync.OnceValue(func() map[string]string {
-	overlay := sourceOverlay()
-	listed := make(map[string]string, len(overlay))
-	for from, to := range overlay {
-		if to == "" {
-			continue
-		}
-		if prev, ok := listed[to]; ok && prev < from {
-			continue
-		}
-		listed[to] = from
-	}
-	return listed
-})
-
-// overlaySource returns the source of the listed file at path as the build
-// compiles it, and the name its positions carry. cmd/go lists a replaced file
-// under its own path but compiles the replacement, and an added file exists
-// only in the overlay, so the content comes from the overlay while the name
-// stays the listed one: plain Go reports positions in the listed file, and
-// [newReverser] derives the file-name markers from it. The compiler sees the
-// backing path instead, so look the name up in the other direction as well.
-func overlaySource(path string) (content []byte, name string, ok bool, err error) {
-	overlay := sourceOverlay()
-	if overlay == nil {
-		return nil, "", false, nil
-	}
-	if replacement, replaced := overlay[path]; replaced {
-		if replacement == "" {
-			// The overlay deletes the file, which go list does not list.
-			return nil, "", false, nil
-		}
-		content, err = os.ReadFile(replacement)
-		return content, path, true, err
-	}
-	if listed := overlayListedPath()[path]; listed != "" {
-		content, err = os.ReadFile(path)
-		return content, listed, true, err
-	}
-	return nil, "", false, nil
-}
 
 // mainLinknameTargets scans before compilation: with multiple mains, a referrer
 // need not compile before the main whose names it pins.

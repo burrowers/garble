@@ -138,28 +138,42 @@ func patchedBasename(name string) string {
 	return name
 }
 
-// parseFiles parses the given Go files of lpkg. It supports relative file paths,
-// such as those found in listedPackage.CompiledGoFiles, as long as dir is set to
-// listedPackage.Dir.
+// parseFiles takes either the files named by go list (dir is lpkg.Dir)
+// or the actual compiler inputs (dir is empty). Both must use the listed
+// names for positions so that reverse can reproduce the file markers.
 func parseFiles(lpkg *listedPackage, dir string, paths []string) (files []*ast.File, err error) {
+	overlay := sourceOverlay()
+	var listedNames map[string]string
+	if dir == "" && len(overlay) > 0 {
+		// A backing file may be shared by multiple packages. Only consider
+		// replacements for this package's files.
+		listedNames = make(map[string]string)
+		for _, name := range lpkg.CompiledGoFiles {
+			if !filepath.IsAbs(name) {
+				name = filepath.Join(lpkg.Dir, name)
+			}
+			if backing := overlay[name]; backing != "" {
+				listedNames[backing] = name
+			}
+		}
+	}
 	for _, path := range paths {
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(dir, path)
 		}
-
-		var src any
-
-		// The build may compile another file than the one the listing names,
-		// and the parsed name decides which file the emitted position markers
-		// are derived from.
 		name := path
-		if content, listed, ok, err := overlaySource(path); err != nil {
-			return nil, err
-		} else if ok {
-			src, name = content, listed
+		if dir != "" {
+			if backing := overlay[path]; backing != "" {
+				path = backing
+			}
+		} else if listed := listedNames[path]; listed != "" {
+			// cmd/go already substituted the input. Applying the overlay
+			// again could change its contents if it too is replaced.
+			name = listed
 		}
 
-		base := patchedBasename(filepath.Base(path))
+		var src any
+		base := patchedBasename(filepath.Base(name))
 		if flagTiny && lpkg.baseImportPath() == "runtime" && (base == "panic.go" || base == "print.go" || base == "symtab.go") {
 			if base == "symtab.go" {
 				src, err = tinyFuncPkgPathSource(path)
@@ -176,6 +190,11 @@ func parseFiles(lpkg *listedPackage, dir string, paths []string) (files []*ast.F
 			}
 		} else if lpkg.baseImportPath() == "reflect" && (base == "type.go" || base == "value.go") {
 			src, err = reflectMethodsPatch(path, base)
+			if err != nil {
+				return nil, err
+			}
+		} else if path != name {
+			src, err = os.ReadFile(path)
 			if err != nil {
 				return nil, err
 			}

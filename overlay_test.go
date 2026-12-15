@@ -30,8 +30,7 @@ func TestParseOverlayPaths(t *testing.T) {
 	}{
 		{dir, "lib.go", "Backing", listed},
 		{dir, "backing.go", "Other", backing},
-		// TODO: the compiler already received the backing path for lib.go.
-		{"", backing, "Other", backing},
+		{"", backing, "Backing", listed},
 		{"", other, "Other", backing},
 	} {
 		files, err := parseFiles(pkg, tc.dir, []string{tc.path})
