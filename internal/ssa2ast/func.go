@@ -996,7 +996,17 @@ func classifyVarUse(ref ssa.Instruction, val ssa.Value) varUseKind {
 		// restriction as calling one of them, and the underlying type would
 		// additionally change the dynamic type the conversion stores.
 		return useMethodSet
-	case *ssa.ChangeInterface, *ssa.MakeClosure:
+	case *ssa.ChangeInterface:
+		return useMethodSet
+	case *ssa.MakeClosure:
+		// A bound method value captures the receiver, so it needs the same
+		// method set as a call of the method. A generic method cannot live
+		// in the emulated interface either.
+		if fn, ok := ref.Fn.(*ssa.Function); ok {
+			if method, ok := fn.Object().(*types.Func); ok && isGenericMethod(method) {
+				return useGenericMethod
+			}
+		}
 		return useMethodSet
 	case *ssa.Index, *ssa.IndexAddr, *ssa.Slice, *ssa.Range, *ssa.Lookup,
 		*ssa.Field, *ssa.FieldAddr:
