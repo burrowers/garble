@@ -102,6 +102,13 @@ stderr 'badge total 11 12'
 stderr 'controlflow directive on test/main/foreigncall\.use: variable _s2a_[0-9]+'
 stderr 'type test/main/foreigncall/other\.hidden: type cannot be written from another package, and no unnamed equivalent is assignable'
 
+# A bound method value of the generic method captures the same receiver, so it
+# needs a declaration the interface cannot carry either and must fail closed
+# with the same diagnostic instead of emitting a closure over an interface.
+! exec garble build -o=foreignvalue-bin$exe ./foreignvalue
+stderr 'controlflow directive on test/main/foreignvalue\.use: variable _s2a_[0-9]+'
+stderr 'type test/main/foreignvalue/other\.hidden: type cannot be written from another package, and no unnamed equivalent is assignable'
+
 -- go.mod --
 module test/main
 
@@ -1055,6 +1062,38 @@ func use(flag bool) int {
 
 func main() { println(use(true), use(false)) }
 -- foreigncall/other/other.go --
+package other
+
+type hidden struct{ n int }
+
+func Make(n int) hidden { return hidden{n: n} }
+
+func (h hidden) Value() int { return h.n }
+
+func (h hidden) Echo[T any](v T) T { return v }
+
+-- foreignvalue/main.go --
+package main
+
+import "test/main/foreignvalue/other"
+
+// Holding the generic method in a bound method value captures the receiver.
+//
+//garble:controlflow flatten_passes=1
+func use(flag bool) int {
+	h := other.Make(10)
+	f := h.Echo[int]
+	total := 0
+	if flag {
+		total += f(7)
+	} else {
+		total += h.Value()
+	}
+	return total
+}
+
+func main() { println(use(true), use(false)) }
+-- foreignvalue/other/other.go --
 package other
 
 type hidden struct{ n int }
