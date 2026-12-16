@@ -95,6 +95,21 @@ type exampleStruct struct {
 }
 `
 
+func newNamedType(pkg *types.Package, scope *types.Scope, name string, underlying types.Type) *types.Named {
+	obj := types.NewTypeName(token.NoPos, pkg, name, nil)
+	scope.Insert(obj)
+	return types.NewNamed(obj, underlying, nil)
+}
+
+func addSizeMethod(pkg *types.Package, named *types.Named, recv types.Type) {
+	named.AddMethod(types.NewFunc(token.NoPos, pkg, "Size", types.NewSignatureType(
+		types.NewVar(token.NoPos, pkg, "", recv),
+		nil, nil, nil,
+		types.NewTuple(types.NewVar(token.NoPos, pkg, "", types.Typ[types.Int])),
+		false,
+	)))
+}
+
 func TestTypeToExpr(t *testing.T) {
 	f, _, info, _ := mustParseAndTypeCheckFile(typesSrc)
 	name, structAst := findStruct(f, "exampleStruct")
@@ -144,25 +159,20 @@ func f() {
 
 func TestWritesExact(t *testing.T) {
 	other := types.NewPackage("example.com/other", "other")
-	newNamed := func(name string, underlying types.Type, scope *types.Scope) *types.Named {
-		obj := types.NewTypeName(token.NoPos, other, name, nil)
-		scope.Insert(obj)
-		return types.NewNamed(obj, underlying, nil)
-	}
-	basicRank := newNamed("rank", types.Typ[types.Int], other.Scope())
-	blob := newNamed("blob", types.NewSlice(types.Typ[types.Uint8]), other.Scope())
-	cell := newNamed("cell", types.NewStruct([]*types.Var{
+	basicRank := newNamedType(other, other.Scope(), "rank", types.Typ[types.Int])
+	blob := newNamedType(other, other.Scope(), "blob", types.NewSlice(types.Typ[types.Uint8]))
+	cell := newNamedType(other, other.Scope(), "cell", types.NewStruct([]*types.Var{
 		types.NewVar(token.NoPos, other, "N", types.Typ[types.Int]),
-	}, nil), other.Scope())
-	exported := newNamed("Exported", types.NewSlice(basicRank), other.Scope())
+	}, nil))
+	exported := newNamedType(other, other.Scope(), "Exported", types.NewSlice(basicRank))
 	// A named type declared in a function or block scope is written as its
 	// underlying type, so it is only as exact as that underlying type.
 	localScope := types.NewScope(other.Scope(), token.NoPos, token.NoPos, "func")
-	localSlice := newNamed("local", types.NewSlice(types.Typ[types.Int]), localScope)
-	localRankSlice := newNamed("localRank", types.NewSlice(basicRank), localScope)
-	recursive := newNamed("recursive", nil, localScope)
+	localSlice := newNamedType(other, localScope, "local", types.NewSlice(types.Typ[types.Int]))
+	localRankSlice := newNamedType(other, localScope, "localRank", types.NewSlice(basicRank))
+	recursive := newNamedType(other, localScope, "recursive", nil)
 	recursive.SetUnderlying(types.NewSlice(recursive))
-	box := newNamed("Box", types.NewStruct(nil, nil), other.Scope())
+	box := newNamedType(other, other.Scope(), "Box", types.NewStruct(nil, nil))
 	box.SetTypeParams([]*types.TypeParam{types.NewTypeParam(types.NewTypeName(token.NoPos, other, "T", nil), types.Universe.Lookup("any").Type())})
 	rankBox, err := types.Instantiate(nil, box, []types.Type{basicRank}, true)
 	qt.Assert(t, qt.IsNil(err))
@@ -199,45 +209,25 @@ func TestWritesExact(t *testing.T) {
 
 func TestConvertVar(t *testing.T) {
 	other := types.NewPackage("example.com/other", "other")
-	newNamed := func(name string, underlying types.Type) *types.Named {
-		obj := types.NewTypeName(token.NoPos, other, name, nil)
-		other.Scope().Insert(obj)
-		return types.NewNamed(obj, underlying, nil)
-	}
 
 	byteSlice := types.NewSlice(types.Typ[types.Uint8])
-	blob := newNamed("blob", byteSlice)
-	cell := newNamed("cell", types.NewStruct([]*types.Var{
+	blob := newNamedType(other, other.Scope(), "blob", byteSlice)
+	cell := newNamedType(other, other.Scope(), "cell", types.NewStruct([]*types.Var{
 		types.NewVar(token.NoPos, other, "N", types.Typ[types.Int]),
 	}, nil))
 	// holds has a field of a type that cannot be written either, so its whole
 	// underlying type cannot be written.
-	holds := newNamed("holds", types.NewStruct([]*types.Var{
+	holds := newNamedType(other, other.Scope(), "holds", types.NewStruct([]*types.Var{
 		types.NewVar(token.NoPos, other, "B", blob),
 	}, nil))
-	methoded := newNamed("methoded", byteSlice)
-	methoded.AddMethod(types.NewFunc(token.NoPos, other, "Size", types.NewSignatureType(
-		types.NewVar(token.NoPos, other, "", types.NewPointer(methoded)),
-		nil, nil, nil,
-		types.NewTuple(types.NewVar(token.NoPos, other, "", types.Typ[types.Int])),
-		false,
-	)))
+	methoded := newNamedType(other, other.Scope(), "methoded", byteSlice)
+	addSizeMethod(other, methoded, types.NewPointer(methoded))
 	// valueMethoded implements its interface with a value receiver, so its
 	// methods are in the method set of the value that crosses the blocks.
-	valueMethoded := newNamed("valueMethoded", byteSlice)
-	valueMethoded.AddMethod(types.NewFunc(token.NoPos, other, "Size", types.NewSignatureType(
-		types.NewVar(token.NoPos, other, "", valueMethoded),
-		nil, nil, nil,
-		types.NewTuple(types.NewVar(token.NoPos, other, "", types.Typ[types.Int])),
-		false,
-	)))
-	genericMethoded := newNamed("genericMethoded", byteSlice)
-	genericMethoded.AddMethod(types.NewFunc(token.NoPos, other, "Size", types.NewSignatureType(
-		types.NewVar(token.NoPos, other, "", genericMethoded),
-		nil, nil, nil,
-		types.NewTuple(types.NewVar(token.NoPos, other, "", types.Typ[types.Int])),
-		false,
-	)))
+	valueMethoded := newNamedType(other, other.Scope(), "valueMethoded", byteSlice)
+	addSizeMethod(other, valueMethoded, valueMethoded)
+	genericMethoded := newNamedType(other, other.Scope(), "genericMethoded", byteSlice)
+	addSizeMethod(other, genericMethoded, genericMethoded)
 	typeParam := types.NewTypeParam(types.NewTypeName(token.NoPos, other, "T", nil), types.Universe.Lookup("any").Type())
 	genericMethoded.AddMethod(types.NewFunc(token.NoPos, other, "Echo", types.NewSignatureType(
 		types.NewVar(token.NoPos, other, "", genericMethoded),
@@ -246,8 +236,8 @@ func TestConvertVar(t *testing.T) {
 		types.NewTuple(types.NewVar(token.NoPos, other, "", typeParam)),
 		false,
 	)))
-	exported := newNamed("Exported", byteSlice)
-	basicRank := newNamed("rank", types.Typ[types.Int])
+	exported := newNamedType(other, other.Scope(), "Exported", byteSlice)
+	basicRank := newNamedType(other, other.Scope(), "rank", types.Typ[types.Int])
 	ptrCell := types.NewPointer(cell)
 	rankSlice := types.NewSlice(basicRank)
 
