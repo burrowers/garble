@@ -10,7 +10,9 @@ stderr '^wasm-runtime-ok$'
 
 # HostLayout is a compiler-recognized marker even when its package path and
 # package name are hashed. Execute the WASI module against a real host import.
-env GOOS=wasip1
+# A flattened function also carries //go:wasmexport, which must stay on the
+# converted declaration or the export disappears from the module.
+env GOOS=wasip1 GARBLE_EXPERIMENTAL_CONTROLFLOW=1
 exec garble build -o=hostlayout.wasm ./hostlayout
 exec node hostlayout.cjs hostlayout.wasm
 stdout '^host-layout-ok$'
@@ -49,6 +51,15 @@ type record struct {
 //go:wasmimport garble_test inspect
 func inspect(*record) uint32
 
+//go:wasmexport flattened
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0
+func flattened(v int32) int32 {
+	if v > 0 {
+		return v + 1
+	}
+	return v - 1
+}
+
 func main() {
 	r := record{A: 0x12345678, B: 0x1020304050607080}
 	if inspect(&r) != 42 || r.A != 43 {
@@ -64,6 +75,7 @@ const wasi = new WASI({ version: 'preview1', args: [], env: {}, preopens: {} });
 const moduleBytes = fs.readFileSync(process.argv[2]);
 const moduleObject = new WebAssembly.Module(moduleBytes);
 assert(WebAssembly.Module.imports(moduleObject).some(i => i.module === 'garble_test' && i.name === 'inspect'));
+assert(WebAssembly.Module.exports(moduleObject).some(e => e.kind === 'function' && e.name === 'flattened'));
 let instance;
 instance = new WebAssembly.Instance(moduleObject, {
   wasi_snapshot_preview1: wasi.wasiImport,
