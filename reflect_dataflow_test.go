@@ -234,3 +234,51 @@ func BenchmarkReflectDataflow(b *testing.B) {
 		})
 	}
 }
+
+func TestReflectCallbacks(t *testing.T) {
+	setupReflectFlowCache(t)
+	pkg := reflectFlowFixture(t, reflectFlowSource+`
+type Used struct{ CallbackUsed int }
+type Unused struct{ CallbackUnused int }
+type Holder struct{ First, Second func(any); Next *Holder }
+type Wrapper struct{ Inner Holder }
+
+func invoke(h Holder, x any) {
+	h.First(x)
+	if h.Next != nil { invoke(*h.Next, x) }
+}
+func forward(w Wrapper, x any) { invoke(w.Inner, x) }
+func ignore(w Wrapper, x any) {}
+func pass(f func(any)) { f(struct{ CallbackConstructed int }{}) }
+func iter() func(func(any) bool) {
+	return func(yield func(any) bool) { yield(struct{ CallbackElement int }{}) }
+}
+func other() func(func(any) bool) {
+	return func(yield func(any) bool) { yield(struct{ CallbackOther int }{}) }
+}
+func aCallbacks() {
+	take := func(x any) { reflect.TypeOf(x) }
+	skip := func(x any) {}
+	forward(Wrapper{Holder{take, skip, nil}}, Used{})
+	forward(Wrapper{Holder{skip, take, nil}}, Unused{})
+	ignore(Wrapper{Holder{take, skip, nil}}, Unused{})
+	pass(take)
+	for v := range iter() { reflect.TypeOf(v) }
+	for range other() {}
+}
+`)
+	ri := reflectFlowInspector(pkg)
+	ri.recordReflection(pkg)
+	names := slices.Collect(maps.Values(ri.result.ReflectObjectNames))
+	for _, name := range []string{"CallbackUsed", "CallbackConstructed", "CallbackElement"} {
+		// TODO(#1536): these names should be preserved.
+		if slices.Contains(names, name) {
+			t.Errorf("unexpectedly preserved %s", name)
+		}
+	}
+	for _, name := range []string{"CallbackUnused", "CallbackOther"} {
+		if slices.Contains(names, name) {
+			t.Errorf("unrelated callback preserved %s", name)
+		}
+	}
+}
