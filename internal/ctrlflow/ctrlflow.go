@@ -158,6 +158,7 @@ func freshPrefixes(files []*ast.File, pkg *types.Package, local, imp string) (st
 func Obfuscate(fset *token.FileSet, ssaPkg *ssa.Package, files []*ast.File, obfRand *mathrand.Rand) (newFileName string, newFile *ast.File, affectedFiles []*ast.File, err error) {
 	var ssaFuncs []*ssa.Function
 	var ssaParams []directiveParamMap
+	var ssaDirectives [][]string
 	funcConfig := ssa2ast.DefaultConfig()
 	var importNamePrefix string
 
@@ -200,6 +201,28 @@ func Obfuscate(fset *token.FileSet, ssaPkg *ssa.Package, files []*ast.File, obfR
 				}
 				ssaFuncs = append(ssaFuncs, ssaFunc)
 				ssaParams = append(ssaParams, params)
+
+				// Compiler directives attach to the declaration they precede,
+				// so they belong on the converted function. Keeping them on
+				// the blanked stub drops their effect, such as the wasm export
+				// or the escape contract, without any diagnostic. A linkname
+				// stays on the blanked declaration: transformLinkname rewrites
+				// its local name there to the converted function's spelling.
+				var directives []string
+				kept := funcDecl.Doc.List[:0]
+				for _, comment := range funcDecl.Doc.List {
+					dir, ok := ast.ParseDirective(token.NoPos, comment.Text)
+					if ok && dir.Tool == "go" && dir.Name != "linkname" && dir.Name != "linknamestd" {
+						directives = append(directives, comment.Text)
+						continue
+					}
+					kept = append(kept, comment)
+				}
+				funcDecl.Doc.List = kept
+				if len(kept) == 0 {
+					funcDecl.Doc = nil
+				}
+				ssaDirectives = append(ssaDirectives, directives)
 
 				log.Printf("detected function for controlflow %s (params: %v)", funcDecl.Name.Name, params)
 
@@ -333,6 +356,13 @@ func Obfuscate(fset *token.FileSet, ssaPkg *ssa.Package, files []*ast.File, obfR
 		astFunc, err := ssa2ast.Convert(ssaFunc, funcConfig)
 		if err != nil {
 			return "", nil, nil, fmt.Errorf("controlflow directive on %s: %w", ssaFunc, err)
+		}
+		if directives := ssaDirectives[idx]; len(directives) > 0 {
+			doc := &ast.CommentGroup{}
+			for _, text := range directives {
+				doc.List = append(doc.List, &ast.Comment{Text: text})
+			}
+			astFunc.Doc = doc
 		}
 		if len(prologues) > 0 {
 			astFunc.Body.List = append(prologues, astFunc.Body.List...)
