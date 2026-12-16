@@ -137,8 +137,12 @@ func TestLiteralInitConstructorCache(t *testing.T) {
 		ReflectCallEdges:    []reflectCallEdge{{Caller: "wrapper", Callee: "reflect.TypeOf", CallerParam: 1, CalleeParam: 0}},
 		ReflectParamStores:  []reflectParamStore{{Func: "example.com/store.Put", Param: 0, Field: -1, Global: "example.com/store.Index"}},
 		ReflectResultParams: []reflectResultParam{{Func: "example.com/store.Identity", Param: 0, Result: 0}},
-		ReflectedObjects:    map[string]bool{"hidden": true},
-		ReflectObjectNames:  map[string]string{"hidden": "original"},
+		ReflectFuncParamCalls: []reflectFuncParamCall{{
+			Func: "example.com/store.Invoke", Sig: "func(interface{})", FuncParam: 1,
+			Path: `[{"Kind":"field","Field":0}]`, ArgPos: 0, Param: -1, TypeRef: `{"Kind":"named","Pkg":"example.com/store","Name":"Box"}`,
+		}},
+		ReflectedObjects:   map[string]bool{"hidden": true},
+		ReflectObjectNames: map[string]string{"hidden": "original"},
 	}
 	data, err := original.MarshalMsg(nil)
 	qt.Assert(t, qt.IsNil(err))
@@ -162,12 +166,21 @@ func TestLiteralInitConstructorCache(t *testing.T) {
 		ReflectCallEdges:    original.ReflectCallEdges,
 		ReflectParamStores:  append(original.ReflectParamStores, reflectParamStore{Func: "example.com/store.Set", Param: 1, Type: "example.com/store.Box", Field: 0}),
 		ReflectResultParams: original.ReflectResultParams,
+		ReflectFuncParamCalls: append(original.ReflectFuncParamCalls, reflectFuncParamCall{
+			Func: "example.com/store.InvokeOther", Sig: "func(interface{})", FuncParam: 0, ArgPos: 1, Param: 0,
+		}),
 	})
 	if !merged.PureConstructors["another.Constructor"] || !merged.ReflectAPIs["reflect.TypeOf"][0] || !merged.ReflectAPIs["reflect.TypeOf"][1] || len(merged.ReflectCallEdges) != 1 {
 		t.Fatalf("cache merge lost constructor or reflection summaries: %#v", merged)
 	}
 	if len(merged.ReflectParamStores) != 2 || len(merged.ReflectResultParams) != 1 {
 		t.Fatalf("cache merge duplicated or lost parameter summaries: %#v", merged)
+	}
+	if len(loaded.ReflectFuncParamCalls) != 1 || loaded.ReflectFuncParamCalls[0] != original.ReflectFuncParamCalls[0] {
+		t.Fatalf("cache lost function-parameter invocation summaries: %#v", loaded.ReflectFuncParamCalls)
+	}
+	if len(merged.ReflectFuncParamCalls) != 2 || merged.ReflectFuncParamCalls[1].Func != "example.com/store.InvokeOther" {
+		t.Fatalf("cache merge lost function-parameter invocation summaries: %#v", merged.ReflectFuncParamCalls)
 	}
 }
 
