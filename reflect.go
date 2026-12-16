@@ -2,6 +2,7 @@ package main
 
 import (
 	_ "embed"
+	"encoding/json"
 	"go/token"
 	"go/types"
 	"iter"
@@ -134,6 +135,12 @@ type reflectInspector struct {
 	// package records for its own functions.
 	seenParamStores  map[reflectParamStore]bool
 	seenResultParams map[reflectResultParam]bool
+	// funcParamCallsByFunc and funcParamCallsBySig index the recorded
+	// function-parameter invocations by the named callee and by the signature
+	// key of a dynamically called function value.
+	funcParamCallsByFunc map[string][]reflectFuncParamCall
+	funcParamCallsBySig  map[string][]reflectFuncParamCall
+	seenFuncParamCalls   map[reflectFuncParamCall]bool
 
 	result pkgCache
 }
@@ -172,6 +179,9 @@ func (ri *reflectInspector) recordReflection(ssaPkg *ssa.Package) {
 	ri.indexCallSites(ssaPkg)
 	ri.indexParamSummaries()
 	ri.recordParamStores(ssaPkg)
+	ri.recordFuncParamInvokes(ssaPkg)
+	ri.propagateFuncParamCalls(ssaPkg)
+	ri.indexFuncParamCalls()
 	for {
 		prev := ri.recordedCount()
 		ri.ignoreReflectedTypes(ssaPkg)
@@ -501,6 +511,858 @@ func (ri *reflectInspector) addResultParam(result reflectResultParam) {
 	ri.result.ReflectResultParams = append(ri.result.ReflectResultParams, result)
 }
 
+// declaredParamIndex returns the declared parameter position of param in fun.
+// SSA method parameters include the receiver and generic functions can include
+// synthetic leading parameters, neither of which is a declared position.
+func declaredParamIndex(fun *ssa.Function, param *ssa.Parameter) int {
+	pos := slices.Index(fun.Params, param)
+	if pos < 0 {
+		return -1
+	}
+	pos -= len(fun.Params) - fun.Signature.Params().Len()
+	if pos < 0 {
+		return -1
+	}
+	return pos
+}
+
+type callablePathStep struct {
+	Kind  string
+	Field int
+}
+
+// callableParamPath resolves the function-typed parameter a call invokes
+// through, looking past conversions and fields or elements of a parameter's
+// container value. The returned path holds the steps walked to reach the
+// callable, and is empty when the callable is the parameter itself.
+func callableParamPath(value ssa.Value) (*ssa.Parameter, []callablePathStep) {
+	return callableParamPathSeen(value, make(map[ssa.Value]bool), make(map[ssa.Value]bool))
+}
+
+func callableParamPathSeen(value ssa.Value, seenValue, seenAddr map[ssa.Value]bool) (*ssa.Parameter, []callablePathStep) {
+	if value == nil || seenValue[value] {
+		return nil, nil
+	}
+	seenValue[value] = true
+	switch value := value.(type) {
+	case *ssa.Parameter:
+		return value, nil
+	case *ssa.ChangeType:
+		return callableParamPathSeen(value.X, seenValue, seenAddr)
+	case *ssa.ChangeInterface:
+		return callableParamPathSeen(value.X, seenValue, seenAddr)
+	case *ssa.MakeInterface:
+		return callableParamPathSeen(value.X, seenValue, seenAddr)
+	case *ssa.UnOp:
+		if value.Op == token.MUL {
+			return callableParamPathAddr(value.X, seenValue, seenAddr)
+		}
+	case *ssa.Alloc:
+		return callableParamPathAddr(value, seenValue, seenAddr)
+	case *ssa.Lookup:
+		param, path := callableParamPathSeen(value.X, seenValue, seenAddr)
+		if param == nil {
+			return nil, nil
+		}
+		return param, append(path, callablePathStep{Kind: "map"})
+	}
+	return nil, nil
+}
+
+func callableParamPathAddr(addr ssa.Value, seenValue, seenAddr map[ssa.Value]bool) (*ssa.Parameter, []callablePathStep) {
+	if addr == nil || seenAddr[addr] {
+		return nil, nil
+	}
+	seenAddr[addr] = true
+	switch addr := addr.(type) {
+	case *ssa.FieldAddr:
+		param, path := callableParamPathSeen(addr.X, seenValue, seenAddr)
+		if param == nil {
+			// A struct field address can also be nested in another
+			// field's address.
+			param, path = callableParamPathAddr(addr.X, seenValue, seenAddr)
+		}
+		if param == nil {
+			return nil, nil
+		}
+		return param, append(path, callablePathStep{Kind: "field", Field: addr.Field})
+	case *ssa.IndexAddr:
+		param, path := callableParamPathSeen(addr.X, seenValue, seenAddr)
+		if param == nil {
+			return nil, nil
+		}
+		return param, append(path, callablePathStep{Kind: "slice"})
+	case *ssa.Alloc:
+		if refs := addr.Referrers(); refs != nil {
+			for _, ref := range *refs {
+				if store, ok := ref.(*ssa.Store); ok && store.Addr == addr {
+					return callableParamPathSeen(store.Val, seenValue, seenAddr)
+				}
+			}
+		}
+	case *ssa.Parameter:
+		return addr, nil
+	case *ssa.UnOp:
+		if addr.Op == token.MUL {
+			return callableParamPathAddr(addr.X, seenValue, seenAddr)
+		}
+	}
+	return nil, nil
+}
+
+func encodeFieldPath(path []callablePathStep) string {
+	if len(path) == 0 {
+		return ""
+	}
+	data, err := json.Marshal(path)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+func decodeFieldPath(encoded string) []callablePathStep {
+	if encoded == "" {
+		return nil
+	}
+	var path []callablePathStep
+	if err := json.Unmarshal([]byte(encoded), &path); err != nil {
+		return nil
+	}
+	return path
+}
+
+func funcSignature(typ types.Type) *types.Signature {
+	if typ == nil {
+		return nil
+	}
+	sig, _ := types.Unalias(typ).Underlying().(*types.Signature)
+	return sig
+}
+
+// concreteValueType strips interface conversions from a value passed to a
+// callback, exposing the type of the value the caller actually produced.
+func concreteValueType(value ssa.Value) types.Type {
+	switch value := value.(type) {
+	case *ssa.MakeInterface:
+		return concreteValueType(value.X)
+	case *ssa.ChangeInterface:
+		return concreteValueType(value.X)
+	case *ssa.ChangeType:
+		return concreteValueType(value.X)
+	case *ssa.Convert:
+		return concreteValueType(value.X)
+	}
+	return value.Type()
+}
+
+// packagePlainPath is the package path other packages spell a package with.
+func packagePlainPath(path string) string {
+	if sharedCache == nil {
+		return path
+	}
+	lpkg, ok := sharedCache.ListedPackages.get(path)
+	if !ok {
+		return path
+	}
+	return lpkg.baseImportPath()
+}
+
+// recordFuncParamInvokes records the calls this package's functions make
+// through their own function-typed parameters. A callback passed in from
+// another package can reflect on the argument; only this package sees the
+// invocation, and only the caller sees the callback's reflected positions.
+func (ri *reflectInspector) recordFuncParamInvokes(ssaPkg *ssa.Package) {
+	scanPackageInstrs(ssaPkg, func(fun *ssa.Function, inst ssa.Instruction) {
+		callInst, ok := inst.(ssa.CallInstruction)
+		if !ok {
+			return
+		}
+		call := callInst.Common()
+		param, path := callableParamPath(call.Value)
+		if param == nil || param.Parent() != fun {
+			return
+		}
+		if funcSignature(param.Type()) == nil && len(path) == 0 {
+			return
+		}
+		funcParam := declaredParamIndex(fun, param)
+		if funcParam < 0 {
+			return
+		}
+		pathKey := encodeFieldPath(path)
+		callSig := call.Signature()
+		if callSig == nil {
+			return
+		}
+		name := declaredFuncName(fun)
+		sigKey := reflectSignatureKey(fun.Signature)
+		if name == "" && sigKey == "" {
+			return
+		}
+		first := len(call.Args) - callSig.Params().Len()
+		if first < 0 {
+			return
+		}
+		for argPos := range callSig.Params().Len() {
+			arg := call.Args[first+argPos]
+			params := ri.paramSources(fun, arg)
+			if len(params) > 0 {
+				for _, p := range params {
+					ri.addFuncParamCall(reflectFuncParamCall{
+						Func: name, Sig: sigKey, FuncParam: funcParam, Path: pathKey, ArgPos: argPos, Param: p,
+					})
+				}
+				continue
+			}
+			typeRef := typeRefOf(concreteValueType(arg))
+			if typeRef == "" {
+				continue
+			}
+			ri.addFuncParamCall(reflectFuncParamCall{
+				Func: name, Sig: sigKey, FuncParam: funcParam, Path: pathKey, ArgPos: argPos,
+				Param: -1, TypeRef: typeRef,
+			})
+		}
+	})
+}
+
+func (ri *reflectInspector) addFuncParamCall(call reflectFuncParamCall) {
+	if call.Func == "" && call.Sig == "" {
+		return
+	}
+	if call.Param < -1 {
+		return
+	}
+	if call.Param < 0 && call.TypeRef == "" {
+		return
+	}
+	if ri.seenFuncParamCalls == nil {
+		ri.seenFuncParamCalls = make(map[reflectFuncParamCall]bool, len(ri.result.ReflectFuncParamCalls))
+		for _, existing := range ri.result.ReflectFuncParamCalls {
+			ri.seenFuncParamCalls[existing] = true
+		}
+	}
+	if ri.seenFuncParamCalls[call] {
+		return
+	}
+	ri.seenFuncParamCalls[call] = true
+	ri.result.ReflectFuncParamCalls = append(ri.result.ReflectFuncParamCalls, call)
+}
+
+func (ri *reflectInspector) rebuildFuncParamCalls() {
+	ri.funcParamCallsByFunc = make(map[string][]reflectFuncParamCall)
+	ri.funcParamCallsBySig = make(map[string][]reflectFuncParamCall)
+	for _, call := range ri.result.ReflectFuncParamCalls {
+		if call.Func != "" {
+			ri.funcParamCallsByFunc[call.Func] = append(ri.funcParamCallsByFunc[call.Func], call)
+		}
+		if call.Sig != "" {
+			ri.funcParamCallsBySig[call.Sig] = append(ri.funcParamCallsBySig[call.Sig], call)
+		}
+	}
+}
+
+func (ri *reflectInspector) indexFuncParamCalls() {
+	if ri.funcParamCallsByFunc != nil {
+		return
+	}
+	ri.rebuildFuncParamCalls()
+}
+
+// propagateFuncParamCalls forwards invocation facts through helper functions:
+// when a function passes one of its own function-typed parameters to a callee
+// that invokes that callback, the same invocation reaches the outer function's
+// parameter. Repeat until no new fact appears, so chains of helpers settle.
+func (ri *reflectInspector) propagateFuncParamCalls(ssaPkg *ssa.Package) {
+	for {
+		ri.rebuildFuncParamCalls()
+		before := len(ri.result.ReflectFuncParamCalls)
+		scanPackageInstrs(ssaPkg, func(fun *ssa.Function, inst ssa.Instruction) {
+			callInst, ok := inst.(ssa.CallInstruction)
+			if !ok {
+				return
+			}
+			call := callInst.Common()
+			callSig := call.Signature()
+			if callSig == nil {
+				return
+			}
+			callName := ""
+			if callee := call.StaticCallee(); callee != nil {
+				if obj, ok := ssaFuncOrigin(callee).Object().(*types.Func); ok && obj != nil {
+					callName = reflectFuncName(obj)
+					callName, _ = stripTypeArgs(callName)
+				}
+			} else if call.Method != nil {
+				callName = reflectFuncName(call.Method)
+				callName, _ = stripTypeArgs(callName)
+			}
+			var facts []reflectFuncParamCall
+			if callName != "" {
+				facts = ri.funcParamCallsByFunc[callName]
+			}
+			if len(facts) == 0 {
+				facts = ri.funcParamCallsBySig[reflectSignatureKey(callSig)]
+			}
+			if len(facts) == 0 {
+				return
+			}
+			first := len(call.Args) - callSig.Params().Len()
+			if first < 0 {
+				return
+			}
+			name := declaredFuncName(fun)
+			sigKey := reflectSignatureKey(fun.Signature)
+			if name == "" && sigKey == "" {
+				return
+			}
+			for _, fact := range facts {
+				callbackPos := first + fact.FuncParam
+				if callbackPos < first || callbackPos >= len(call.Args) {
+					continue
+				}
+				param, path := callableParamPath(call.Args[callbackPos])
+				if param == nil || param.Parent() != fun {
+					continue
+				}
+				funcParam := declaredParamIndex(fun, param)
+				if funcParam < 0 {
+					continue
+				}
+				pathKey := encodeFieldPath(path)
+				if fact.Param >= 0 {
+					sourcePos := first + fact.Param
+					if sourcePos < first || sourcePos >= len(call.Args) {
+						continue
+					}
+					source := call.Args[sourcePos]
+					params := ri.paramSources(fun, source)
+					if len(params) > 0 {
+						for _, p := range params {
+							ri.addFuncParamCall(reflectFuncParamCall{
+								Func: name, Sig: sigKey, FuncParam: funcParam, Path: pathKey, ArgPos: fact.ArgPos, Param: p,
+							})
+						}
+						continue
+					}
+					typeRef := typeRefOf(concreteValueType(source))
+					if typeRef == "" {
+						continue
+					}
+					ri.addFuncParamCall(reflectFuncParamCall{
+						Func: name, Sig: sigKey, FuncParam: funcParam, Path: pathKey, ArgPos: fact.ArgPos,
+						Param: -1, TypeRef: typeRef,
+					})
+					continue
+				}
+				ri.addFuncParamCall(reflectFuncParamCall{
+					Func: name, Sig: sigKey, FuncParam: funcParam, Path: pathKey, ArgPos: fact.ArgPos,
+					Param: -1, TypeRef: fact.TypeRef,
+				})
+			}
+		})
+		if len(ri.result.ReflectFuncParamCalls) == before {
+			return
+		}
+	}
+}
+
+// callbackReflectedParams returns the reflected parameter positions of the
+// function value passed as a callback.
+func (ri *reflectInspector) callbackReflectedParams(value ssa.Value, sig *types.Signature) map[int]bool {
+	params := make(map[int]bool)
+	callees := localCallees(value)
+	if len(callees) > 0 {
+		for _, callee := range callees {
+			if positions := ri.localReflectAPIs[callee]; len(positions) > 0 {
+				maps.Copy(params, positions)
+			}
+			if name := declaredFuncName(callee); name != "" {
+				maps.Copy(params, ri.result.ReflectAPIs[name])
+			}
+		}
+		return params
+	}
+	if sig != nil {
+		maps.Copy(params, ri.result.ReflectAPIs[reflectSignatureKey(sig)])
+	}
+	return params
+}
+
+// applyFuncParamCalls links a callback argument's reflected parameter positions
+// to the arguments the called function passes at its invocation sites.
+func (ri *reflectInspector) applyFuncParamCalls(fun *ssa.Function, call *ssa.CallCommon, callName string, reflectParams map[int]bool) {
+	callSig := call.Signature()
+	if callSig == nil {
+		return
+	}
+	var facts []reflectFuncParamCall
+	if callName != "" {
+		facts = ri.funcParamCallsByFunc[callName]
+	}
+	if len(facts) == 0 {
+		facts = ri.funcParamCallsBySig[reflectSignatureKey(callSig)]
+	}
+	if len(facts) == 0 {
+		return
+	}
+	first := len(call.Args) - callSig.Params().Len()
+	if first < 0 {
+		return
+	}
+	for _, fact := range facts {
+		callbackPos := first + fact.FuncParam
+		if callbackPos < first || callbackPos >= len(call.Args) {
+			continue
+		}
+		callbacks := extractCallbackValues(call.Args[callbackPos], decodeFieldPath(fact.Path))
+		for _, callback := range callbacks {
+			reflected := ri.callbackReflectedParamsForValue(callback, fact.ArgPos)
+			if !reflected {
+				continue
+			}
+			ri.applyFuncParamCallSource(fun, call, first, fact, reflectParams)
+			break
+		}
+	}
+}
+
+func (ri *reflectInspector) callbackReflectedParamsForValue(callback ssa.Value, argPos int) bool {
+	callbackSig := funcSignature(callback.Type())
+	if callbackSig == nil {
+		return false
+	}
+	return ri.callbackReflectedParams(callback, callbackSig)[argPos]
+}
+
+func (ri *reflectInspector) applyFuncParamCallSource(fun *ssa.Function, call *ssa.CallCommon, first int, fact reflectFuncParamCall, reflectParams map[int]bool) {
+	if fact.Param >= 0 {
+		sourcePos := first + fact.Param
+		if sourcePos < first || sourcePos >= len(call.Args) {
+			return
+		}
+		param := ri.recordArgReflected(fun, call.Args[sourcePos], make(map[ssa.Value]bool))
+		if param == nil {
+			return
+		}
+		pos := declaredParamIndex(fun, param)
+		if pos < 0 {
+			return
+		}
+		reflectParams[pos] = true
+		if flagDebug {
+			log.Printf("reflect: %s marks param %d reflected via callback argument %d", fun, pos, fact.Param)
+		}
+		return
+	}
+	ri.recordTypeRef(fact.TypeRef)
+}
+
+// extractCallbackValues resolves a callback stored in fields or containers of
+// an argument. Callers usually build those aggregates in SSA as allocations
+// whose elements are separate stores, so the stored function value is only
+// reachable through the container addresses.
+func extractCallbackValues(value ssa.Value, path []callablePathStep) []ssa.Value {
+	if len(path) == 0 {
+		return []ssa.Value{value}
+	}
+	step := path[0]
+	var values []ssa.Value
+	switch step.Kind {
+	case "field":
+		values = extractStructFieldValues(value, step.Field)
+	case "map":
+		values = extractMapValues(value, make(map[ssa.Value]bool))
+	case "slice":
+		values = extractSliceValues(value, make(map[ssa.Value]bool))
+	}
+	if len(values) == 0 {
+		return nil
+	}
+	var out []ssa.Value
+	for _, value := range values {
+		out = append(out, extractCallbackValues(value, path[1:])...)
+	}
+	return out
+}
+
+func extractStructFieldValues(value ssa.Value, field int) []ssa.Value {
+	switch value := value.(type) {
+	case *ssa.UnOp:
+		if value.Op == token.MUL {
+			return extractStructFieldValuesFromAddr(value.X, field)
+		}
+	case *ssa.Alloc:
+		return extractStructFieldValuesFromAddr(value, field)
+	case *ssa.FieldAddr:
+		return extractStructFieldValuesFromAddr(value, field)
+	case *ssa.ChangeType:
+		return extractStructFieldValues(value.X, field)
+	}
+	return nil
+}
+
+func extractStructFieldValuesFromAddr(addr ssa.Value, field int) []ssa.Value {
+	switch addr := addr.(type) {
+	case *ssa.Alloc:
+		if refs := addr.Referrers(); refs != nil {
+			var out []ssa.Value
+			for _, ref := range *refs {
+				fieldAddr, ok := ref.(*ssa.FieldAddr)
+				if !ok || fieldAddr.Field != field {
+					continue
+				}
+				if fieldRefs := fieldAddr.Referrers(); fieldRefs != nil {
+					for _, fieldRef := range *fieldRefs {
+						switch fieldRef := fieldRef.(type) {
+						case *ssa.Store:
+							if fieldRef.Addr == fieldAddr {
+								out = append(out, fieldRef.Val)
+							}
+						case *ssa.UnOp:
+							if fieldRef.Op == token.MUL {
+								out = append(out, fieldRef)
+							}
+						}
+					}
+				}
+			}
+			return out
+		}
+	case *ssa.FieldAddr:
+		return extractStructFieldValuesFromAddr(addr.X, field)
+	}
+	return nil
+}
+
+func extractMapValues(value ssa.Value, seen map[ssa.Value]bool) []ssa.Value {
+	if value == nil || seen[value] {
+		return nil
+	}
+	seen[value] = true
+	switch value := value.(type) {
+	case *ssa.MakeMap:
+		var out []ssa.Value
+		if refs := value.Referrers(); refs != nil {
+			for _, ref := range *refs {
+				if update, ok := ref.(*ssa.MapUpdate); ok && update.Map == value {
+					out = append(out, update.Value)
+				}
+			}
+		}
+		return out
+	case *ssa.UnOp:
+		if value.Op == token.MUL {
+			return extractMapValuesFromAddr(value.X, seen)
+		}
+	case *ssa.Alloc:
+		return extractMapValuesFromAddr(value, seen)
+	case *ssa.ChangeType:
+		return extractMapValues(value.X, seen)
+	}
+	return nil
+}
+
+func extractMapValuesFromAddr(addr ssa.Value, seen map[ssa.Value]bool) []ssa.Value {
+	switch addr := addr.(type) {
+	case *ssa.Alloc:
+		if refs := addr.Referrers(); refs != nil {
+			for _, ref := range *refs {
+				if store, ok := ref.(*ssa.Store); ok && store.Addr == addr {
+					return extractMapValues(store.Val, seen)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func extractSliceValues(value ssa.Value, seen map[ssa.Value]bool) []ssa.Value {
+	if value == nil || seen[value] {
+		return nil
+	}
+	seen[value] = true
+	switch value := value.(type) {
+	case *ssa.Slice:
+		return extractSliceValues(value.X, seen)
+	case *ssa.Alloc:
+		return extractSliceValuesFromAddr(value, seen)
+	case *ssa.MakeSlice:
+		return extractSliceValuesFromAddr(value, seen)
+	case *ssa.UnOp:
+		if value.Op == token.MUL {
+			return extractSliceValuesFromAddr(value.X, seen)
+		}
+	case *ssa.ChangeType:
+		return extractSliceValues(value.X, seen)
+	}
+	return nil
+}
+
+func extractSliceValuesFromAddr(addr ssa.Value, seen map[ssa.Value]bool) []ssa.Value {
+	switch addr := addr.(type) {
+	case *ssa.Alloc:
+		if refs := addr.Referrers(); refs != nil {
+			var out []ssa.Value
+			for _, ref := range *refs {
+				indexAddr, ok := ref.(*ssa.IndexAddr)
+				if !ok || indexAddr.X != addr {
+					continue
+				}
+				if indexRefs := indexAddr.Referrers(); indexRefs != nil {
+					for _, indexRef := range *indexRefs {
+						if store, ok := indexRef.(*ssa.Store); ok && store.Addr == indexAddr {
+							out = append(out, store.Val)
+						}
+					}
+				}
+			}
+			return out
+		}
+	case *ssa.MakeSlice:
+		if refs := addr.Referrers(); refs != nil {
+			var out []ssa.Value
+			for _, ref := range *refs {
+				indexAddr, ok := ref.(*ssa.IndexAddr)
+				if !ok || indexAddr.X != addr {
+					continue
+				}
+				if indexRefs := indexAddr.Referrers(); indexRefs != nil {
+					for _, indexRef := range *indexRefs {
+						if store, ok := indexRef.(*ssa.Store); ok && store.Addr == indexAddr {
+							out = append(out, store.Val)
+						}
+					}
+				}
+			}
+			return out
+		}
+	}
+	return nil
+}
+
+// reflectTypeRef encodes a concrete type for the package cache. Package paths
+// are kept separately from the declaration names because a type object only
+// belongs to one package's type-check.
+type reflectTypeRef struct {
+	Kind string           `json:",omitempty"`
+	Pkg  string           `json:",omitempty"`
+	Name string           `json:",omitempty"`
+	Elem *reflectTypeRef  `json:",omitempty"`
+	Key  *reflectTypeRef  `json:",omitempty"`
+	Args []reflectTypeRef `json:",omitempty"`
+	Len  int64            `json:",omitempty"`
+}
+
+// typeRefOf encodes typ for cross-package func-parameter invocation facts.
+// Unsupported shapes return the empty string so no false type is recorded.
+func typeRefOf(typ types.Type) string {
+	ref, ok := buildTypeRef(typ)
+	if !ok {
+		return ""
+	}
+	data, err := json.Marshal(ref)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+func buildTypeRef(typ types.Type) (reflectTypeRef, bool) {
+	if typ == nil {
+		return reflectTypeRef{}, false
+	}
+	typ = types.Unalias(typ)
+	switch typ := typ.(type) {
+	case *types.Named:
+		if typ.Obj().Pkg() == nil {
+			return reflectTypeRef{}, false
+		}
+		ref := reflectTypeRef{Kind: "named", Pkg: packagePlainPath(typ.Obj().Pkg().Path()), Name: typ.Obj().Name()}
+		for i := range typ.TypeArgs().Len() {
+			arg, ok := buildTypeRef(typ.TypeArgs().At(i))
+			if !ok {
+				return reflectTypeRef{}, false
+			}
+			ref.Args = append(ref.Args, arg)
+		}
+		return ref, true
+	case *types.Pointer:
+		elem, ok := buildTypeRef(typ.Elem())
+		if !ok {
+			return reflectTypeRef{}, false
+		}
+		return reflectTypeRef{Kind: "pointer", Elem: &elem}, true
+	case *types.Slice:
+		elem, ok := buildTypeRef(typ.Elem())
+		if !ok {
+			return reflectTypeRef{}, false
+		}
+		return reflectTypeRef{Kind: "slice", Elem: &elem}, true
+	case *types.Array:
+		elem, ok := buildTypeRef(typ.Elem())
+		if !ok {
+			return reflectTypeRef{}, false
+		}
+		return reflectTypeRef{Kind: "array", Elem: &elem, Len: typ.Len()}, true
+	case *types.Map:
+		key, ok := buildTypeRef(typ.Key())
+		if !ok {
+			return reflectTypeRef{}, false
+		}
+		elem, ok := buildTypeRef(typ.Elem())
+		if !ok {
+			return reflectTypeRef{}, false
+		}
+		return reflectTypeRef{Kind: "map", Key: &key, Elem: &elem}, true
+	case *types.Chan:
+		elem, ok := buildTypeRef(typ.Elem())
+		if !ok {
+			return reflectTypeRef{}, false
+		}
+		kind := "chan"
+		switch typ.Dir() {
+		case types.RecvOnly:
+			kind = "recvchan"
+		case types.SendOnly:
+			kind = "sendchan"
+		}
+		return reflectTypeRef{Kind: kind, Elem: &elem}, true
+	case *types.Basic:
+		return reflectTypeRef{Kind: "basic", Name: typ.Name()}, true
+	case *types.Interface:
+		if typ.NumMethods() == 0 && typ.NumEmbeddeds() == 0 {
+			return reflectTypeRef{Kind: "basic", Name: "any"}, true
+		}
+	}
+	return reflectTypeRef{}, false
+}
+
+func resolveTypeRef(root *types.Package, ref reflectTypeRef) types.Type {
+	switch ref.Kind {
+	case "named":
+		pkg := findPackageByPlainPath(root, ref.Pkg)
+		if pkg == nil {
+			return nil
+		}
+		obj, _ := pkg.Scope().Lookup(ref.Name).(*types.TypeName)
+		if obj == nil {
+			return nil
+		}
+		origin := obj.Type()
+		if len(ref.Args) == 0 {
+			return origin
+		}
+		targs := make([]types.Type, len(ref.Args))
+		for i := range ref.Args {
+			arg := resolveTypeRef(root, ref.Args[i])
+			if arg == nil {
+				return nil
+			}
+			targs[i] = arg
+		}
+		inst, err := types.Instantiate(nil, origin, targs, false)
+		if err != nil {
+			return nil
+		}
+		return inst
+	case "pointer":
+		if ref.Elem == nil {
+			return nil
+		}
+		elem := resolveTypeRef(root, *ref.Elem)
+		if elem == nil {
+			return nil
+		}
+		return types.NewPointer(elem)
+	case "slice":
+		if ref.Elem == nil {
+			return nil
+		}
+		elem := resolveTypeRef(root, *ref.Elem)
+		if elem == nil {
+			return nil
+		}
+		return types.NewSlice(elem)
+	case "array":
+		if ref.Elem == nil {
+			return nil
+		}
+		elem := resolveTypeRef(root, *ref.Elem)
+		if elem == nil {
+			return nil
+		}
+		return types.NewArray(elem, ref.Len)
+	case "map":
+		if ref.Key == nil || ref.Elem == nil {
+			return nil
+		}
+		key := resolveTypeRef(root, *ref.Key)
+		elem := resolveTypeRef(root, *ref.Elem)
+		if key == nil || elem == nil {
+			return nil
+		}
+		return types.NewMap(key, elem)
+	case "chan", "recvchan", "sendchan":
+		if ref.Elem == nil {
+			return nil
+		}
+		elem := resolveTypeRef(root, *ref.Elem)
+		if elem == nil {
+			return nil
+		}
+		dir := types.SendRecv
+		if ref.Kind == "recvchan" {
+			dir = types.RecvOnly
+		} else if ref.Kind == "sendchan" {
+			dir = types.SendOnly
+		}
+		return types.NewChan(dir, elem)
+	case "basic":
+		if obj := types.Universe.Lookup(ref.Name); obj != nil {
+			return obj.Type()
+		}
+		if ref.Name == "any" {
+			return types.NewInterfaceType(nil, nil)
+		}
+	}
+	return nil
+}
+
+// recordTypeRef records a concrete type which another package constructed and
+// passed to a reflecting callback, reconstructing it from the summary.
+func (ri *reflectInspector) recordTypeRef(encoded string) {
+	var ref reflectTypeRef
+	if err := json.Unmarshal([]byte(encoded), &ref); err != nil {
+		return
+	}
+	if typ := resolveTypeRef(ri.pkg, ref); typ != nil {
+		ri.recursivelyRecordUsedForReflect(typ)
+	}
+}
+
+func findPackageByPlainPath(root *types.Package, path string) *types.Package {
+	seen := make(map[*types.Package]bool)
+	var visit func(*types.Package) *types.Package
+	visit = func(pkg *types.Package) *types.Package {
+		if pkg == nil || seen[pkg] {
+			return nil
+		}
+		seen[pkg] = true
+		if packagePlainPath(pkg.Path()) == path {
+			return pkg
+		}
+		for _, imp := range pkg.Imports() {
+			if found := visit(imp); found != nil {
+				return found
+			}
+		}
+		return nil
+	}
+	return visit(root)
+}
+
 // declaredFuncName returns the name the reflection records key a function by, or
 // the empty string for a function literal, which no caller can name.
 func declaredFuncName(fun *ssa.Function) string {
@@ -806,14 +1668,16 @@ func (ri *reflectInspector) applyReflectedParams() {
 		if obj, ok := ssaFuncOrigin(fun).Object().(*types.Func); ok && obj != nil {
 			name, _ = stripTypeArgs(reflectFuncName(obj))
 		}
+		if name == "" {
+			if ri.localReflectAPIs == nil {
+				ri.localReflectAPIs = make(map[*ssa.Function]map[int]bool)
+			}
+			if ri.localReflectAPIs[fun] == nil {
+				ri.localReflectAPIs[fun] = make(map[int]bool)
+			}
+		}
 		for pos := range positions {
 			if name == "" {
-				if ri.localReflectAPIs == nil {
-					ri.localReflectAPIs = make(map[*ssa.Function]map[int]bool)
-				}
-				if ri.localReflectAPIs[fun] == nil {
-					ri.localReflectAPIs[fun] = make(map[int]bool)
-				}
 				ri.localReflectAPIs[fun][pos] = true
 				continue
 			}
@@ -824,6 +1688,9 @@ func (ri *reflectInspector) applyReflectedParams() {
 				ri.result.ReflectAPIs[name] = make(map[int]bool)
 			}
 			ri.result.ReflectAPIs[name][pos] = true
+		}
+		if name == "" {
+			mergeReflectParams(ri.result.ReflectAPIs, reflectSignatureKey(fun.Signature), positions)
 		}
 	}
 }
@@ -1159,6 +2026,7 @@ func (ri *reflectInspector) checkFunction(fun *ssa.Function) {
 						log.Printf("reflect: %s marks param %d reflected via %s argument %T", fun, pos, callName, arg)
 					}
 				}
+				ri.applyFuncParamCalls(fun, call, callName, reflectParams)
 			}
 		}
 	}
@@ -1169,6 +2037,11 @@ func (ri *reflectInspector) checkFunction(fun *ssa.Function) {
 				ri.localReflectAPIs = make(map[*ssa.Function]map[int]bool)
 			}
 			ri.localReflectAPIs[fun] = reflectParams
+			// Function literals have no name to store their reflected
+			// parameters under, so record them by signature as well; a
+			// dynamically called function value with that signature can then
+			// reach the positions, just like a named function's entry.
+			mergeReflectParams(ri.result.ReflectAPIs, reflectSignatureKey(fun.Signature), reflectParams)
 			return
 		}
 		ri.result.ReflectAPIs[funcName] = reflectParams

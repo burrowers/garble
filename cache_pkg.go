@@ -63,6 +63,11 @@ type pkgCache struct {
 	// from one of its parameters, so a caller which reflects on the result
 	// reaches its own argument.
 	ReflectResultParams []reflectResultParam
+	// ReflectFuncParamCalls record the places a function invokes one of its
+	// function-typed parameters. A caller that passes a reflecting callback
+	// can reach the argument the callback receives, even when the function
+	// constructs that argument itself in another package.
+	ReflectFuncParamCalls []reflectFuncParamCall
 
 	// ReflectedObjects is the transitive set used to propagate reflection through
 	// stores and conversions. Only ReflectObjectNames is sent to the linker.
@@ -102,6 +107,24 @@ type reflectResultParam struct {
 	Result int
 }
 
+// reflectFuncParamCall records that a function invokes one of its
+// function-typed parameters. Func is the named function's key and is empty for
+// a function literal, which callers match through Sig, the signature key of
+// the invoked function value. FuncParam and ArgPos are declared parameter
+// positions in the enclosing function and the invoked callback respectively.
+// Param is the declared parameter of the enclosing function passed as the
+// invoked argument, or -1 when the function constructs an argument of the
+// concrete type encoded in TypeRef.
+type reflectFuncParamCall struct {
+	Func      string
+	Sig       string
+	FuncParam int
+	Path      string
+	ArgPos    int
+	Param     int
+	TypeRef   string
+}
+
 func (c *pkgCache) CopyFrom(c2 pkgCache) {
 	maps.Copy(c.PureConstructors, c2.PureConstructors)
 	for name, params := range c2.ReflectAPIs {
@@ -114,6 +137,7 @@ func (c *pkgCache) CopyFrom(c2 pkgCache) {
 	c.ReflectCallEdges = appendUnique(c.ReflectCallEdges, c2.ReflectCallEdges)
 	c.ReflectParamStores = appendUnique(c.ReflectParamStores, c2.ReflectParamStores)
 	c.ReflectResultParams = appendUnique(c.ReflectResultParams, c2.ReflectResultParams)
+	c.ReflectFuncParamCalls = appendUnique(c.ReflectFuncParamCalls, c2.ReflectFuncParamCalls)
 }
 
 // appendUnique appends the entries of src which dst does not hold yet. The

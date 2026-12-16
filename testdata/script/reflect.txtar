@@ -744,6 +744,7 @@ func main() {
 	checkChanTransportAny()
 	checkProducerAny()
 	checkForeignStores()
+	checkCallbacks()
 }
 
 func rangeFuncSequence(yield func(int) bool) {
@@ -1200,6 +1201,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"iter"
 	"reflect"
 	"sync"
 
@@ -1680,11 +1682,123 @@ func checkProducerAny() {
 	reportField("method global param any", methodGlobalParamAny, "MethodGlobalParamAlpha")
 }
 
+// Concrete values that reach reflection only through callbacks. Each row has
+// its own field names, since hashWithStruct gives identical shapes the same
+// hashed field names.
+type callbackGenericRow struct {
+	CallbackGenericAlpha string
+	CallbackGenericBeta  int
+}
+
+type callbackSameSeqRow struct {
+	CallbackSameSeqAlpha string
+	CallbackSameSeqBeta  int
+}
+
+type callbackCrossArgRow struct {
+	CallbackCrossArgAlpha string
+	CallbackCrossArgBeta  int
+}
+
+type callbackCrossNamedRow struct {
+	CallbackCrossNamedAlpha string
+	CallbackCrossNamedBeta  int
+}
+
+type callbackForwardRow struct {
+	CallbackForwardAlpha string
+	CallbackForwardBeta  int
+}
+
+type callbackBoxRow struct {
+	CallbackBoxAlpha string
+	CallbackBoxBeta  int
+}
+
+type callbackFieldRow struct {
+	CallbackFieldAlpha string
+	CallbackFieldBeta  int
+}
+
+type callbackMapRow struct {
+	CallbackMapAlpha string
+	CallbackMapBeta  int
+}
+
+type callbackSliceRow struct {
+	CallbackSliceAlpha string
+	CallbackSliceBeta  int
+}
+
+func localCallbackSeq() iter.Seq[any] {
+	return func(yield func(any) bool) {
+		yield(callbackSameSeqRow{CallbackSameSeqAlpha: "same-seq", CallbackSameSeqBeta: 2})
+	}
+}
+
+func handleCrossNamedCallback(v any) {
+	reportCallbackField("callback cross named", v, "CallbackCrossNamedAlpha")
+}
+
+func reportCallbackField(label string, value any, name string) {
+	out, err := json.Marshal(value)
+	rv := reflect.ValueOf(value)
+	if rv.Kind() == reflect.Pointer {
+		rv = rv.Elem()
+	}
+	field := rv.FieldByName(name)
+	fmt.Printf("%s: %s %v %v %q\n", label, out, err, field.IsValid(), field.String())
+}
+
+func checkCallbacks() {
+	importedpkg.RunCallbackClosures()
+
+	importedpkg.InvokeGenericCallback[any](callbackGenericRow{CallbackGenericAlpha: "generic", CallbackGenericBeta: 1}, func(v any) {
+		reportCallbackField("callback generic", v, "CallbackGenericAlpha")
+	})
+	for v := range localCallbackSeq() {
+		reportCallbackField("callback same seq", v, "CallbackSameSeqAlpha")
+	}
+	importedpkg.InvokeCallback(callbackCrossArgRow{CallbackCrossArgAlpha: "closure", CallbackCrossArgBeta: 3}, func(v any) {
+		reportCallbackField("callback cross closure", v, "CallbackCrossArgAlpha")
+	})
+	importedpkg.InvokeCallback(callbackCrossNamedRow{CallbackCrossNamedAlpha: "named", CallbackCrossNamedBeta: 4}, handleCrossNamedCallback)
+	importedpkg.InvokeLocalCallback(func(v any) {
+		reportCallbackField("callback cross local", v, "CallbackLocalAlpha")
+	})
+	for v := range importedpkg.CallbackSeqLocal() {
+		reportCallbackField("callback cross seq", v, "CallbackSeqAlpha")
+	}
+	importedpkg.ForwardCallback(func(v any) {
+		reportCallbackField("callback forward", v, "CallbackForwardAlpha")
+	})
+	importedpkg.InvokeBoxCallback(func(v any) {
+		reportCallbackField("callback box", v, "CallbackBoxOmega")
+	})
+	importedpkg.InvokeFieldCallback(importedpkg.CallbackFieldHolder{
+		Fn: func(v any) {
+			reportCallbackField("callback field", v, "CallbackFieldAlpha")
+		},
+	})
+	importedpkg.InvokeMapCallback(map[string]func(any){
+		"row": func(v any) {
+			reportCallbackField("callback map", v, "CallbackMapAlpha")
+		},
+	})
+	importedpkg.InvokeSliceCallback([]func(any){
+		func(v any) {
+			reportCallbackField("callback slice", v, "CallbackSliceAlpha")
+		},
+	})
+}
+
 -- importedpkg/imported.go --
 package importedpkg
 
 import (
+	"encoding/json"
 	"fmt"
+	"iter"
 	"reflect"
 
 	"test/main/importedpkg/indirect"
@@ -1817,6 +1931,132 @@ type PanicOwnType struct {
 func PanicWithOwnType() {
 	panic(PanicOwnType{DepPanicAlpha: "dep"})
 }
+
+// Callback helpers for values which are reflected by a caller-supplied
+// function. The same-package closure routes stay here, where no named
+// func(any) callback masks their reflected parameter positions.
+type callbackSameClosureRow struct {
+	CallbackSameClosureAlpha string
+	CallbackSameClosureBeta  int
+}
+
+func invokeCallbackClosure(fn func(any)) {
+	fn(callbackSameClosureRow{CallbackSameClosureAlpha: "same", CallbackSameClosureBeta: 1})
+}
+
+type callbackDeferRow struct {
+	CallbackDeferAlpha string
+	CallbackDeferBeta  int
+}
+
+func invokeCallbackDefer(fn func(any)) {
+	defer fn(callbackDeferRow{CallbackDeferAlpha: "defer", CallbackDeferBeta: 2})
+}
+
+func reportCallback(label string, value any, name string) {
+	out, err := json.Marshal(value)
+	rv := reflect.ValueOf(value)
+	if rv.Kind() == reflect.Pointer {
+		rv = rv.Elem()
+	}
+	field := rv.FieldByName(name)
+	fmt.Printf("%s: %s %v %v %q\n", label, out, err, field.IsValid(), field.String())
+}
+
+func RunCallbackClosures() {
+	invokeCallbackClosure(func(v any) {
+		reportCallback("callback same closure", v, "CallbackSameClosureAlpha")
+	})
+	invokeCallbackDefer(func(v any) {
+		reportCallback("callback defer", v, "CallbackDeferAlpha")
+	})
+}
+
+func InvokeCallback(v any, fn func(any)) {
+	fn(v)
+}
+
+func InvokeGenericCallback[T any](v T, fn func(T)) {
+	fn(v)
+}
+
+type callbackLocalRow struct {
+	CallbackLocalAlpha string
+	CallbackLocalBeta  int
+}
+
+func InvokeLocalCallback(fn func(any)) {
+	fn(callbackLocalRow{CallbackLocalAlpha: "local", CallbackLocalBeta: 3})
+}
+
+type callbackForwardRow struct {
+	CallbackForwardAlpha string
+	CallbackForwardBeta  int
+}
+
+func ForwardCallback(fn func(any)) {
+	InvokeCallback(callbackForwardRow{CallbackForwardAlpha: "forward", CallbackForwardBeta: 5}, fn)
+}
+
+type callbackBoxRow struct {
+	CallbackBoxAlpha string
+	CallbackBoxBeta  int
+}
+
+type callbackBox[T any] struct {
+	Item             T
+	CallbackBoxOmega string
+}
+
+func InvokeBoxCallback(fn func(any)) {
+	fn(callbackBox[callbackBoxRow]{
+		Item:             callbackBoxRow{CallbackBoxAlpha: "box", CallbackBoxBeta: 6},
+		CallbackBoxOmega: "omega",
+	})
+}
+
+type CallbackFieldRow struct {
+	CallbackFieldAlpha string
+	CallbackFieldBeta  int
+}
+
+type CallbackFieldHolder struct {
+	Fn func(any)
+}
+
+func InvokeFieldCallback(h CallbackFieldHolder) {
+	h.Fn(CallbackFieldRow{CallbackFieldAlpha: "field", CallbackFieldBeta: 7})
+}
+
+type callbackMapRow struct {
+	CallbackMapAlpha string
+	CallbackMapBeta  int
+}
+
+func InvokeMapCallback(m map[string]func(any)) {
+	m["row"](callbackMapRow{CallbackMapAlpha: "map", CallbackMapBeta: 8})
+}
+
+type callbackSliceRow struct {
+	CallbackSliceAlpha string
+	CallbackSliceBeta  int
+}
+
+func InvokeSliceCallback(fs []func(any)) {
+	fs[0](callbackSliceRow{CallbackSliceAlpha: "slice", CallbackSliceBeta: 9})
+}
+
+type callbackSeqRow struct {
+	CallbackSeqAlpha string
+	CallbackSeqBeta  int
+}
+
+func CallbackSeqLocal() iter.Seq[any] {
+	return func(yield func(any) bool) {
+		yield(callbackSeqRow{CallbackSeqAlpha: "seq", CallbackSeqBeta: 4})
+	}
+}
+
 -- importedpkg2/imported2.go --
 package importedpkg2
 
@@ -1832,6 +2072,7 @@ type FieldByNameWrapper[T any] struct {
 	Value   T
 	Present bool
 }
+
 -- importedpkg/indirect/indirect.go --
 package indirect
 
@@ -1850,6 +2091,7 @@ type IndirectNamedWithoutReflect struct {
 
 	DuplicateFieldName int
 }
+
 -- methods/main.go --
 package main
 
@@ -1876,6 +2118,7 @@ func main() {
 	}
 	fmt.Println(m.Func.Call([]reflect.Value{reflect.ValueOf(T{})})[0].String())
 }
+
 -- methodlookup/lookup.go --
 package methodlookup
 
@@ -2067,6 +2310,7 @@ func checkReflectedRecover() {
 	recoverInterfacePanic()
 	recoverDependencyPanic()
 }
+
 -- ormapi/ormapi.go --
 package ormapi
 
@@ -2088,6 +2332,7 @@ type Inspector interface {
 type Merger interface{ Merge(any, any) }
 
 func Inspect(i Inspector, a, unusedA, unusedB, b any) { i.First(a, unusedA); i.Second(unusedB, b) }
+
 -- migrate/migrate.go --
 package migrate
 
@@ -2138,6 +2383,7 @@ func parseModels(models ...any) error {
 }
 
 func reorder(models []any) []any { return models }
+
 -- migrateother/migrate.go --
 package migrateother
 
@@ -2151,6 +2397,7 @@ type Inspector struct{}
 func (Inspector) Merge(a, b any) { _ = reflect.TypeOf(b) }
 
 var _ ormapi.Merger = Inspector{}
+
 -- migratefirst/migrate.go --
 package migratefirst
 
@@ -2164,6 +2411,7 @@ type Inspector struct{}
 func (Inspector) Merge(a, b any) { _ = reflect.TypeOf(a) }
 
 var _ ormapi.Merger = Inspector{}
+
 -- recursive_generic.go --
 package main
 
@@ -2176,6 +2424,7 @@ func (RecursiveGenericReflect[T]) RecurField[E any](fn func(*T) *E) *RecursiveGe
 }
 
 type RecursiveGenericArg struct{ RecursiveGenericArgName string }
+
 -- foreignstore/foreign.go --
 package foreignstore
 
@@ -2399,6 +2648,19 @@ foreign store map: type=foreignMapPayload field=ForeignEpsilon ok=true
 foreign store pass: type=foreignPassPayload field=ForeignIota ok=true
 foreign store wrap: type=foreignWrapPayload field=ForeignWrapAlpha ok=true
 foreign store holder: type=foreignHolderPayload field=ForeignHolderAlpha ok=true
+callback same closure: {"CallbackSameClosureAlpha":"same","CallbackSameClosureBeta":1} <nil> true "same"
+callback defer: {"CallbackDeferAlpha":"defer","CallbackDeferBeta":2} <nil> true "defer"
+callback generic: {"CallbackGenericAlpha":"generic","CallbackGenericBeta":1} <nil> true "generic"
+callback same seq: {"CallbackSameSeqAlpha":"same-seq","CallbackSameSeqBeta":2} <nil> true "same-seq"
+callback cross closure: {"CallbackCrossArgAlpha":"closure","CallbackCrossArgBeta":3} <nil> true "closure"
+callback cross named: {"CallbackCrossNamedAlpha":"named","CallbackCrossNamedBeta":4} <nil> true "named"
+callback cross local: {"CallbackLocalAlpha":"local","CallbackLocalBeta":3} <nil> true "local"
+callback cross seq: {"CallbackSeqAlpha":"seq","CallbackSeqBeta":4} <nil> true "seq"
+callback forward: {"CallbackForwardAlpha":"forward","CallbackForwardBeta":5} <nil> true "forward"
+callback box: {"Item":{"CallbackBoxAlpha":"box","CallbackBoxBeta":6},"CallbackBoxOmega":"omega"} <nil> true "omega"
+callback field: {"CallbackFieldAlpha":"field","CallbackFieldBeta":7} <nil> true "field"
+callback map: {"CallbackMapAlpha":"map","CallbackMapBeta":8} <nil> true "map"
+callback slice: {"CallbackSliceAlpha":"slice","CallbackSliceBeta":9} <nil> true "slice"
 range defer 2
 range defer 1
 range defer 0
