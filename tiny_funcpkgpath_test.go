@@ -4,7 +4,6 @@
 package main
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -31,16 +30,12 @@ func funcpkgpath(f funcInfo) string {
 
 func TestTinyFuncPkgPathSource(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "symtab.go")
-	if err := os.WriteFile(path, []byte("package runtime\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestFile(t, path, []byte("package runtime\n"), 0600)
 	if _, err := tinyFuncPkgPathSource(path); err == nil {
 		t.Fatal("unrecognized symtab source accepted")
 	}
 
-	if err := os.WriteFile(path, []byte(funcPkgPathSource), 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestFile(t, path, []byte(funcPkgPathSource), 0600)
 	src, err := tinyFuncPkgPathSource(path)
 	if err != nil {
 		t.Fatal(err)
@@ -70,9 +65,7 @@ func funcpkgpath(f funcInfo) string {goCover_909ca0096d51__12[5] = 1;
 	return name[:i]
 }
 `
-	if err := os.WriteFile(path, []byte(coveredSource), 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestFile(t, path, []byte(coveredSource), 0600)
 	src, err = tinyFuncPkgPathSource(path)
 	if err != nil {
 		t.Fatalf("covered source rejected: %v", err)

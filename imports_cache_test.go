@@ -73,21 +73,13 @@ func TestSnapshotImportsCache(t *testing.T) {
 		{"valid absent archive", entry(key, output, 4), "archive_open_error="},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := os.WriteFile(index, []byte(tc.content), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			writeTestFile(t, index, []byte(tc.content), 0o644)
 			check(tc.want)
 		})
 	}
-	if err := os.WriteFile(archive, []byte("abc"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(index, []byte(entry(key, output, 4)), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeTestFile(t, archive, []byte("abc"), 0o644)
+	writeTestFile(t, index, []byte(entry(key, output, 4)), 0o644)
 	check("size_match=false")
-	if err := os.WriteFile(archive, []byte("abcd"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeTestFile(t, archive, []byte("abcd"), 0o644)
 	check("size_match=true")
 }

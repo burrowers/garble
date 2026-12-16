@@ -61,9 +61,7 @@ var goCover_1 [4]uint32
 			t.Cleanup(func() { sharedTempDir = oldTemp })
 			original := `{"MetaVar":"goCover_M","PkgIdVar":"goCover_P","CounterPrefix":"goCover_","CounterMode":"atomic","MetaLen":1,"UnknownSetting":[1,2]}`
 			path := filepath.Join(dir, "original.json")
-			if err := os.WriteFile(path, []byte(original), 0600); err != nil {
-				t.Fatal(err)
-			}
+			writeTestFile(t, path, []byte(original), 0600)
 			flags, err := tf.transformCoverageConfig([]string{"-coveragecfg", path})
 			if err != nil {
 				t.Fatal(err)
@@ -141,9 +139,7 @@ const private = Exported + 1
 	asmPath := filepath.Join(dir, hashWithPackage(tf.curPkg, "asm.s")+".s")
 	headerPath := filepath.Join(dir, "garbled_constants.h")
 	for path, data := range map[string]string{asmPath: "#include \"garbled_constants.h\"\nMOVQ $const_Exported, AX\n", headerPath: "#define HEADER_CONST const_Exported\n"} {
-		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-			t.Fatal(err)
-		}
+		writeTestFile(t, path, []byte(data), 0600)
 	}
 	if _, err := tf.transformAsm([]string{"asm.s"}); err != nil {
 		t.Fatal(err)

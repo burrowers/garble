@@ -13,9 +13,7 @@ func TestParseOverlayPaths(t *testing.T) {
 	backing := filepath.Join(dir, "backing.go")
 	other := filepath.Join(dir, "other.go")
 	for path, name := range map[string]string{backing: "Backing", other: "Other"} {
-		if err := os.WriteFile(path, []byte("package p; func "+name+"() {}"), 0600); err != nil {
-			t.Fatal(err)
-		}
+		writeTestFile(t, path, []byte("package p; func "+name+"() {}"), 0600)
 	}
 	// The backing file is itself replaced when named as a source file.
 	// cmd/go applies just one replacement for each input.
@@ -42,5 +40,13 @@ func TestParseOverlayPaths(t *testing.T) {
 		if fn.Name.Name != tc.wantName || pos.Filename != tc.wantFile {
 			t.Errorf("%s: got %s in %s, want %s in %s", tc.path, fn.Name.Name, pos.Filename, tc.wantName, tc.wantFile)
 		}
+	}
+}
+
+// writeTestFile writes data to path, failing the test on error.
+func writeTestFile(t *testing.T, path string, data []byte, perm os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, data, perm); err != nil {
+		t.Fatal(err)
 	}
 }
