@@ -20,6 +20,14 @@ grep 'goto _s2a_l10' $WORK/debug/garbled/test/main/GARBLE_controlflow.go
 # original file must contains empty function
 grep '\_\(\)' $WORK/debug/garbled/test/main/garble_main.go
 
+# Compiler directives on a flattened function move to its generated
+# declaration with the body, or they no longer apply to the function they
+# describe. The blanked stub must not keep them.
+grep '^//go:noinline$' $WORK/debug/garbled/test/main/GARBLE_controlflow.go
+grep '^//go:uintptrescapes$' $WORK/debug/garbled/test/main/GARBLE_controlflow.go
+! grep '//go:noinline' $WORK/debug/garbled/test/main/garble_main.go
+! grep '//go:uintptrescapes' $WORK/debug/garbled/test/main/garble_main.go
+
 # obfuscated file must contains interface for unexported interface emulation
 # Both methods use global method hashes for this fixture's fixed seed.
 grep 'LvNmTg\(\) string' $WORK/debug/garbled/test/main/GARBLE_controlflow.go
@@ -176,12 +184,20 @@ func ModifyValue() {
 	println("Value of a:", a)
 
 	var up unsafe.Pointer = unsafe.Pointer(p)
+	keepUintptr(uintptr(up))
 
 	var p2 *int = (*int)(up)
 
 	*p2 = 100
 
 	println("New value of a:", a)
+}
+
+//go:noinline
+//go:uintptrescapes
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0
+func keepUintptr(p uintptr) {
+	runtime.KeepAlive(p)
 }
 
 //garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
