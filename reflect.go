@@ -1695,6 +1695,12 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 		// A map lookup returns the map's element type, so the concrete value
 		// behind an interface element is only reachable through the map.
 		return ri.recordArgReflected(fun, val.X, visited)
+	case *ssa.TypeAssert:
+		// An assertion names its result type, which is concrete for a
+		// concrete assertion but only the asserted interface for an interface
+		// assertion. The dynamic value behind that interface is what
+		// reflection reads back, so follow the operand to its producer.
+		return ri.recordArgReflected(fun, val.X, visited)
 	case *ssa.MakeMap:
 		ri.recursivelyRecordUsedForReflect(val.Type())
 		// The entries of a map are written by MapUpdate, which a reflected
@@ -1751,6 +1757,33 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 		if tuple, ok := val.Tuple.(*ssa.Call); ok {
 			ri.recordArgReflected(fun, tuple, visited)
 			ri.recordReturnedParam(fun, &tuple.Call, val.Index, visited)
+		}
+		// A comma-ok map lookup, a comma-ok channel receive and a comma-ok
+		// interface assertion return a tuple as well, and the selected value
+		// is only reachable through the instruction which produced it.
+		switch tuple := val.Tuple.(type) {
+		case *ssa.Lookup:
+			return ri.recordArgReflected(fun, tuple, visited)
+		case *ssa.UnOp:
+			return ri.recordArgReflected(fun, tuple, visited)
+		case *ssa.TypeAssert:
+			return ri.recordArgReflected(fun, tuple, visited)
+		case *ssa.Select:
+			// A select returns the chosen case's index, whether a receive
+			// succeeded, and then one value per receive case in the order of
+			// the states. A send case carries no value, so the n-th received
+			// value belongs to the n-th receive case's channel.
+			if index := val.Index - 2; index >= 0 {
+				for _, state := range tuple.States {
+					if state.Dir != types.RecvOnly {
+						continue
+					}
+					if index == 0 {
+						return ri.recordArgReflected(fun, state.Chan, visited)
+					}
+					index--
+				}
+			}
 		}
 		// The values of a range over a map arrive as an Extract of the
 		// iterator's Next instruction, which names no map of its own, so
