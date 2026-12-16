@@ -34,9 +34,7 @@ func TestMappedReflectHeaderWriteBarrier(t *testing.T) {
 	write := func(name, data string) string {
 		t.Helper()
 		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-			t.Fatal(err)
-		}
+		writeTestFile(t, path, []byte(data), 0600)
 		return path
 	}
 	compile := func(mapping, symbols string, args ...string) string {

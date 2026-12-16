@@ -83,9 +83,7 @@ func compilerMethodNames(t *testing.T, info *types.Info) map[string]string {
 
 func TestReflectMethodsPatchRejectsChangedSource(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "type.go")
-	if err := os.WriteFile(path, []byte("package reflect"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestFile(t, path, []byte("package reflect"), 0600)
 	if _, err := reflectMethodsPatch(path, "type.go"); err == nil {
 		t.Fatal("unrecognized reflection source accepted")
 	}
@@ -133,9 +131,7 @@ func (t *abiType) MethodByName(name string) (Method, bool) {
 }
 `
 	path := filepath.Join(t.TempDir(), "type.cover.go")
-	if err := os.WriteFile(path, []byte(src), 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestFile(t, path, []byte(src), 0600)
 	got, err := reflectMethodsPatch(path, "type.go")
 	if err != nil {
 		t.Fatalf("covered source rejected: %v", err)
