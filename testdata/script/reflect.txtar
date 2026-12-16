@@ -741,6 +741,7 @@ func main() {
 	checkAnyTable()
 	checkCrossPackageAny()
 	checkMapAndChanAny()
+	checkCommaOkAny()
 	checkChanTransportAny()
 	checkProducerAny()
 	checkForeignStores()
@@ -1766,6 +1767,225 @@ func checkClosureCaptureAny() {
 	captureExplicitAny(&closureCaptureExplicitRow{ClosureCaptureExplicitAlpha: "h"})
 }
 
+// A comma-ok map lookup, a comma-ok channel receive, a select receive and a
+// range over a channel all deliver their value as the selected result of a
+// tuple, and an interface type assertion keeps only the interface's static
+// type, so the concrete type behind either is not visible at the reflecting
+// call. Each route has its own row shape, because identical struct types hash
+// their field names identically.
+type mapCommaRow struct {
+	MapCommaAlpha string
+	MapCommaBeta  int
+}
+
+type mapCommaGlobalRow struct {
+	MapCommaGlobalAlpha string
+	MapCommaGlobalBeta  int
+}
+
+type mapCommaFieldRow struct {
+	MapCommaFieldAlpha string
+	MapCommaFieldBeta  int
+}
+
+type mapCommaParamRow struct {
+	MapCommaParamAlpha string
+	MapCommaParamBeta  int
+}
+
+type chanCommaRow struct {
+	ChanCommaAlpha string
+	ChanCommaBeta  int
+}
+
+type chanCommaParamRow struct {
+	ChanCommaParamAlpha string
+	ChanCommaParamBeta  int
+}
+
+type chanCommaFieldRow struct {
+	ChanCommaFieldAlpha string
+	ChanCommaFieldBeta  int
+}
+
+type selectAnyRow struct {
+	SelectAnyAlpha string
+	SelectAnyBeta  int
+}
+
+type selectCommaAnyRow struct {
+	SelectCommaAnyAlpha string
+	SelectCommaAnyBeta  int
+}
+
+type selectSendRecvRow struct {
+	SelectSendRecvAlpha string
+	SelectSendRecvBeta  int
+}
+
+type rangeChanRow struct {
+	RangeChanAlpha string
+	RangeChanBeta  int
+}
+
+type assertPlainRow struct {
+	AssertPlainAlpha string
+	AssertPlainBeta  int
+}
+
+func (assertPlainRow) CommaMarker() {}
+
+type assertCommaRow struct {
+	AssertCommaAlpha string
+	AssertCommaBeta  int
+}
+
+func (assertCommaRow) CommaMarker() {}
+
+type assertSwitchRow struct {
+	AssertSwitchAlpha string
+	AssertSwitchBeta  int
+}
+
+func (assertSwitchRow) CommaMarker() {}
+
+type assertConcreteRow struct {
+	AssertConcreteAlpha string
+	AssertConcreteBeta  int
+}
+
+type assertConcreteCommaRow struct {
+	AssertConcreteCommaAlpha string
+	AssertConcreteCommaBeta  int
+}
+
+type mapCommaHolder struct{ m map[string]any }
+type chanCommaHolder struct{ ch chan any }
+
+var globalMapComma = map[string]any{}
+
+func fillGlobalMapComma() {
+	globalMapComma["row"] = &mapCommaGlobalRow{MapCommaGlobalAlpha: "a", MapCommaGlobalBeta: 1}
+}
+
+func reportCommaField(label string, value any, ok bool, name string) {
+	out, err := json.Marshal(value)
+	field := reflect.ValueOf(value).Elem().FieldByName(name)
+	fmt.Printf("%s: ok=%v %s %v %v %q\n", label, ok, out, err, field.IsValid(), field.String())
+}
+
+func mapCommaParam(m map[string]any) {
+	value, ok := m["row"]
+	reportCommaField("map comma param any", value, ok, "MapCommaParamAlpha")
+}
+
+func chanCommaParam(c chan any) {
+	value, ok := <-c
+	reportCommaField("chan comma param any", value, ok, "ChanCommaParamAlpha")
+}
+
+func assertPlainAny(a any) {
+	value := a.(interface{ CommaMarker() })
+	reportField("assert plain any", value, "AssertPlainAlpha")
+}
+
+func assertCommaAny(a any) {
+	value, ok := a.(interface{ CommaMarker() })
+	reportCommaField("assert comma any", value, ok, "AssertCommaAlpha")
+}
+
+func assertSwitchAny(a any) {
+	switch value := a.(type) {
+	case interface{ CommaMarker() }:
+		reportField("assert switch any", value, "AssertSwitchAlpha")
+	default:
+		fmt.Println("assert switch any: unexpected type")
+	}
+}
+
+func assertConcreteAny(a any) {
+	value := a.(*assertConcreteRow)
+	reportField("assert concrete any", value, "AssertConcreteAlpha")
+}
+
+func assertConcreteCommaAny(a any) {
+	value, ok := a.(*assertConcreteCommaRow)
+	reportCommaField("assert concrete comma any", value, ok, "AssertConcreteCommaAlpha")
+}
+
+func checkCommaOkAny() {
+	local := map[string]any{"row": &mapCommaRow{MapCommaAlpha: "a", MapCommaBeta: 1}}
+	value, ok := local["row"]
+	reportCommaField("map comma any", value, ok, "MapCommaAlpha")
+
+	fillGlobalMapComma()
+	value, ok = globalMapComma["row"]
+	reportCommaField("map comma global any", value, ok, "MapCommaGlobalAlpha")
+
+	holder := &mapCommaHolder{m: map[string]any{"row": &mapCommaFieldRow{MapCommaFieldAlpha: "a", MapCommaFieldBeta: 1}}}
+	value, ok = holder.m["row"]
+	reportCommaField("map comma field any", value, ok, "MapCommaFieldAlpha")
+
+	mapCommaParam(map[string]any{"row": &mapCommaParamRow{MapCommaParamAlpha: "a", MapCommaParamBeta: 1}})
+
+	localChan := make(chan any, 1)
+	localChan <- &chanCommaRow{ChanCommaAlpha: "a", ChanCommaBeta: 1}
+	value, ok = <-localChan
+	reportCommaField("chan comma any", value, ok, "ChanCommaAlpha")
+
+	paramChan := make(chan any, 1)
+	paramChan <- &chanCommaParamRow{ChanCommaParamAlpha: "a", ChanCommaParamBeta: 1}
+	chanCommaParam(paramChan)
+
+	chanHolder := &chanCommaHolder{ch: make(chan any, 1)}
+	chanHolder.ch <- &chanCommaFieldRow{ChanCommaFieldAlpha: "a", ChanCommaFieldBeta: 1}
+	value, ok = <-chanHolder.ch
+	reportCommaField("chan comma field any", value, ok, "ChanCommaFieldAlpha")
+
+	other := make(chan any, 1)
+	selectChan := make(chan any, 1)
+	selectChan <- &selectAnyRow{SelectAnyAlpha: "a", SelectAnyBeta: 1}
+	select {
+	case value = <-selectChan:
+		reportField("select receive any", value, "SelectAnyAlpha")
+	case <-other:
+		fmt.Println("select receive any: unexpected other case")
+	}
+
+	selectCommaChan := make(chan any, 1)
+	selectCommaChan <- &selectCommaAnyRow{SelectCommaAnyAlpha: "a", SelectCommaAnyBeta: 1}
+	select {
+	case value, ok = <-selectCommaChan:
+		reportCommaField("select comma any", value, ok, "SelectCommaAnyAlpha")
+	case <-other:
+		fmt.Println("select comma any: unexpected other case")
+	}
+
+	// The send case is never ready, so the receive case delivers the value.
+	sendRecv := make(chan any)
+	selectSendRecvChan := make(chan any, 1)
+	selectSendRecvChan <- &selectSendRecvRow{SelectSendRecvAlpha: "a", SelectSendRecvBeta: 1}
+	select {
+	case sendRecv <- &selectAnyRow{}:
+		fmt.Println("select send/receive any: unexpected send case")
+	case value = <-selectSendRecvChan:
+		reportField("select send/receive any", value, "SelectSendRecvAlpha")
+	}
+
+	rangeChan := make(chan any, 1)
+	rangeChan <- &rangeChanRow{RangeChanAlpha: "a", RangeChanBeta: 1}
+	close(rangeChan)
+	for value := range rangeChan {
+		reportField("range chan any", value, "RangeChanAlpha")
+	}
+
+	assertPlainAny(&assertPlainRow{AssertPlainAlpha: "a", AssertPlainBeta: 1})
+	assertCommaAny(&assertCommaRow{AssertCommaAlpha: "a", AssertCommaBeta: 1})
+	assertSwitchAny(&assertSwitchRow{AssertSwitchAlpha: "a", AssertSwitchBeta: 1})
+	assertConcreteAny(&assertConcreteRow{AssertConcreteAlpha: "a", AssertConcreteBeta: 1})
+	assertConcreteCommaAny(&assertConcreteCommaRow{AssertConcreteCommaAlpha: "a", AssertConcreteCommaBeta: 1})
+}
+
 -- importedpkg/imported.go --
 package importedpkg
 
@@ -2451,6 +2671,22 @@ any table pointer: {"Alpha":"a","Beta":1} <nil>
 cross-package any: {"CrossAlpha":"a","CrossBeta":1} <nil> true "a"
 map any: {"MapAnyAlpha":"a","MapAnyBeta":1} <nil> true "a"
 chan any: {"ChanAnyAlpha":"a","ChanAnyBeta":1} <nil> true "a"
+map comma any: ok=true {"MapCommaAlpha":"a","MapCommaBeta":1} <nil> true "a"
+map comma global any: ok=true {"MapCommaGlobalAlpha":"a","MapCommaGlobalBeta":1} <nil> true "a"
+map comma field any: ok=true {"MapCommaFieldAlpha":"a","MapCommaFieldBeta":1} <nil> true "a"
+map comma param any: ok=true {"MapCommaParamAlpha":"a","MapCommaParamBeta":1} <nil> true "a"
+chan comma any: ok=true {"ChanCommaAlpha":"a","ChanCommaBeta":1} <nil> true "a"
+chan comma param any: ok=true {"ChanCommaParamAlpha":"a","ChanCommaParamBeta":1} <nil> true "a"
+chan comma field any: ok=true {"ChanCommaFieldAlpha":"a","ChanCommaFieldBeta":1} <nil> true "a"
+select receive any: {"SelectAnyAlpha":"a","SelectAnyBeta":1} <nil> true "a"
+select comma any: ok=true {"SelectCommaAnyAlpha":"a","SelectCommaAnyBeta":1} <nil> true "a"
+select send/receive any: {"SelectSendRecvAlpha":"a","SelectSendRecvBeta":1} <nil> true "a"
+range chan any: {"RangeChanAlpha":"a","RangeChanBeta":1} <nil> true "a"
+assert plain any: {"AssertPlainAlpha":"a","AssertPlainBeta":1} <nil> true "a"
+assert comma any: ok=true {"AssertCommaAlpha":"a","AssertCommaBeta":1} <nil> true "a"
+assert switch any: {"AssertSwitchAlpha":"a","AssertSwitchBeta":1} <nil> true "a"
+assert concrete any: {"AssertConcreteAlpha":"a","AssertConcreteBeta":1} <nil> true "a"
+assert concrete comma any: ok=true {"AssertConcreteCommaAlpha":"a","AssertConcreteCommaBeta":1} <nil> true "a"
 chan param any: {"ChanParamAlpha":"a","ChanParamBeta":1} <nil> true "a"
 chan closure any: {"ChanClosureAlpha":"a","ChanClosureBeta":1} <nil> true "a"
 chan field any: {"ChanFieldAlpha":"a","ChanFieldBeta":1} <nil> true "a"
