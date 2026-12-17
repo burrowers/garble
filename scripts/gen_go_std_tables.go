@@ -431,12 +431,7 @@ func runtimeSymbolsInToolFile(path string) []string {
 
 func allocationHelperName(name string) bool {
 	for _, prefix := range []string{"mallocgcSmallNoScanSC", "mallocgcSmallScanNoHeaderSC", "mallocgcTinySC"} {
-		if suffix, ok := strings.CutPrefix(name, prefix); ok && suffix != "" {
-			for _, digit := range suffix {
-				if digit < '0' || digit > '9' {
-					return false
-				}
-			}
+		if suffix, ok := strings.CutPrefix(name, prefix); ok && suffix != "" && strings.Trim(suffix, "0123456789") == "" {
 			return true
 		}
 	}
