@@ -33,10 +33,12 @@ func makeMapIteratorPolyfill(tc *TypeConverter, mapType *types.Map) (ast.Expr, t
 			}
 			i := 0
 			return func() (ok bool, k <key type>, r <value type>) {
-				if i < len(keys) {
+				for i < len(keys) {
 					k = keys[i]
-					ok, r = true, m[k]
 					i++
+					if r, ok = m[k]; ok {
+						return
+					}
 				}
 				return
 			}
@@ -79,16 +81,20 @@ func makeMapIteratorPolyfill(tc *TypeConverter, mapType *types.Map) (ast.Expr, t
 					}},
 				},
 				Body: ah.BlockStmt(
-					&ast.IfStmt{
+					&ast.ForStmt{
 						Cond: ah.BinaryExpr(ast.NewIdent("i"), token.LSS, ah.CallExprByName("len", ast.NewIdent("keys"))),
 						Body: ah.BlockStmt(
 							ah.AssignStmt(ast.NewIdent("k"), ah.IndexExpr("keys", ast.NewIdent("i"))),
-							&ast.AssignStmt{
-								Lhs: []ast.Expr{ast.NewIdent("ok"), ast.NewIdent("r")},
-								Tok: token.ASSIGN,
-								Rhs: []ast.Expr{ast.NewIdent("true"), ah.IndexExpr("m", ast.NewIdent("k"))},
-							},
 							&ast.IncDecStmt{X: ast.NewIdent("i"), Tok: token.INC},
+							&ast.IfStmt{
+								Init: &ast.AssignStmt{
+									Lhs: []ast.Expr{ast.NewIdent("r"), ast.NewIdent("ok")},
+									Tok: token.ASSIGN,
+									Rhs: []ast.Expr{ah.IndexExpr("m", ast.NewIdent("k"))},
+								},
+								Cond: ast.NewIdent("ok"),
+								Body: ah.BlockStmt(ah.ReturnStmt()),
+							},
 						),
 					},
 					ah.ReturnStmt(),
