@@ -81,7 +81,7 @@ try moving the code to one or two new packages with very few dependencies.
 
 To inject code into the syntax tree, don't write `go/ast` nodes by hand; you can
 generate them by typing Go source into tools such as
-[astextract](https://lu4p.github.io/astextract/).
+[astextract](https://astextract.lu4p.xyz/).
 
 ### Terminology
 
