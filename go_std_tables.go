@@ -3022,6 +3022,130 @@ var builtinSymbols = map[string][]string{
 	},
 }
 
+// blockedLinknameSymbols lists every declaration named by the linker's
+// blockedLinknames allowlist. The patched linker translates a reference back
+// to its original name before consulting the allowlist, so each declaration
+// must have a symbol-map entry even when no other toolchain consumer names it.
+var blockedLinknameSymbols = map[string][]string{
+	"crypto/fips140": {
+		"isBypassed",  // go1.27
+		"setBypass",   // go1.27
+		"unsetBypass", // go1.27
+	},
+	"crypto/internal/fips140": {
+		"fatal",        // go1.27
+		"getIndicator", // go1.27
+		"setIndicator", // go1.27
+	},
+	"crypto/internal/rand": {
+		"SetTestingReader", // go1.27
+	},
+	"crypto/internal/sysrand": {
+		"fatal", // go1.27
+	},
+	"crypto/rand": {
+		"fatal", // go1.27
+	},
+	"crypto/subtle": {
+		"setDITDisabled", // go1.27
+		"setDITEnabled",  // go1.27
+	},
+	"internal/cpu": {
+		"riscvHWProbe",      // go1.27
+		"sysctlbynameBytes", // go1.27
+		"sysctlbynameInt32", // go1.27
+	},
+	"internal/runtime/cgroup": {
+		"throw", // go1.27
+	},
+	"internal/runtime/maps": {
+		"errNilAssign", // go1.27
+		"fatal",        // go1.27
+		"newarray",     // go1.27
+		"newobject",    // go1.27
+		"rand",         // go1.27
+		"typeString",   // go1.27
+		"typedmemclr",  // go1.27
+		"typedmemmove", // go1.27
+	},
+	"internal/sync": {
+		"fatal",                   // go1.27
+		"runtime_SemacquireMutex", // go1.27
+		"runtime_Semrelease",      // go1.27
+		"runtime_canSpin",         // go1.27
+		"runtime_doSpin",          // go1.27
+		"runtime_nanotime",        // go1.27
+		"throw",                   // go1.27
+	},
+	"internal/synctest": {
+		"IsInBubble",   // go1.27
+		"Run",          // go1.27
+		"Wait",         // go1.27
+		"acquire",      // go1.27
+		"associate",    // go1.27
+		"disassociate", // go1.27
+		"inBubble",     // go1.27
+		"isAssociated", // go1.27
+		"release",      // go1.27
+	},
+	"net": {
+		"newWindowsFile", // go1.27
+	},
+	"runtime": {
+		"addmoduledata",                        // go1.27
+		"getStaticuint64s",                     // go1.27
+		"mapaccess1",                           // go1.27
+		"mapaccess1_fast32",                    // go1.27
+		"mapaccess1_fast64",                    // go1.27
+		"mapaccess1_faststr",                   // go1.27
+		"mapdelete_fast32",                     // go1.27
+		"mapdelete_fast64",                     // go1.27
+		"mapdelete_faststr",                    // go1.27
+		"pprof_goroutineLeakProfileWithLabels", // go1.27
+	},
+	"runtime/pprof": {
+		"runtime_goroutineLeakGC",    // go1.27
+		"runtime_goroutineleakcount", // go1.27
+	},
+	"runtime/secret": {
+		"appendSignalStacks", // go1.27
+		"count",              // go1.27
+		"dec",                // go1.27
+		"eraseSecrets",       // go1.27
+		"getStack",           // go1.27
+		"inc",                // go1.27
+	},
+	"runtime/trace": {
+		"runtime_readTrace",                // go1.27
+		"runtime_traceClockUnitsPerSecond", // go1.27
+	},
+	"sync": {
+		"runtime_SemacquireWaitGroup", // go1.27
+	},
+	"sync_test": {
+		"runtime_blockUntilEmptyCleanupQueue", // go1.27
+	},
+	"syscall": {
+		"rawsyscalln",     // go1.27
+		"runtimeClearenv", // go1.27
+		"syscalln",        // go1.27
+	},
+	"testing": {
+		"checkParallel", // go1.27
+	},
+	"testing/synctest": {
+		"testingSynctestTest", // go1.27
+	},
+	"time": {
+		"runtimeIsBubbled", // go1.27
+		"runtimeNano",      // go1.27
+		"runtimeNow",       // go1.27
+	},
+	"unique": {
+		"runtime_blockUntilEmptyCleanupQueue", // go1.27
+	},
+}
+
 var reflectSkipPkg = map[string]bool{
 	"fmt": true,
 }

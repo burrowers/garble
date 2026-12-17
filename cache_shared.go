@@ -602,7 +602,7 @@ func buildSymbolMap() string {
 	for pkgPath, names := range compilerNamedFunctions {
 		pkgSymbols[pkgPath] = slices.AppendSeq(pkgSymbols[pkgPath], maps.Keys(names))
 	}
-	for _, registry := range []map[string][]string{mappedToolchainSymbols, builtinSymbols} {
+	for _, registry := range []map[string][]string{mappedToolchainSymbols, builtinSymbols, blockedLinknameSymbols} {
 		for pkgPath, symbols := range registry {
 			pkgSymbols[pkgPath] = append(pkgSymbols[pkgPath], symbols...)
 		}
