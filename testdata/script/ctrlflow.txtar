@@ -533,6 +533,62 @@ func crossBlockPointerReceiverValue(pick bool) (int, byte) {
 	return len(pointed), pointed[0]
 }
 
+// mapMutationRange ranges over maps that are cleared or whose entries are
+// deleted during the loop. Plain Go stops producing removed entries, keeps
+// producing when only the current entry is deleted, and still visits entries
+// whose value is the zero value. The generated iterator must agree with all
+// four cases rather than walking a snapshot of the keys.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func mapMutationRange() {
+	cleared := map[string]int{"a": 1, "b": 2, "c": 3, "d": 4, "e": 5}
+	clearCount, clearSum := 0, 0
+	for _, v := range cleared {
+		clearCount++
+		clearSum += v
+		clear(cleared)
+	}
+	if clearCount != 1 || clearSum < 1 || clearSum > 5 {
+		panic("map range kept entries after clear")
+	}
+	deleted := map[string]int{"a": 1, "b": 2, "c": 3, "d": 4, "e": 5}
+	deleteCount, deleteSum := 0, 0
+	for current := range deleted {
+		deleteCount++
+		deleteSum += deleted[current]
+		for other := range deleted {
+			if other != current {
+				delete(deleted, other)
+			}
+		}
+	}
+	if deleteCount != 1 || deleteSum < 1 || deleteSum > 5 {
+		panic("map range kept entries deleted before they were reached")
+	}
+	current := map[string]int{"a": 1, "b": 2, "c": 3, "d": 4, "e": 5}
+	currentCount, currentSum := 0, 0
+	for k, v := range current {
+		currentCount++
+		currentSum += v
+		delete(current, k)
+	}
+	if currentCount != 5 || currentSum != 15 {
+		panic("map range stopped after deleting the current entry")
+	}
+	zeros := map[string]int{"a": 0, "b": 0, "c": 0}
+	zeroCount := 0
+	for _, v := range zeros {
+		if v != 0 {
+			panic("map range changed a zero value")
+		}
+		zeroCount++
+	}
+	if zeroCount != 3 {
+		panic("map range skipped entries with zero values")
+	}
+	println("map range mutations kept")
+}
+
 //garble:controlflow flatten_passes=1 junk_jumps=10 block_splits=10 trash_blocks=32
 func main() {
 	if got := charSum("abcd"); got != 394 {
@@ -653,6 +709,7 @@ func main() {
 	expectPanic("constant slice bound", func() { _ = constSlicePanic() })
 	println("constant bounds panicked")
 
+	mapMutationRange()
 	positionTest()
 }
 
@@ -924,6 +981,7 @@ cross
 4599676419421066581 4593560413433027186 1039980254 4611686018427387904
 0 44 2147483647 -2147483648 -2147483648 -2147483648 -1
 constant bounds panicked
+map range mutations kept
 flattened positions kept
 -- unwritable/main.go --
 package main
