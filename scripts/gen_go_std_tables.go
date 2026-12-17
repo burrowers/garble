@@ -104,6 +104,20 @@ var builtinSymbols = map[string][]string{
 {{- end }}
 }
 
+// blockedLinknameSymbols lists every declaration named by the linker's
+// blockedLinknames allowlist. The patched linker translates a reference back
+// to its original name before consulting the allowlist, so each declaration
+// must have a symbol-map entry even when no other toolchain consumer names it.
+var blockedLinknameSymbols = map[string][]string{
+{{- range $pkg := .BlockedLinknameSymbols }}
+	"{{ $pkg.Path }}": {
+{{- range $name := $pkg.Names }}
+		"{{ $name.String }}", // {{ $name.GoVersionLang }}
+{{- end }}
+	},
+{{- end }}
+}
+
 var reflectSkipPkg = map[string]bool{
 	"fmt": true,
 }
@@ -117,6 +131,7 @@ type tmplData struct {
 	CompilerIntrinsics     []tmplIntrinsic
 	CompilerNamedFunctions []tmplIntrinsic
 	BuiltinSymbols         []tmplIntrinsic
+	BlockedLinknameSymbols []tmplIntrinsic
 }
 
 type tmplIntrinsic struct {
@@ -587,6 +602,55 @@ func generateBuiltinSymbols(goroots []versionedString) []tmplIntrinsic {
 	return groupedSymbols(symbols)
 }
 
+// blockedLinknameSymbols reads cmd/link's blockedLinknames allowlist and splits
+// every package-qualified entry into its package path and declaration name.
+// Pseudo-symbols such as "go:fipsinfo" name no package declaration and stay
+// out of the symbol map.
+func blockedLinknameSymbols(goroots []versionedString) []tmplIntrinsic {
+	symbols := make(map[string][]versionedString)
+	for _, goroot := range goroots {
+		path := filepath.Join(goroot.String, "src", "cmd", "link", "internal", "loader", "loader.go")
+		file := parseToolFile(path, 0)
+		found := false
+		for _, decl := range file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.VAR {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				valueSpec, ok := spec.(*ast.ValueSpec)
+				if !ok || len(valueSpec.Names) != 1 || valueSpec.Names[0].Name != "blockedLinknames" || len(valueSpec.Values) != 1 {
+					continue
+				}
+				composite, ok := valueSpec.Values[0].(*ast.CompositeLit)
+				if !ok {
+					panic("blockedLinknames is not a composite literal")
+				}
+				for _, elt := range composite.Elts {
+					entry, ok := elt.(*ast.KeyValueExpr)
+					if !ok {
+						panic("blockedLinknames entry is not a key-value pair")
+					}
+					fullName, ok := stringLiteral(entry.Key)
+					if !ok {
+						panic("blockedLinknames key is not a string literal")
+					}
+					dot := strings.LastIndexByte(fullName, '.')
+					if dot < 1 || dot == len(fullName)-1 {
+						continue
+					}
+					addSymbol(symbols, fullName[:dot], fullName[dot+1:], goroot)
+				}
+				found = true
+			}
+		}
+		if !found {
+			panic("blockedLinknames not found in cmd/link/internal/loader/loader.go")
+		}
+	}
+	return groupedSymbols(symbols)
+}
+
 // pkgSpecialListPaths reads one package list from cmd/internal/objabi's
 // pkgspecial.go for every supported Go root. The declaration is parsed rather
 // than grepped, so a single-line list and a block list both yield their
@@ -700,6 +764,7 @@ func main() {
 		CompilerIntrinsics:     compilerIntrinsics,
 		CompilerNamedFunctions: compilerNamedFunctions(goroots),
 		BuiltinSymbols:         builtinSymbols,
+		BlockedLinknameSymbols: blockedLinknameSymbols(goroots),
 	}); err != nil {
 		panic(err)
 	}

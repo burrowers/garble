@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -698,6 +699,66 @@ func TestTranslatedNameCheckSymbols(t *testing.T) {
 	if isToolchainNameDependency("internal/abi", "NoEscape") ||
 		!slices.Contains(mappedToolchainSymbols["internal/abi"], "NoEscape") {
 		t.Error("internal/abi.NoEscape must use the translated symbol map for cheap-call recognition")
+	}
+}
+
+// The patched linker translates a linkname reference back to its original
+// name before consulting cmd/link's blockedLinknames allowlist. Every entry in
+// that allowlist therefore needs a symbol-map declaration, or a reference from
+// a disallowed package misses the allowlist and the push allowance lets it
+// through.
+func TestBlockedLinknameTableMatchesPinnedToolchain(t *testing.T) {
+	out, err := exec.Command("go", "env", "GOROOT").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(strings.TrimSpace(string(out)), "src", "cmd", "link", "internal", "loader", "loader.go")
+	file, err := parser.ParseFile(token.NewFileSet(), source, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			valueSpec, ok := spec.(*ast.ValueSpec)
+			if !ok || len(valueSpec.Names) != 1 || valueSpec.Names[0].Name != "blockedLinknames" || len(valueSpec.Values) != 1 {
+				continue
+			}
+			composite, ok := valueSpec.Values[0].(*ast.CompositeLit)
+			if !ok {
+				t.Fatal("blockedLinknames is not a composite literal")
+			}
+			for _, elt := range composite.Elts {
+				entry, ok := elt.(*ast.KeyValueExpr)
+				if !ok {
+					t.Fatal("blockedLinknames entry is not a key-value pair")
+				}
+				literal, ok := entry.Key.(*ast.BasicLit)
+				if !ok || literal.Kind != token.STRING {
+					t.Fatal("blockedLinknames key is not a string literal")
+				}
+				name, err := strconv.Unquote(literal.Value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				dot := strings.LastIndexByte(name, '.')
+				if dot < 1 || dot == len(name)-1 {
+					continue // linker pseudo-symbol, not a package declaration
+				}
+				pkgPath, declName := name[:dot], name[dot+1:]
+				if !slices.Contains(blockedLinknameSymbols[pkgPath], declName) {
+					t.Errorf("blockedLinknameSymbols is missing %s.%s", pkgPath, declName)
+				}
+				checked++
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no blockedLinknames entries found in pinned toolchain")
 	}
 }
 
