@@ -595,7 +595,9 @@ _s2a_l4:
 
 ### Caveats
 
-* Obfuscation breaks the lazy iteration over maps. See: [ssa2ast/polyfill.go](../internal/ssa2ast/polyfill.go)
+* A flattened map range snapshots the keys before iterating. Entries removed before they are
+  reached are skipped, as in plain Go, but entries created during iteration are never produced.
+  The Go specification allows an iteration to skip entries added while it runs.
 * A value that has to survive a block boundary is declared once for the whole flattened function.
   That declaration cannot be written when neither the value's type nor an unnamed equivalent is
   writable from the converted file, for example a methodless unexported named basic type of another
