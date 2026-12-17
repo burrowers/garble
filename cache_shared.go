@@ -399,7 +399,25 @@ func (p *listedPackage) namingPackage() *listedPackage {
 
 // toObfuscate excludes empty packages, such as OS-specific packages with no matching files.
 func (p *listedPackage) toObfuscate() bool {
-	return len(p.CompiledGoFiles) > 0
+	if len(p.CompiledGoFiles) == 0 {
+		return false
+	}
+	// The compiler's midway pass recognizes the portable SIMD API by the
+	// literal package paths "simd" and "simd/internal/bridge" and rewrites its
+	// declarations by name, including generating references to the bridge
+	// package and to types such as Int32s. Obfuscating those packages would
+	// hide every name the pass matches and emits. The archsimd intrinsics and
+	// tag types stay obfuscated and are translated through the symbol map.
+	//
+	// Both packages only exist under GOEXPERIMENT=simd, and user modules do
+	// not get the standard-package exemption.
+	if p.Standard {
+		switch p.baseImportPath() {
+		case "simd", "simd/internal/bridge":
+			return false
+		}
+	}
+	return true
 }
 
 func (p *listedPackage) isMainLinknameTarget(name string) bool {
