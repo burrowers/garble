@@ -42,11 +42,15 @@ grep '^type HostLayout ' $WORK/debug/source/structs/hostlayout.go
 # reach the compiler's SIMD layout gate by name, so an obfuscated simd/archsimd
 # has to translate the package path, both halves of the intrinsic name and the
 # tag types. Without that the intrinsics stay real calls to declarations without
-# bodies, and the compiler aborts while laying out the vector wrappers.
+# bodies, and the compiler aborts while laying out the vector wrappers. The
+# portable simd package is rewritten by the compiler's midway pass, which
+# recognizes its package path, declarations and generated bridge references by
+# name, so the program also uses the portable vectors and their layout.
 env GOEXPERIMENT=simd
 exec garble build -o=simdmain$exe ./simdprog
 exec ./simdmain$exe
 stdout '^simdok 311 16$'
+stdout '^portableok true$'
 -- go.mod --
 module test/intrinsic
 
@@ -148,7 +152,9 @@ package main
 
 import (
 	"fmt"
+	"simd"
 	"simd/archsimd"
+	"strings"
 	"unsafe"
 )
 
@@ -156,7 +162,9 @@ import (
 // loads, element access and arithmetic exist only as compiler intrinsics, and
 // the vector type takes its size from the SIMD tag types. The operations are
 // the ones every SIMD architecture declares, so the step runs on amd64 and
-// arm64 alike.
+// arm64 alike. The portable simd API is rewritten by the compiler's midway
+// pass against its original package path, type and function names, so it is
+// exercised in the same build.
 func main() {
 	a := archsimd.LoadUint8x16([]uint8{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16})
 	b := a.SetElem(0, 40).Add(a)
@@ -165,4 +173,17 @@ func main() {
 		sum += uint64(b.GetElem(i))
 	}
 	fmt.Println("simdok", sum, unsafe.Sizeof(a))
+
+	v := simd.BroadcastInt32s(7).Add(simd.BroadcastInt32s(1))
+	ok := v.Len() == simd.VectorBitSize()/32
+	ok = ok && strings.HasPrefix(v.String(), "{8,8")
+	size := unsafe.Sizeof(simd.Int32s{})
+	ok = ok && size == uintptr(simd.VectorBitSize()/8)
+	var wrapped struct {
+		A int8
+		V simd.Int32s
+		B int8
+	}
+	ok = ok && unsafe.Offsetof(wrapped.B) == 8+size
+	fmt.Println("portableok", ok)
 }

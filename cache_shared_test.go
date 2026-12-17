@@ -38,6 +38,31 @@ func TestListedTestMainCacheRoundTrip(t *testing.T) {
 	}
 }
 
+func TestPortableSimdPackagesKeepNames(t *testing.T) {
+	// The compiler's midway pass matches the portable SIMD API by its literal
+	// package paths and declaration names, so those standard packages keep
+	// their names. A user module with the same path is still obfuscated.
+	for _, path := range []string{"simd", "simd/internal/bridge", "simd [simd.test]"} {
+		pkg := &listedPackage{
+			Name:            "simd",
+			ImportPath:      path,
+			Standard:        true,
+			CompiledGoFiles: []string{"file.go"},
+		}
+		if pkg.toObfuscate() {
+			t.Errorf("standard package %q must keep its names", path)
+		}
+	}
+	user := &listedPackage{
+		Name:            "simd",
+		ImportPath:      "simd",
+		CompiledGoFiles: []string{"file.go"},
+	}
+	if !user.toObfuscate() {
+		t.Error("a non-standard package named simd must stay obfuscated")
+	}
+}
+
 func TestTestVariantNamesLikePlainPackage(t *testing.T) {
 	// A package rebuilt for a test binary is compiled with its plain import
 	// path, and a package compiled only once writes linkname targets against
