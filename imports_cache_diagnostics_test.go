@@ -109,14 +109,7 @@ func snapshotImportsCache(cacheDir string, keys []string) string {
 }
 
 func isLowerHex(s string) bool {
-	for _, c := range s {
-		if c < '0' || c > '9' {
-			if c < 'a' || c > 'f' {
-				return false
-			}
-		}
-	}
-	return true
+	return strings.Trim(s, "0123456789abcdef") == ""
 }
 
 func cacheBuild(ts *testscript.TestScript, neg bool, args []string) {

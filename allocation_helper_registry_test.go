@@ -38,16 +38,8 @@ func TestAllocationHelperRegistryMatchesPinnedRuntime(t *testing.T) {
 		}
 		name := fn.Name.Name
 		for _, prefix := range []string{"mallocgcSmallNoScanSC", "mallocgcSmallScanNoHeaderSC", "mallocgcTinySC"} {
-			if suffix, ok := strings.CutPrefix(name, prefix); ok && suffix != "" {
-				numbered := true
-				for _, ch := range suffix {
-					if ch < '0' || ch > '9' {
-						numbered = false
-					}
-				}
-				if numbered {
-					expected[name] = true
-				}
+			if suffix, ok := strings.CutPrefix(name, prefix); ok && suffix != "" && strings.Trim(suffix, "0123456789") == "" {
+				expected[name] = true
 			}
 		}
 	}
