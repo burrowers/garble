@@ -151,6 +151,35 @@ func TestRuntimeSentinelUsesMappedDeclaration(t *testing.T) {
 	}
 }
 
+// The linker's blocked-linkname check translates the referenced symbol back
+// to its original name, so the target declarations need ordinary reverse
+// symbol-map entries even when no compiler pass consumes them itself.
+func TestSymbolMapCarriesBlockedLinknameTargets(t *testing.T) {
+	oldCache := sharedCache
+	defer func() { sharedCache = oldCache }()
+	sharedCache = &sharedCacheType{ListedPackages: newListedPackages(), BinaryContentID: []byte("test")}
+	for i, path := range []string{"time", "internal/synctest", "runtime/secret"} {
+		pkg := &listedPackage{ImportPath: path, Standard: true, CompiledGoFiles: []string{"source.go"}}
+		pkg.GarbleActionID[0] = byte(90 + i)
+		sharedCache.ListedPackages.set(path, pkg)
+	}
+	mapText := "," + buildSymbolMap() + ","
+	for _, want := range []struct {
+		path, name string
+	}{
+		{"time", "runtimeNow"},
+		{"time", "runtimeNano"},
+		{"internal/synctest", "Wait"},
+		{"runtime/secret", "eraseSecrets"},
+	} {
+		pkg, _ := sharedCache.ListedPackages.get(want.path)
+		entry := pkg.obfuscatedImportPath() + "." + obfuscatedPackageObjectName(pkg, want.name) + "=" + want.path + "." + want.name
+		if !strings.Contains(mapText, ","+entry+",") {
+			t.Errorf("missing blocked linkname symbol mapping %s", entry)
+		}
+	}
+}
+
 // The compiler's b.Loop keep-alive pass recovers the callee
 // testing.(*B).Loop from the symbol map, which stores a receiver type and a
 // method as separate declarations, so both halves need an entry.
