@@ -8,6 +8,12 @@ cmp stderr main.stderr
 # A dependency whose import path ends in _test is obfuscated like any other.
 ! binsubstr main$exe 'SuffixFunc' 'SuffixMethod'
 
+# A //go:linkname pull of a symbol in the linker's blocked allowlist must fail
+# as it does in plain Go, even though the target declaration keeps a
+# one-argument //go:linkname push.
+! exec garble build -o blocked-bin$exe ./blocked
+stderr 'link: main: invalid reference to time.runtimeNow'
+
 [short] stop # no need to verify this with -short
 
 # Both runtime modes must execute the real integrity check and self-tests.
@@ -45,6 +51,10 @@ env GODEBUG=
 go build
 exec ./main
 cmp stderr main.stderr
+
+! exec go build -o blocked-bin$exe ./blocked
+stderr 'link: main: invalid reference to time.runtimeNow'
+
 -- go.mod --
 module test/main
 
@@ -341,6 +351,22 @@ type Suffixer struct{ N int }
 func SuffixFunc() int { return 41 }
 
 func (s *Suffixer) SuffixMethod() int { return s.N + 1 }
+
+-- blocked/main.go --
+package main
+
+import (
+	_ "time"
+	_ "unsafe"
+)
+
+//go:linkname local time.runtimeNow
+func local() (int64, int32, int64)
+
+func main() {
+	sec, _, _ := local()
+	_ = sec
+}
 
 -- big.chungus/meme/go.mod --
 module test/main
