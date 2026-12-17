@@ -894,30 +894,25 @@ func constantTest() {
 // We should figure out a way to test for the byte sequences.
 // For now, we manually tested these when they got added.
 func byteTest() {
+	printBytes := func(s []byte) {
+		for _, elm := range s {
+			print(elm, ",")
+		}
+		println()
+	}
+
 	a := []byte{12, 13, 12, 13, 12, 13, 12, 13, 12, 13}
-	for _, elm := range a {
-		print(elm, ",")
-	}
-	println()
+	printBytes(a)
 	var b = []byte{12, 13, 12, 13, 12, 13, 12, 13, 12, 13}
-	for _, elm := range b {
-		print(elm, ",")
-	}
-	println()
+	printBytes(b)
 
 	var c = [10]byte{12, 13, 12, 13, 12, 13, 12, 13, 12, 13}
-	for _, elm := range c {
-		print(elm, ",")
-	}
-	println()
+	printBytes(c[:])
 
 	d := func() [12]byte {
 		return [12]byte{12, 13, 12, 13, 12, 13, 12, 13, 12, 13}
 	}()
-	for _, elm := range d {
-		print(elm, ",")
-	}
-	println()
+	printBytes(d[:])
 
 	e := []byte{0x43, 11_1, 0b01101101, 'p', 'l', 'e', 'x', ' ', 'l', 'i', 't'}
 	println(string(e))
@@ -934,18 +929,12 @@ func byteTest() {
 	println()
 
 	func(s [9]byte) {
-		for _, elm := range s {
-			print(elm, ",")
-		}
+		printBytes(s[:])
 	}([9]byte{99, 104, 117, 110, 103, 117, 115, 117, 115})
-	println()
 
 	func(s *[9]byte) {
-		for _, elm := range s {
-			print(elm, ",")
-		}
+		printBytes(s[:])
 	}(&[9]byte{99, 104, 117, 110, 103, 117, 115, 117, 115})
-	println()
 
 	// Parentheses used to leave the invalid &(decoder()) behind.
 	func(s *[]byte) {
