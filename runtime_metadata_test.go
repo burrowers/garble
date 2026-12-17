@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"slices"
 	"strconv"
 	"testing"
 )
@@ -71,5 +72,96 @@ func relevantCaller() string { return %q }
 				}
 			}
 		}
+	}
+}
+
+func TestHTTP2RoundTripperRewrite(t *testing.T) {
+	oldCache := sharedCache
+	t.Cleanup(func() { sharedCache = oldCache })
+	const src = `package p
+import "reflect"
+func knownRoundTripperImpl(rt any) bool {
+	if reflect.TypeOf(rt).String() == "*http2.Transport" {
+		return true
+	}
+	return false
+}
+func other() string { return "*http2.Transport" }
+`
+	for _, tc := range []struct {
+		name  string
+		paths []string
+	}{
+		{name: "none"},
+		{name: "one", paths: []string{"example.com/a/http2"}},
+		{name: "two", paths: []string{"example.com/a/http2", "example.com/b/http2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sharedCache = &sharedCacheType{ListedPackages: newListedPackages()}
+			var wantNames []string
+			for i, path := range tc.paths {
+				pkg := &listedPackage{ImportPath: path, Name: "http2", CompiledGoFiles: []string{"file.go"}, GarbleActionID: [32]byte{byte(80 + i)}}
+				sharedCache.ListedPackages.set(path, pkg)
+				wantNames = append(wantNames, strconv.Quote("*"+pkg.obfuscatedPackageName()+".Transport"))
+			}
+			file, err := parser.ParseFile(token.NewFileSet(), "client.go", src, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lpkg := &listedPackage{ImportPath: "net/http", Standard: true, CompiledGoFiles: []string{"client.go"}, GarbleActionID: [32]byte{87}}
+			transformRuntimeMetadataNames(lpkg, file)
+			var check *ast.FuncDecl
+			var other *ast.FuncDecl
+			for _, decl := range file.Decls {
+				if fn, ok := decl.(*ast.FuncDecl); ok {
+					switch fn.Name.Name {
+					case "knownRoundTripperImpl":
+						check = fn
+					case "other":
+						other = fn
+					}
+				}
+			}
+			// The same literal text outside the standard library consumer is
+			// ordinary data and must stay unchanged.
+			for node := range ast.Preorder(other) {
+				if lit, ok := node.(*ast.BasicLit); ok && lit.Value != `"*http2.Transport"` {
+					t.Fatalf("other literal changed to %s", lit.Value)
+				}
+			}
+			if len(tc.paths) == 0 {
+				for node := range ast.Preorder(check) {
+					if lit, ok := node.(*ast.BasicLit); ok && lit.Value != `"*http2.Transport"` {
+						t.Fatalf("literal changed without an http2 package: %s", lit.Value)
+					}
+				}
+				return
+			}
+			var matches []string
+			calls := 0
+			for node := range ast.Preorder(check) {
+				switch node := node.(type) {
+				case *ast.CallExpr:
+					calls++
+				case *ast.BasicLit:
+					if node.Kind != token.STRING {
+						continue
+					}
+					if node.Value == `"*http2.Transport"` {
+						t.Errorf("plaintext literal remains in knownRoundTripperImpl")
+					} else {
+						matches = append(matches, node.Value)
+					}
+				}
+			}
+			if calls != 2 {
+				t.Errorf("got %d reflect call expressions, want 2", calls)
+			}
+			slices.Sort(matches)
+			slices.Sort(wantNames)
+			if !slices.Equal(matches, wantNames) {
+				t.Errorf("rewritten literals = %v, want %v", matches, wantNames)
+			}
+		})
 	}
 }
