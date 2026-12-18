@@ -456,6 +456,7 @@ func (tf *transformer) transformAsm(args []string) ([]string, error) {
 	includes := &asmIncludes{
 		tf:             tf,
 		pkgDir:         filepath.Join(sharedTempDir, tf.curPkg.obfuscatedSourceDir()),
+		includeDirs:    asmIncludeDirs(flags),
 		names:          make(map[string]string),
 		visiting:       make(map[string]bool),
 		debugArtifacts: debugArtifacts,
@@ -1034,9 +1035,63 @@ func (tf *transformer) replaceAsmNames(buf *bytes.Buffer, remaining []byte, inCo
 type asmIncludes struct {
 	tf             *transformer
 	pkgDir         string
+	includeDirs    []string          // assembler -I directories, in search order
 	names          map[string]string // include path to copied name, or missingHeader
 	visiting       map[string]bool   // include paths being processed, to reject cycles
 	debugArtifacts *cachedDebugArtifacts
+}
+
+// asmIncludeDirs returns the assembler's -I include directories in the order
+// cmd/asm searches them. cmd/go passes the generated and Go include directories
+// first and then the user's -asmflags, so the order of the flag list is the
+// search order. As in the assembler's flag package, both -I and --I are
+// accepted, with the value joined by "=" or in the next argument. The Go
+// toolchain's own include directory stays out of the list, so its headers are
+// still left to the assembler instead of being copied and rewritten.
+func asmIncludeDirs(flags []string) []string {
+	var dirs []string
+	for i := 0; i < len(flags); i++ {
+		arg := flags[i]
+		var dir string
+		switch {
+		case arg == "-I" || arg == "--I":
+			if i+1 >= len(flags) {
+				continue
+			}
+			i++
+			dir = flags[i]
+		case strings.HasPrefix(arg, "-I="):
+			dir = strings.TrimPrefix(arg, "-I=")
+		case strings.HasPrefix(arg, "--I="):
+			dir = strings.TrimPrefix(arg, "--I=")
+		default:
+			continue
+		}
+		if isGoIncludeDir(dir) {
+			continue
+		}
+		dirs = append(dirs, dir)
+	}
+	return dirs
+}
+
+func isGoIncludeDir(dir string) bool {
+	if sharedCache == nil || sharedCache.GoEnv.GOROOT == "" {
+		return false
+	}
+	goDir := filepath.Join(sharedCache.GoEnv.GOROOT, "pkg", "include")
+	if filepath.Clean(dir) == goDir {
+		return true
+	}
+	dirInfo, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	goInfo, err := os.Stat(goDir)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(dirInfo, goInfo)
 }
 
 const missingHeader = "missing header path"
@@ -1055,7 +1110,7 @@ func (ai *asmIncludes) copy(includePath string) (string, bool, error) {
 	if ai.visiting[includePath] {
 		return "", false, fmt.Errorf("assembly include cycle at %q", includePath)
 	}
-	content, err := os.ReadFile(includePath)
+	content, err := ai.readInclude(includePath)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", true, nil
 	} else if err != nil {
@@ -1083,6 +1138,40 @@ func (ai *asmIncludes) copy(includePath string) (string, bool, error) {
 		ai.debugArtifacts.GarbledFiles[basename] = out
 	}
 	return name, false, nil
+}
+
+// readInclude reads one include from the package working directory or, when it
+// is not there, from the assembler's -I directories in the order cmd/asm
+// searches them. Without the -I search, a header reached only through
+// -asmflags remains plaintext beside the rewritten Go declarations and
+// compiler-generated go_asm.h names.
+func (ai *asmIncludes) readInclude(includePath string) ([]byte, error) {
+	content, err := os.ReadFile(includePath)
+	if err == nil {
+		return content, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	if filepath.Clean(includePath) == "go_asm.h" {
+		// cmd/go writes an empty go_asm.h into the assembler work directory for
+		// the first, -gensymabis pass, before the compiler writes the real
+		// header there. Leave that generated header to the assembler so the
+		// second pass reads the real go_asm.h from the same -I directory.
+		return nil, fs.ErrNotExist
+	}
+	lastErr := err
+	for _, dir := range ai.includeDirs {
+		content, err := os.ReadFile(filepath.Join(dir, includePath))
+		if err == nil {
+			return content, nil
+		}
+		lastErr = err
+	}
+	if errors.Is(lastErr, fs.ErrNotExist) {
+		return nil, fs.ErrNotExist
+	}
+	return nil, lastErr
 }
 
 // asmScanPhase is how much of a preprocessor directive the lexer has read when
