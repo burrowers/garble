@@ -1696,11 +1696,11 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 		// behind an interface element is only reachable through the map.
 		return ri.recordArgReflected(fun, val.X, visited)
 	case *ssa.TypeAssert:
-		// An assertion names its result type, which is concrete for a
-		// concrete assertion but only the asserted interface for an interface
-		// assertion. The dynamic value behind that interface is what
-		// reflection reads back, so follow the operand to its producer.
-		return ri.recordArgReflected(fun, val.X, visited)
+		// The static result already names a concrete assertion's type.
+		// Follow the operand only for dynamic types the result can hold.
+		if hasInterfaceData(val.AssertedType) {
+			return ri.recordArgReflected(fun, val.X, visited)
+		}
 	case *ssa.MakeMap:
 		ri.recursivelyRecordUsedForReflect(val.Type())
 		// The entries of a map are written by MapUpdate, which a reflected
@@ -1758,16 +1758,13 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 			ri.recordArgReflected(fun, tuple, visited)
 			ri.recordReturnedParam(fun, &tuple.Call, val.Index, visited)
 		}
-		// A comma-ok map lookup, a comma-ok channel receive and a comma-ok
-		// interface assertion return a tuple as well, and the selected value
-		// is only reachable through the instruction which produced it.
 		switch tuple := val.Tuple.(type) {
-		case *ssa.Lookup:
-			return ri.recordArgReflected(fun, tuple, visited)
-		case *ssa.UnOp:
-			return ri.recordArgReflected(fun, tuple, visited)
-		case *ssa.TypeAssert:
-			return ri.recordArgReflected(fun, tuple, visited)
+		case *ssa.Lookup, *ssa.UnOp, *ssa.TypeAssert:
+			// Only the value, never the comma-ok boolean, can carry the
+			// dynamic type of the lookup, receive or assertion.
+			if val.Index == 0 {
+				return ri.recordArgReflected(fun, val.Tuple, visited)
+			}
 		case *ssa.Select:
 			// A select returns the chosen case's index, whether a receive
 			// succeeded, and then one value per receive case in the order of

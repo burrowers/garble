@@ -42,7 +42,6 @@ func second(a, b any) any { _, y := pair(a, b); return y }
 }
 
 func TestReflectCommaOK(t *testing.T) {
-	t.Skip("TODO: only value results should propagate reflection")
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "p.go", `package p
 func lookup(m map[int]any) bool { _, ok := m[0]; return ok }
