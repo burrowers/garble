@@ -470,8 +470,19 @@ func (p *listedPackage) obfuscatedPackageName() string {
 	if p.obfuscatedImportPath() == p.ImportPath {
 		return p.Name
 	}
+	if p.Name == "http2" {
+		return http2PackageName()
+	}
 	// The package name itself is obfuscated like any other name.
 	return hashWithPackage(p, p.Name)
+}
+
+// net/http identifies *http2.Transport by the package name alone. It can
+// be compiled before any http2 package is known, so the two sides must
+// agree independently of which packages happen to be in this build.
+// Import paths and declarations still use each package's own identity.
+func http2PackageName() string {
+	return hashWithBuildSalt("garble http2 package", "http2")
 }
 
 // obfuscatedSourceDir returns an obfuscated directory name which can be used

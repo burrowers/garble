@@ -10,7 +10,7 @@ grep '\x00runtime\.NowI8m\x00' main$exe
 exec ./main$exe
 stdout '^caller superfluous: 46$'
 stdout '^caller hijacked: 57$'
-stdout '^http2 cancel=false cancelRequest=false$'
+stdout '^http2 cancel=false$'
 
 [short] stop # rebuilding std is slow
 
@@ -40,6 +40,7 @@ grep '\x00syscall\.Listen\x00' main_regular$exe
 exec ./main_regular$exe
 stdout '^caller superfluous: 46$'
 stdout '^caller hijacked: 57$'
+stdout '^http2 cancel=false$'
 
 # Also check that a full rebuild is reproducible, via a new GOCACHE.
 # This is slow, but necessary to uncover bugs hidden by the build cache.
@@ -146,65 +147,38 @@ func callerLine(h http.HandlerFunc) string {
 -- http2/http2.go --
 package http2
 
-import (
-	"io"
-	"net/http"
-	"strings"
-	"sync/atomic"
-	"time"
-)
+import "net/http"
 
 type Transport struct {
-	SeenCancel        atomic.Bool
-	CancelRequestCall atomic.Bool
+	SeenCancel bool
 }
 
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
-	t.SeenCancel.Store(req.Cancel != nil)
-	if req.Cancel != nil {
-		select {
-		case <-req.Cancel:
-		case <-time.After(2 * time.Second):
-			return nil, io.ErrUnexpectedEOF
-		}
-		// Let the legacy cancellation goroutine finish CancelRequest.
-		time.Sleep(20 * time.Millisecond)
-	}
-	return &http.Response{
-		StatusCode: 200,
-		Header:     make(http.Header),
-		Body:       io.NopCloser(strings.NewReader("ok")),
-		Request:    req,
-	}, nil
-}
-
-func (t *Transport) CancelRequest(*http.Request) {
-	t.CancelRequestCall.Store(true)
+	t.SeenCancel = req.Cancel != nil
+	return &http.Response{StatusCode: 200, Body: http.NoBody, Request: req}, nil
 }
 -- std_importer/http2_probe.go --
 package main
 
 import (
 	"fmt"
-	"io"
 	"net/http"
 	"time"
 
 	"test/main/http2"
 )
 
-// net/http recognises its own HTTP/2 transport by a reflected type-name
-// heuristic; a transport from another package named http2 must still take the
-// context-deadline cancellation path instead of the legacy one. Run from init
-// so the line numbers of the caller checks in main.go stay unchanged.
+// A known transport uses a context deadline without a legacy Cancel channel.
+// Keep this separate so main.go's caller line numbers stay unchanged.
 func init() {
 	tr := &http2.Transport{}
-	client := &http.Client{Transport: tr, Timeout: 50 * time.Millisecond}
-	if resp, err := client.Get("http://example.com/"); err == nil {
-		io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
+	client := &http.Client{Transport: tr, Timeout: time.Minute}
+	resp, err := client.Get("http://example.com/")
+	if err != nil {
+		panic(err)
 	}
-	fmt.Printf("http2 cancel=%v cancelRequest=%v\n", tr.SeenCancel.Load(), tr.CancelRequestCall.Load())
+	resp.Body.Close()
+	fmt.Printf("http2 cancel=%v\n", tr.SeenCancel)
 }
 -- debug_importer/main.go --
 package main
@@ -217,7 +191,7 @@ func main() {
 	debug.WriteHeapDump(1)
 }
 -- std_importer.stdout --
-http2 cancel=false cancelRequest=false
+http2 cancel=false
 runtime.GOROOT: ""
 runtime.Version: "unknown"
 caller superfluous: 46
