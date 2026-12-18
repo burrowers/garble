@@ -23,12 +23,7 @@ func obfuscatedMethodName(name string) string {
 	if name == "Error" {
 		return name
 	}
-	salt := []byte("garble exported method")
-	if !flagSeed.present() {
-		withGarble := addGarbleToHash(salt)
-		salt = withGarble[:]
-	}
-	return hashWithCustomSalt(salt, name)
+	return hashWithBuildSalt("garble exported method", name)
 }
 
 func methodName(lpkg *listedPackage, name string) string {

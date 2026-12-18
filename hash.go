@@ -234,6 +234,17 @@ func entryOffKey() uint32 {
 	return runtimeHashWithCustomSalt([]byte("entryOffKey"))
 }
 
+// hashWithBuildSalt gives a name the same spelling across packages, even
+// when the packages can be built and cached independently.
+func hashWithBuildSalt(domain, name string) string {
+	salt := []byte(domain)
+	if !flagSeed.present() {
+		withGarble := addGarbleToHash(salt)
+		salt = withGarble[:]
+	}
+	return hashWithCustomSalt(salt, name)
+}
+
 func hashWithPackage(pkg *listedPackage, name string) string {
 	return hashWithListingIdentity(pkg.namingPackage(), name)
 }
