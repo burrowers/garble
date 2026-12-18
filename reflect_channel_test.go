@@ -11,7 +11,6 @@ import (
 )
 
 func TestLocalChannelSend(t *testing.T) {
-	t.Skip("TODO: keep names private when a channel stays local")
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "p.go", `package p
 func local() {
