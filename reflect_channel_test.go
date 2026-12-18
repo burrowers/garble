@@ -1,18 +1,9 @@
 package main
 
-import (
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"go/types"
-	"testing"
-
-	"golang.org/x/tools/go/ssa/ssautil"
-)
+import "testing"
 
 func TestLocalChannelSend(t *testing.T) {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "p.go", `package p
+	pkg := buildTestSSAPackage(t, `package p
 func local() {
 	c := make(chan any, 1)
 	c <- struct{ Private int }{1}
@@ -21,14 +12,7 @@ func local() {
 func foreign(c chan any) {
 	c <- struct{ Shared int }{2}
 }
-`, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pkg, _, err := ssautil.BuildPackage(&types.Config{}, fset, types.NewPackage("p", "p"), []*ast.File{file}, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+`)
 	oldSeed := flagSeed
 	t.Cleanup(func() { flagSeed = oldSeed })
 	flagSeed = seedFlag{bytes: []byte("channel-send")}
