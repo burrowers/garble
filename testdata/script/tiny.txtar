@@ -62,10 +62,13 @@ cp stderr panic.stderr
 cp stderr panic-chain.stderr
 ! exec ./main$exe wrap
 cp stderr panic-wrap.stderr
-exec garble -tiny -seed=AAAAAAAAAAA reverse . panic.stderr panic-chain.stderr panic-wrap.stderr
+! exec ./main$exe paren
+cp stderr panic-paren.stderr
+exec garble -tiny -seed=AAAAAAAAAAA reverse . panic.stderr panic-chain.stderr panic-wrap.stderr panic-paren.stderr
 stdout '^panic: ya like jazz\?$'
 stdout '^panic: original message 1111$'
 stdout '^panic: original message 5555$'
+stdout '^panic: parenthesized paren panic$'
 
 # Panics in imported packages reverse as well, including messages which the
 # compiler folds together from constant expressions.
@@ -79,8 +82,11 @@ stdout '^panic: helper exploded$'
 exec garble -tiny -literals -seed=AAAAAAAAAAA build -o literals$exe
 ! exec ./literals$exe
 cp stderr panic-literals.stderr
-exec garble -tiny -literals -seed=AAAAAAAAAAA reverse . panic-literals.stderr
+! exec ./literals$exe paren
+cp stderr panic-literals-paren.stderr
+exec garble -tiny -literals -seed=AAAAAAAAAAA reverse . panic-literals.stderr panic-literals-paren.stderr
 stdout '^panic: ya like jazz\?$'
+stdout '^panic: parenthesized paren panic$'
 
 # The literal build decodes its message before the panic, and asks for the init
 # trace through the same name table, so it must behave the same way.
@@ -271,6 +277,12 @@ func panicChain() {
 	panic("original message 1111")
 }
 
+// panicParen raises a panic through a parenthesized builtin call, whose
+// constant string message the compiler still folds.
+func panicParen() {
+	(panic)("parenthesized paren panic")
+}
+
 // wrapPanic is an error, so the panic raised by panicWrap during unwinding is
 // not a plain string while the original panic is.
 type wrapPanic struct{ msg string }
@@ -321,6 +333,9 @@ func main() {
 		}
 		if os.Args[1] == "wrap" {
 			panicWrap()
+		}
+		if os.Args[1] == "paren" {
+			panicParen()
 		}
 		debug.SetTraceback(os.Args[1])
 		println(*nilPtr)
