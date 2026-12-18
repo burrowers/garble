@@ -87,15 +87,16 @@ func parseDirective(comment string) (directiveParamMap, bool) {
 	return m, true
 }
 
-// usesRangeFuncDefer reports whether fn, or a function literal inside it, defers
-// inside a range-over-func loop body. go/ssa lowers such a loop with a synthetic
+// unsupportedRange reports why fn or a nested function needs native range
+// semantics. go/ssa lowers a range-over-func loop with a defer using a synthetic
 // ssa:deferstack() call in the enclosing function and attaches the load of that
 // cell to the deferred call as its DeferStack operand, because the loop body runs
 // in a synthesized function. Neither the intrinsic call nor the operand has a
 // source spelling, and writing the defer back into the body would attach it to
 // that synthesized function instead of the enclosing frame, so the converted
 // program would run the deferred calls at the wrong time.
-func usesRangeFuncDefer(fn *ssa.Function) bool {
+func unsupportedRange(fn *ssa.Function) string {
+	const deferReason = "a defer inside a range-over-func loop body cannot be converted back to source"
 	pending := []*ssa.Function{fn}
 	for len(pending) > 0 {
 		fn := pending[len(pending)-1]
@@ -103,17 +104,41 @@ func usesRangeFuncDefer(fn *ssa.Function) bool {
 		for _, block := range fn.Blocks {
 			for _, instr := range block.Instrs {
 				switch instr := instr.(type) {
+				case *ssa.Range:
+					if m, ok := instr.X.Type().Underlying().(*types.Map); ok && mayContainNaN(m.Key()) {
+						return "map keys may contain NaN and cannot reliably be looked up"
+					}
 				case *ssa.Defer:
 					// An ordinary defer's stack cell is lifted into registers and
 					// its operand cleared; a cell that escaped keeps the operand.
 					if instr.DeferStack != nil {
-						return true
+						return deferReason
 					}
 				case *ssa.Call:
 					if builtin, ok := instr.Call.Value.(*ssa.Builtin); ok && strings.HasPrefix(builtin.Name(), "ssa:") {
-						return true
+						return deferReason
 					}
 				}
+			}
+		}
+	}
+	return ""
+}
+
+// The map iterator looks each key up again to detect deletion. A key
+// containing NaN never compares equal to itself, even before deletion.
+func mayContainNaN(t types.Type) bool {
+	switch t := t.Underlying().(type) {
+	case *types.Basic:
+		return t.Info()&(types.IsFloat|types.IsComplex) != 0
+	case *types.Interface:
+		return true
+	case *types.Array:
+		return t.Len() > 0 && mayContainNaN(t.Elem())
+	case *types.Struct:
+		for field := range t.Fields() {
+			if field.Name() != "_" && mayContainNaN(field.Type()) {
+				return true
 			}
 		}
 	}
@@ -187,11 +212,8 @@ func Obfuscate(fset *token.FileSet, ssaPkg *ssa.Package, files []*ast.File, obfR
 				if ssaFunc == nil {
 					panic("function exists in ast but not found in ssa")
 				}
-				// Such a function cannot be converted back to source without
-				// changing when its deferred calls run, so it keeps its original
-				// body instead of failing the build.
-				if usesRangeFuncDefer(ssaFunc) {
-					fmt.Fprintf(os.Stderr, "control flow obfuscation for %q is skipped: a defer inside a range-over-func loop body cannot be converted back to source\n", ssaFunc)
+				if reason := unsupportedRange(ssaFunc); reason != "" {
+					fmt.Fprintf(os.Stderr, "control flow obfuscation for %q is skipped: %s\n", ssaFunc, reason)
 					continue
 				}
 

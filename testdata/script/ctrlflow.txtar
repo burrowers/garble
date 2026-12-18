@@ -8,6 +8,7 @@ stderr '"test/main.func1" function has no effect on the resulting binary'
 # build, and the golden output below proves the deferred calls still run at the
 # end of the enclosing function.
 stderr 'control flow obfuscation for "test/main\.deferRangeFunction" is skipped: a defer inside a range-over-func loop body cannot be converted back to source'
+stderr 'control flow obfuscation for "test/main\.nanRange" is skipped: map keys may contain NaN'
 
 exec ./main
 cmp stderr main.stderr
@@ -724,7 +725,7 @@ func main() {
 	expectPanic("constant slice bound", func() { _ = constSlicePanic() })
 	println("constant bounds panicked")
 
-	// TODO: nanRange()
+	nanRange()
 	mapMutationRange()
 	positionTest()
 }
