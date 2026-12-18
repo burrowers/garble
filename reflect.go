@@ -179,6 +179,7 @@ func (ri *reflectInspector) recordReflection(ssaPkg *ssa.Package) {
 	ri.recordParamStores(ssaPkg)
 	for {
 		prev := ri.recordedCount()
+		ri.recordInstantiatedValues(ssaPkg)
 		ri.ignoreReflectedTypes(ssaPkg)
 		// A reflected receive can mark a parameter of another function as
 		// reflected after that function's own pass is over, so the positions
@@ -1633,14 +1634,11 @@ func (ri *reflectInspector) recordReflectType(fun *ssa.Function, typ types.Type)
 // at one of its call sites: the callee reflects instantiations of the recorded
 // type parameters, so the types this call substitutes are reflected too.
 func (ri *reflectInspector) recordInstantiatedTypeParams(fun *ssa.Function, call *ssa.CallCommon, callName string) {
-	positions := ri.result.ReflectTypeParams[callName]
-	if len(positions) == 0 {
-		return
-	}
 	callee := call.StaticCallee()
 	if callee == nil {
 		// The implementation is only known dynamically, so this call site
-		// cannot tell which types it instantiates.
+		// cannot tell which types it instantiates. The value itself is
+		// resolved by recordInstantiatedValues instead.
 		return
 	}
 	targs := callee.TypeArgs()
@@ -1653,12 +1651,114 @@ func (ri *reflectInspector) recordInstantiatedTypeParams(fun *ssa.Function, call
 	if origin := ssaFuncOrigin(callee); origin.TypeParams() == nil || origin.TypeParams().Len() != len(targs) {
 		return
 	}
+	ri.recordTypeParams(fun, callName, targs)
+}
+
+// recordInstantiatedValues records the type arguments every generic function
+// and method instantiation of this package substitutes. A direct call resolves
+// them at its call site, but the same instantiation held in a map, slice,
+// struct field or interface, passed as an argument or returned to a caller is
+// invoked without a static callee, so its call site cannot name the types it
+// substitutes. The instantiation itself is still an operand of the instruction
+// which builds or passes the value, so its own type arguments are recorded
+// here.
+func (ri *reflectInspector) recordInstantiatedValues(ssaPkg *ssa.Package) {
+	scanPackageInstrs(ssaPkg, func(fun *ssa.Function, inst ssa.Instruction) {
+		for _, op := range inst.Operands(nil) {
+			if op == nil {
+				continue
+			}
+			fn, ok := (*op).(*ssa.Function)
+			if !ok {
+				continue
+			}
+			if name, targs := instantiatedFuncTypeArgs(fn); name != "" {
+				ri.recordTypeParams(fun, name, targs)
+			}
+		}
+	})
+}
+
+// recordTypeParams records the types one call or value substitutes for the
+// reflected type parameters of the named generic function.
+func (ri *reflectInspector) recordTypeParams(fun *ssa.Function, name string, targs []types.Type) {
+	positions := ri.result.ReflectTypeParams[name]
+	if len(positions) == 0 {
+		return
+	}
 	for _, pos := range slices.Sorted(maps.Keys(positions)) {
 		if pos < 0 || pos >= len(targs) {
 			continue
 		}
 		ri.recordReflectType(fun, targs[pos])
 	}
+}
+
+// instantiatedFuncTypeArgs returns the name a function is recorded under in
+// [pkgCache.ReflectTypeParams] together with the type arguments it substitutes,
+// or an empty name when fn is neither a generic instantiation nor a synthetic
+// wrapper of a generic method.
+//
+// A method value or method expression reaches SSA as a $bound or $thunk
+// wrapper, which is not an instance itself: its Object is the method it wraps,
+// whose receiver carries the receiver's type arguments, while its own type
+// arguments are the method's. Receiver arguments precede the method's own, the
+// same order in which the receiver's type parameters precede the method's in
+// [ssa.Function.TypeParams].
+func instantiatedFuncTypeArgs(fn *ssa.Function) (string, []types.Type) {
+	if origin := fn.Origin(); origin != nil {
+		obj, ok := origin.Object().(*types.Func)
+		if !ok || obj == nil {
+			return "", nil
+		}
+		tparams := origin.TypeParams()
+		targs := fn.TypeArgs()
+		if tparams == nil || tparams.Len() == 0 || tparams.Len() != len(targs) {
+			return "", nil
+		}
+		name, _ := stripTypeArgs(reflectFuncName(obj))
+		return name, targs
+	}
+	if fn.Synthetic == "" {
+		return "", nil
+	}
+	obj, ok := fn.Object().(*types.Func)
+	if !ok || obj == nil {
+		return "", nil
+	}
+	origin := obj.Origin()
+	if origin == nil {
+		origin = obj
+	}
+	targs := append(receiverTypeArgs(obj), fn.TypeArgs()...)
+	if len(targs) == 0 {
+		return "", nil
+	}
+	name, _ := stripTypeArgs(reflectFuncName(origin))
+	return name, targs
+}
+
+// receiverTypeArgs returns the type arguments a method's receiver type is
+// instantiated with, or nil for a receiver which is not generic.
+func receiverTypeArgs(obj *types.Func) []types.Type {
+	sig := obj.Signature()
+	if sig == nil || sig.Recv() == nil {
+		return nil
+	}
+	recv := sig.Recv().Type()
+	if ptr, ok := recv.(*types.Pointer); ok {
+		recv = ptr.Elem()
+	}
+	named, ok := recv.(*types.Named)
+	if !ok || named.TypeArgs() == nil {
+		return nil
+	}
+	targs := named.TypeArgs()
+	args := make([]types.Type, 0, targs.Len())
+	for i := range targs.Len() {
+		args = append(args, targs.At(i))
+	}
+	return args
 }
 
 // typeParamUses returns, per generic function in fun's enclosing chain, the

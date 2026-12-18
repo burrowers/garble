@@ -5,7 +5,7 @@ exec ./main
 cmp stdout main.stdout
 
 ! binsubstr main$exe 'garble_main.go' 'test/main' 'importedpkg.','IndirectObfuscated' 'IndirectNamedWithoutReflect' 'AliasIndirectNamedWithReflect' 'AliasIndirectNamedWithoutReflect' 'FmtTypeField' 'LocalObfuscated' 'CallResultObfuscated' 'RecurField'
-binsubstr main$exe 'ReflectInDefined' 'ExportedField2' 'unexportedField2' 'IndirectUnobfuscated' 'IndirectNamedWithReflect' 'ForeignNamedType' 'DownstreamField' 'SiblingField' 'anyTableRow' 'PanicCarriedAlpha' 'GenericPanicAlpha' 'InterfacePanicAlpha' 'DepPanicAlpha' 'RecursiveGenericName' 'RecursiveGenericArgName'
+binsubstr main$exe 'ReflectInDefined' 'ExportedField2' 'TypeForValueMap' 'TypeForValueField' 'TypeForValueArg' 'TypeForValueMethod' 'TypeForValueReceiver' 'unexportedField2' 'IndirectUnobfuscated' 'IndirectNamedWithReflect' 'ForeignNamedType' 'DownstreamField' 'SiblingField' 'anyTableRow' 'PanicCarriedAlpha' 'GenericPanicAlpha' 'InterfacePanicAlpha' 'DepPanicAlpha' 'RecursiveGenericName' 'RecursiveGenericArgName'
 stderr '^\*main\.StoredEarly$'
 stderr '^\*main\.TaintedLate$'
 stderr '^\*main\.FirstParam$'
@@ -205,6 +205,31 @@ func typeForPair[A, B any]() reflect.Type { return reflect.TypeFor[TypeForPair[A
 func typeForClosure[T any]() reflect.Type {
 	return func() reflect.Type { return reflect.TypeFor[T]() }()
 }
+
+// A generic instantiation held as a function value is called without a static
+// callee, so the call site cannot name the types it substitutes: only the
+// instance itself knows them. These routes hold one in a map, a struct field,
+// an argument, a generic method value and a method value of a generic
+// receiver, each with its own struct type.
+type TypeForValueMap struct{ ValueMapField int }
+type TypeForValueField struct{ ValueField int }
+type TypeForValueArg struct{ ValueArgField int }
+type TypeForValueMethod struct{ ValueMethodField int }
+type TypeForValueReceiver struct{ ValueReceiverField int }
+
+type TypeForValueHolder struct{ Fn func() reflect.Type }
+
+var typeForValueMap = map[string]func() reflect.Type{"a": typeForWrapped[TypeForValueMap]}
+var typeForValueField = TypeForValueHolder{Fn: typeForWrapped[TypeForValueField]}
+
+func typeForValuePass(fn func() reflect.Type) reflect.Type { return fn() }
+
+type TypeForValueMethods struct{}
+
+func (TypeForValueMethods) ValueMethod[T any]() reflect.Type { return reflect.TypeFor[T]() }
+
+var typeForValueMethod = map[string]func() reflect.Type{"a": TypeForValueMethods{}.ValueMethod[TypeForValueMethod]}
+var typeForValueReceiver = map[string]func() reflect.Type{"a": TypeForMethod[TypeForValueReceiver]{}.TypeFor}
 
 // A method of a generic type reflects on its receiver's type parameter. go/ssa
 // hands out no body for such a method through MethodValue, and the type
@@ -406,6 +431,11 @@ func main() {
 		{"typeof generic method two params", typeForField(TypeForMethodTwo[TypeForPairArg, TypeOfMethodTwoField]{}.TypeOfSecond(), "MethodArgField")},
 		{"typefor generic method foreign", typeForField(importedpkg.TypeForMethod[TypeForMethodForeignField]{}.TypeFor(), "MethodValueField")},
 		{"typeof generic method foreign", typeForField(importedpkg.TypeForMethod[TypeOfMethodForeignField]{}.TypeOf(), "MethodArgField")},
+		{"typefor value map", typeForField(typeForValueMap["a"](), "ValueMapField")},
+		{"typefor value field", typeForField(typeForValueField.Fn(), "ValueField")},
+		{"typefor value argument", typeForField(typeForValuePass(typeForWrapped[TypeForValueArg]), "ValueArgField")},
+		{"typefor value generic method", typeForField(typeForValueMethod["a"](), "ValueMethodField")},
+		{"typefor value generic receiver", typeForField(typeForValueReceiver["a"](), "ValueReceiverField")},
 	} {
 		fmt.Println(check.label+":", check.got)
 	}
@@ -2780,6 +2810,11 @@ typefor generic method pointer: TypeForMethodPointerField MethodValueField
 typeof generic method two params: TypeOfMethodTwoField MethodArgField
 typefor generic method foreign: TypeForMethodForeignField MethodValueField
 typeof generic method foreign: TypeOfMethodForeignField MethodArgField
+typefor value map: TypeForValueMap ValueMapField
+typefor value field: TypeForValueField ValueField
+typefor value argument: TypeForValueArg ValueArgField
+typefor value generic method: TypeForValueMethod ValueMethodField
+typefor value generic receiver: TypeForValueReceiver ValueReceiverField
 map key: MapKeyReflect KeyName
 func arg: FuncArgReflect ArgName
 method arg: MethodArgReflect MethodArgName
