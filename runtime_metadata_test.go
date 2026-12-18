@@ -165,3 +165,43 @@ func other() string { return "*http2.Transport" }
 		})
 	}
 }
+
+// A cached net/http can be reused by an unrelated main package. Its
+// comparison must also work for packages absent when it was compiled.
+func TestHTTP2CachedComparison(t *testing.T) {
+	t.Skip("TODO: cached net/http must recognize later imports")
+	oldCache := sharedCache
+	t.Cleanup(func() { sharedCache = oldCache })
+	sharedCache = &sharedCacheType{ListedPackages: newListedPackages(), BinaryContentID: []byte("test")}
+	file, err := parser.ParseFile(token.NewFileSet(), "client.go", `package http
+func knownRoundTripperImpl(s string) bool {
+	if s == "*http2.Transport" { return true }
+	return false
+}
+func other() string { return "*http2.Transport" }
+`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transformRuntimeMetadataNames(&listedPackage{ImportPath: "net/http", Standard: true}, file)
+	for i, path := range []string{"example.org/a", "example.org/b"} {
+		pkg := &listedPackage{ImportPath: path, Name: "http2", CompiledGoFiles: []string{"transport.go"}, GarbleActionID: [32]byte{byte(i+1)}}
+		sharedCache.ListedPackages.set(path, pkg)
+		name := pkg.obfuscatedPackageName()
+		if name == "http2" {
+			t.Fatal("package name remains in plaintext")
+		}
+		for _, decl := range file.Decls {
+			fn := decl.(*ast.FuncDecl)
+			want := `"*http2.Transport"`
+			if fn.Name.Name == "knownRoundTripperImpl" {
+				want = strconv.Quote("*" + name + ".Transport")
+			}
+			for node := range ast.Preorder(fn.Body) {
+				if lit, ok := node.(*ast.BasicLit); ok && lit.Value != want {
+					t.Errorf("%s in %s: got %s, want %s", fn.Name, path, lit.Value, want)
+				}
+			}
+		}
+	}
+}
