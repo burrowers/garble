@@ -72,36 +72,18 @@ var runtimeAndLinknamed = map[string]bool{
 }
 
 var compilerIntrinsics = map[string]map[string]bool{
-{{- range $intr := .CompilerIntrinsics }}
-	"{{ $intr.Path }}": {
-{{- range $name := $intr.Names }}
-		"{{ $name.String }}": true, // {{ $name.GoVersionLang }}
-{{- end }}
-	},
-{{- end }}
+{{- template "mapSet" .CompilerIntrinsics }}
 }
 
 // compilerNamedFunctions keep their Go names until compiler symbol emission.
 var compilerNamedFunctions = map[string]map[string]bool{
-{{- range $pkg := .CompilerNamedFunctions }}
-	"{{ $pkg.Path }}": {
-{{- range $name := $pkg.Names }}
-		"{{ $name.String }}": true, // {{ $name.GoVersionLang }}
-{{- end }}
-	},
-{{- end }}
+{{- template "mapSet" .CompilerNamedFunctions }}
 }
 
 // builtinSymbols lists generated compiler, assembler, and linker symbol-name
 // contracts which must survive runtime obfuscation.
 var builtinSymbols = map[string][]string{
-{{- range $pkg := .BuiltinSymbols }}
-	"{{ $pkg.Path }}": {
-{{- range $name := $pkg.Names }}
-		"{{ $name.String }}", // {{ $name.GoVersionLang }}
-{{- end }}
-	},
-{{- end }}
+{{- template "sliceSet" .BuiltinSymbols }}
 }
 
 // blockedLinknameSymbols lists every declaration named by the linker's
@@ -109,18 +91,28 @@ var builtinSymbols = map[string][]string{
 // to its original name before consulting the allowlist, so each declaration
 // must have a symbol-map entry even when no other toolchain consumer names it.
 var blockedLinknameSymbols = map[string][]string{
-{{- range $pkg := .BlockedLinknameSymbols }}
-	"{{ $pkg.Path }}": {
-{{- range $name := $pkg.Names }}
-		"{{ $name.String }}", // {{ $name.GoVersionLang }}
-{{- end }}
-	},
-{{- end }}
+{{- template "sliceSet" .BlockedLinknameSymbols }}
 }
 
 var reflectSkipPkg = map[string]bool{
 	"fmt": true,
 }
+{{define "mapSet" -}}
+{{range $pkg := .}}
+	"{{ $pkg.Path }}": {
+{{- range $name := $pkg.Names }}
+		"{{ $name.String }}": true, // {{ $name.GoVersionLang }}
+{{- end }}
+	},
+{{- end }}{{end}}
+{{- define "sliceSet" -}}
+{{range $pkg := .}}
+	"{{ $pkg.Path }}": {
+{{- range $name := $pkg.Names }}
+		"{{ $name.String }}", // {{ $name.GoVersionLang }}
+{{- end }}
+	},
+{{- end }}{{end}}
 `[1:]))
 
 type tmplData struct {
@@ -464,10 +456,7 @@ func runtimeSourceContracts(goroot versionedString) []string {
 		if entry.IsDir() || filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
-		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-		if err != nil {
-			return err
-		}
+		file := parseToolFile(path, 0)
 		for _, decl := range file.Decls {
 			switch decl := decl.(type) {
 			case *ast.FuncDecl:
@@ -602,6 +591,24 @@ func generateBuiltinSymbols(goroots []versionedString) []tmplIntrinsic {
 	return groupedSymbols(symbols)
 }
 
+// varValue returns the value expression of the package-level var declaration
+// named name, or nil when the file declares no such variable.
+func varValue(file *ast.File, name string) ast.Expr {
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			valueSpec, ok := spec.(*ast.ValueSpec)
+			if ok && len(valueSpec.Names) == 1 && valueSpec.Names[0].Name == name && len(valueSpec.Values) == 1 {
+				return valueSpec.Values[0]
+			}
+		}
+	}
+	return nil
+}
+
 // blockedLinknameSymbols reads cmd/link's blockedLinknames allowlist and splits
 // every package-qualified entry into its package path and declaration name.
 // Pseudo-symbols such as "go:fipsinfo" name no package declaration and stay
@@ -611,41 +618,28 @@ func blockedLinknameSymbols(goroots []versionedString) []tmplIntrinsic {
 	for _, goroot := range goroots {
 		path := filepath.Join(goroot.String, "src", "cmd", "link", "internal", "loader", "loader.go")
 		file := parseToolFile(path, 0)
-		found := false
-		for _, decl := range file.Decls {
-			gen, ok := decl.(*ast.GenDecl)
-			if !ok || gen.Tok != token.VAR {
+		value := varValue(file, "blockedLinknames")
+		if value == nil {
+			panic("blockedLinknames not found in cmd/link/internal/loader/loader.go")
+		}
+		composite, ok := value.(*ast.CompositeLit)
+		if !ok {
+			panic("blockedLinknames is not a composite literal")
+		}
+		for _, elt := range composite.Elts {
+			entry, ok := elt.(*ast.KeyValueExpr)
+			if !ok {
+				panic("blockedLinknames entry is not a key-value pair")
+			}
+			fullName, ok := stringLiteral(entry.Key)
+			if !ok {
+				panic("blockedLinknames key is not a string literal")
+			}
+			dot := strings.LastIndexByte(fullName, '.')
+			if dot < 1 || dot == len(fullName)-1 {
 				continue
 			}
-			for _, spec := range gen.Specs {
-				valueSpec, ok := spec.(*ast.ValueSpec)
-				if !ok || len(valueSpec.Names) != 1 || valueSpec.Names[0].Name != "blockedLinknames" || len(valueSpec.Values) != 1 {
-					continue
-				}
-				composite, ok := valueSpec.Values[0].(*ast.CompositeLit)
-				if !ok {
-					panic("blockedLinknames is not a composite literal")
-				}
-				for _, elt := range composite.Elts {
-					entry, ok := elt.(*ast.KeyValueExpr)
-					if !ok {
-						panic("blockedLinknames entry is not a key-value pair")
-					}
-					fullName, ok := stringLiteral(entry.Key)
-					if !ok {
-						panic("blockedLinknames key is not a string literal")
-					}
-					dot := strings.LastIndexByte(fullName, '.')
-					if dot < 1 || dot == len(fullName)-1 {
-						continue
-					}
-					addSymbol(symbols, fullName[:dot], fullName[dot+1:], goroot)
-				}
-				found = true
-			}
-		}
-		if !found {
-			panic("blockedLinknames not found in cmd/link/internal/loader/loader.go")
+			addSymbol(symbols, fullName[:dot], fullName[dot+1:], goroot)
 		}
 	}
 	return groupedSymbols(symbols)
@@ -660,28 +654,20 @@ func pkgSpecialListPaths(goroots []versionedString, listName string) []versioned
 	for _, goroot := range goroots {
 		path := filepath.Join(goroot.String, "src", "cmd", "internal", "objabi", "pkgspecial.go")
 		file := parseToolFile(path, 0)
-		for _, decl := range file.Decls {
-			gen, ok := decl.(*ast.GenDecl)
-			if !ok || gen.Tok != token.VAR {
-				continue
+		value := varValue(file, listName)
+		if value == nil {
+			continue
+		}
+		composite, ok := value.(*ast.CompositeLit)
+		if !ok {
+			panic(fmt.Sprintf("%s is not a slice literal", listName))
+		}
+		for _, elt := range composite.Elts {
+			entry, ok := stringLiteral(elt)
+			if !ok {
+				panic(fmt.Sprintf("%s has a non-string entry", listName))
 			}
-			for _, spec := range gen.Specs {
-				valueSpec, ok := spec.(*ast.ValueSpec)
-				if !ok || len(valueSpec.Names) != 1 || valueSpec.Names[0].Name != listName || len(valueSpec.Values) != 1 {
-					continue
-				}
-				composite, ok := valueSpec.Values[0].(*ast.CompositeLit)
-				if !ok {
-					panic(fmt.Sprintf("%s is not a slice literal", listName))
-				}
-				for _, elt := range composite.Elts {
-					entry, ok := stringLiteral(elt)
-					if !ok {
-						panic(fmt.Sprintf("%s has a non-string entry", listName))
-					}
-					paths = append(paths, versionedString{String: entry, GoVersionLang: goroot.GoVersionLang})
-				}
-			}
+			paths = append(paths, versionedString{String: entry, GoVersionLang: goroot.GoVersionLang})
 		}
 	}
 	slices.SortFunc(paths, versionedString.Compare)
