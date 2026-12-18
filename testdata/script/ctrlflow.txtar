@@ -533,6 +533,21 @@ func crossBlockPointerReceiverValue(pick bool) (int, byte) {
 	return len(pointed), pointed[0]
 }
 
+// A NaN key cannot be looked up even while its entry still exists.
+// Keep this separate so the deletion tests still exercise the iterator.
+//
+//garble:controlflow flatten_passes=1
+func nanRange() {
+	m := map[any]int{math.NaN(): 7}
+	sum := 0
+	for _, v := range m {
+		sum += v
+	}
+	if sum != 7 {
+		panic("map range lost a NaN key")
+	}
+}
+
 // mapMutationRange ranges over maps that are cleared or whose entries are
 // deleted during the loop. Plain Go stops producing removed entries, keeps
 // producing when only the current entry is deleted, and still visits entries
@@ -709,6 +724,7 @@ func main() {
 	expectPanic("constant slice bound", func() { _ = constSlicePanic() })
 	println("constant bounds panicked")
 
+	// TODO: nanRange()
 	mapMutationRange()
 	positionTest()
 }
