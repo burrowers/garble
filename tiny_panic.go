@@ -105,7 +105,9 @@ func tinyPanicMessages(tf *transformer, file *ast.File) map[string]string {
 		if !ok || len(call.Args) != 1 {
 			continue
 		}
-		id, ok := call.Fun.(*ast.Ident)
+		// A parenthesized builtin callee, such as (panic)("msg"), still
+		// names the panic builtin; only the parentheses around it differ.
+		id, ok := ast.Unparen(call.Fun).(*ast.Ident)
 		if !ok || id.Name != "panic" {
 			continue
 		}
