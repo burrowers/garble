@@ -419,13 +419,17 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 		return
 	}
 	ri.paramStoresDone = true
-	for {
+	for first := true; ; first = false {
 		before := len(ri.result.ReflectChannelSends)
 		// The visitor sees a function's instructions together. Resolve its
 		// summary key once, even when it contains many stores.
 		var last *ssa.Function
 		var name string
 		scanPackageInstrs(ssaPkg, func(fun *ssa.Function, inst ssa.Instruction) {
+			// Only forwarding calls depend on previously recorded sends.
+			if _, call := inst.(ssa.CallInstruction); !first && !call {
+				return
+			}
 			if fun != last {
 				last, name = fun, declaredFuncName(fun)
 			}
@@ -587,6 +591,31 @@ func (ri *reflectInspector) addChannelSend(send reflectChannelSend) {
 	if ri.channelSends != nil {
 		ri.channelSends[send.Func] = append(ri.channelSends[send.Func], send)
 	}
+}
+
+// localChannel reports whether a freshly made channel is only used for
+// sends and receives here. A reflected receive already follows its sends
+// through recordChannelSends. No other package can observe this channel.
+func localChannel(ch ssa.Value) bool {
+	c, ok := ch.(*ssa.MakeChan)
+	if !ok {
+		return false
+	}
+	for _, ref := range *c.Referrers() {
+		switch use := ref.(type) {
+		case *ssa.Send:
+			if use.Chan != c {
+				return false
+			}
+		case *ssa.UnOp:
+			if use.Op != token.ARROW {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // channelSendSource names the declared parameter, or the receiver, a send's
@@ -1204,7 +1233,7 @@ func (ri *reflectInspector) checkFunction(fun *ssa.Function) {
 				// A channel parameter can carry a value boxed here to a
 				// receiver in another package, which reflects on it. Record
 				// the concrete type where it still exists.
-				if hasInterfaceData(inst.X.Type()) {
+				if hasInterfaceData(inst.X.Type()) && !localChannel(inst.Chan) {
 					ri.recordArgReflected(fun, inst.X, make(map[ssa.Value]bool))
 				}
 			case *ssa.Store:
