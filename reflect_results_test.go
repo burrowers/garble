@@ -11,12 +11,10 @@ import (
 	"golang.org/x/tools/go/ssa/ssautil"
 )
 
-func TestReflectedTupleResult(t *testing.T) {
+func buildTestSSAPackage(t *testing.T, src string) *ssa.Package {
+	t.Helper()
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "p.go", `package p
-func pair(a, b any) (any, any) { return a, b }
-func second(a, b any) any { _, y := pair(a, b); return y }
-`, 0)
+	file, err := parser.ParseFile(fset, "p.go", src, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,6 +22,14 @@ func second(a, b any) any { _, y := pair(a, b); return y }
 	if err != nil {
 		t.Fatal(err)
 	}
+	return pkg
+}
+
+func TestReflectedTupleResult(t *testing.T) {
+	pkg := buildTestSSAPackage(t, `package p
+func pair(a, b any) (any, any) { return a, b }
+func second(a, b any) any { _, y := pair(a, b); return y }
+`)
 	// Give the caller the same result summaries it would read from a dependency.
 	var producer reflectInspector
 	producer.recordParamStores(pkg)
@@ -42,20 +48,12 @@ func second(a, b any) any { _, y := pair(a, b); return y }
 }
 
 func TestReflectCommaOK(t *testing.T) {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "p.go", `package p
+	pkg := buildTestSSAPackage(t, `package p
 func lookup(m map[int]any) bool { _, ok := m[0]; return ok }
 func receive(c chan any) bool { _, ok := <-c; return ok }
 func assertion(x any) bool { _, ok := x.(interface{ F() }); return ok }
 func concrete(x any) int { return x.(int) }
-`, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pkg, _, err := ssautil.BuildPackage(&types.Config{}, fset, types.NewPackage("p", "p"), []*ast.File{file}, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+`)
 	for _, name := range []string{"lookup", "receive", "assertion", "concrete"} {
 		fn := pkg.Func(name)
 		var ri reflectInspector
