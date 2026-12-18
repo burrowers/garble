@@ -5,7 +5,7 @@
 
 env GARBLE_EXPERIMENTAL_CONTROLFLOW=1
 
-exec garble -literals build
+exec garble -literals build -asmflags=all=-I=$WORK/asm-include
 exec ./main
 cmp stderr main.stderr
 ! binsubstr main$exe 'test/main' 'addJmp' 'AddImpl' 'garble_'
@@ -27,16 +27,16 @@ stdout 'sum: 42'
 # Ensure that reversing doesn't error with assembly files.
 # It should fail, as there is nothing to reverse, but without any parse error.
 stdin empty-reverse.txt
-! exec garble reverse .
+! exec garble reverse -asmflags=all=-I=$WORK/asm-include .
 ! stderr .
 
 cp imported/imported_amd64.s imported/backing.txt
-exec garble -tiny build -overlay overlay.json
+exec garble -tiny build -asmflags=all=-I=$WORK/asm-include -overlay overlay.json
 exec ./main
 cmp stderr main.stderr
 ! binsubstr main$exe 'addJmp' 'AddImpl'
 
-go build
+go build -asmflags=all=-I=$WORK/asm-include
 exec ./main
 cmp stderr main.stderr
 binsubstr main$exe 'addJmp' 'AddImpl'
@@ -59,6 +59,10 @@ func addJmpPkgName(x, y int32) int32
 
 // goData is used from both assembly and header files.
 var goData = [4]uint64{1, 2, 3, 4}
+
+// includeSymbolData is named by a macro in a header found through an assembler
+// include directory.
+var includeSymbolData = [2]uint64{21, 22}
 
 func modifyGoData()
 func modifyGoData2()
@@ -160,6 +164,15 @@ func nestedAdd()
 // dupValues adds the values of two headers which share a basename.
 func dupValues() int64
 
+// includeOffsets reads go_asm.h constants from headers found through an
+// assembler include directory, one from a header the assembly file includes
+// directly and one from a header a local header includes.
+func includeOffsets() int64
+
+// includeSymbolValue reads a package symbol named by a macro in a header found
+// through an assembler include directory.
+func includeSymbolValue() int64
+
 // blockOffset reads go_asm.h constants from headers the .s file reaches
 // through include directives which a comment surrounds. cmd/asm accepts them
 // because a comment is not a token: it reads '#' and then the next token, so a
@@ -192,6 +205,8 @@ func main() {
 	println(goData[2])
 	println(dupValues())
 	println(blockOffset())
+	println(includeOffsets())
+	println(includeSymbolValue())
 	quotedCommentCall()
 	println(quotedCommentCalls, quotedCommentSize())
 	fmt.Fprintf(os.Stderr, "dot=%x header=%x rune=%x comment=%s commentHeader=%s macro=%x macroHeader=%x name=%s quoted=%s\n", dotData, dotDataHeader, dotRune, commentData, commentDataHeader, dotMacro, dotMacroHeader, nameData, quotedCommentData)
@@ -206,6 +221,9 @@ func main() {
 # include "spaced_amd64.h"
 #include "one/shared.h"
 #include "two/shared.h"
+#include "inc_top_amd64.h"
+#include "inc_local_amd64.h"
+#include "inc_sym_amd64.h"
 /* A comment is not a token, so a directive may follow it. */ #include "block_amd64.h"
 /* A block comment may
    open on one line. */ #include "multiline_amd64.h"
@@ -325,6 +343,17 @@ TEXT ·dupValues(SB), $0-8
 	MOVQ AX, ret+0(FP)
 	RET
 
+TEXT ·includeOffsets(SB), $0-8
+	MOVQ $INC_TOP_OFFSET, AX
+	ADDQ $INC_NESTED_OFFSET, AX
+	MOVQ AX, ret+0(FP)
+	RET
+
+TEXT ·includeSymbolValue(SB), $0-8
+	MOVQ INCLUDE_SYMBOL+0(SB), AX
+	MOVQ AX, ret+0(FP)
+	RET
+
 // The header this reads is reached through an include directive which a block
 // comment precedes, and the one below through a comment that opens on one line
 // and closes on the include line; both are local includes like any other.
@@ -383,6 +412,26 @@ GLOBL ·quotedCommentData(SB), RODATA|NOPTR, $8
 
 -- between_amd64.h --
 #define BETWEEN_OFFSET Args__size
+
+-- inc_local_amd64.h --
+// This local header includes a header found only through the assembler include
+// directory.
+#include "inc_nested_amd64.h"
+
+-- asm-include/inc_top_amd64.h --
+// This header is found only through the assembler include directory and names a
+// go_asm.h constant, so the copy the assembler reads has to rewrite it.
+#define INC_TOP_OFFSET Args_a123
+
+-- asm-include/inc_nested_amd64.h --
+// This header is included from a local header, through the same include
+// directory, and also names a go_asm.h constant.
+#define INC_NESTED_OFFSET Args_a1
+
+-- asm-include/inc_sym_amd64.h --
+// This header is found only through the assembler include directory and names a
+// package symbol.
+#define INCLUDE_SYMBOL ·includeSymbolData
 
 -- one/shared.h --
 #define ONE_VALUE 5
@@ -493,6 +542,8 @@ TEXT ·asmDecl(SB), $0-24
 10
 11
 72
+24
+21
 3 24
 dot=2e6162636465666768696a6b6c6d0000 header=2e6162636465666768696a6b6c6d0000 rune=2e00 comment=http://a.com commentHeader=http://b.com macro=2e6162636465666768696a6b6c6d0000 macroHeader=2e6162636465666768696a6b6c6d0000 name=Args__size::data quoted=abcdefgh
 -- overlay.json --
