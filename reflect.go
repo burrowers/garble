@@ -128,6 +128,10 @@ type reflectInspector struct {
 	// resultParams indexes the parameters a callee returns unchanged, keyed by
 	// the callee's name.
 	resultParams map[string][]reflectResultParam
+	// localResultParams holds the same summaries for function literals, which
+	// have no name to key a package-cache entry by and can only be called from
+	// the package that declares them.
+	localResultParams map[*ssa.Function][]reflectResultParam
 	// channelSends indexes the parameters a callee sends into a channel
 	// reached from another parameter or its receiver, keyed by the callee's
 	// name.
@@ -433,12 +437,15 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 			if fun != last {
 				last, name = fun, declaredFuncName(fun)
 			}
-			if name == "" || fun.Signature.Params().Len() == 0 {
+			if fun.Signature.Params().Len() == 0 {
+				return
+			}
+			if name == "" && fun.Parent() == nil {
 				return
 			}
 			switch inst := inst.(type) {
 			case *ssa.Store:
-				if !hasInterfaceData(inst.Val.Type()) {
+				if name == "" || !hasInterfaceData(inst.Val.Type()) {
 					return
 				}
 				params := ri.paramSources(fun, inst.Val)
@@ -461,6 +468,9 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 					}
 				}
 			case *ssa.MapUpdate:
+				if name == "" {
+					return
+				}
 				global := globalOfAddr(inst.Map)
 				if global == nil {
 					return
@@ -481,11 +491,15 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 						continue
 					}
 					for _, param := range ri.paramSources(fun, result) {
+						if name == "" {
+							ri.addLocalResultParam(fun, reflectResultParam{Param: param, Result: i})
+							continue
+						}
 						ri.addResultParam(reflectResultParam{Func: name, Param: param, Result: i})
 					}
 				}
 			case *ssa.Send:
-				if !hasInterfaceData(inst.X.Type()) {
+				if name == "" || !hasInterfaceData(inst.X.Type()) {
 					return
 				}
 				params := ri.paramSources(fun, inst.X)
@@ -509,6 +523,9 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 					}
 				}
 			case ssa.CallInstruction:
+				if name == "" {
+					return
+				}
 				call := inst.Common()
 				calleeName := staticCallName(call)
 				if calleeName == "" {
@@ -560,6 +577,16 @@ func (ri *reflectInspector) addParamStore(store reflectParamStore) {
 	}
 	ri.seenParamStores[store] = true
 	ri.result.ReflectParamStores = append(ri.result.ReflectParamStores, store)
+	// The summary belongs to this package's own function, so the indexes built
+	// from the dependency caches do not contain it yet.
+	if store.Global != "" {
+		if ri.globalParamStores != nil {
+			ri.globalParamStores[store.Global] = append(ri.globalParamStores[store.Global], store)
+		}
+	} else if ri.fieldParamStores != nil {
+		key := fieldPosition{typ: store.Type, field: store.Field}
+		ri.fieldParamStores[key] = append(ri.fieldParamStores[key], store)
+	}
 }
 
 func (ri *reflectInspector) addResultParam(result reflectResultParam) {
@@ -574,6 +601,26 @@ func (ri *reflectInspector) addResultParam(result reflectResultParam) {
 	}
 	ri.seenResultParams[result] = true
 	ri.result.ReflectResultParams = append(ri.result.ReflectResultParams, result)
+	// Same-package call sites resolve their callee by name, and this summary is
+	// not in the dependency-cache index the package started from.
+	if ri.resultParams != nil {
+		ri.resultParams[result.Func] = append(ri.resultParams[result.Func], result)
+	}
+}
+
+// addLocalResultParam records a returned-parameter summary for a function
+// literal. Only this package can call it, so the summary never enters the
+// package cache and is keyed by the function value itself.
+func (ri *reflectInspector) addLocalResultParam(fun *ssa.Function, result reflectResultParam) {
+	if ri.localResultParams == nil {
+		ri.localResultParams = make(map[*ssa.Function][]reflectResultParam)
+	}
+	for _, existing := range ri.localResultParams[fun] {
+		if existing == result {
+			return
+		}
+	}
+	ri.localResultParams[fun] = append(ri.localResultParams[fun], result)
 }
 
 func (ri *reflectInspector) addChannelSend(send reflectChannelSend) {
@@ -725,6 +772,15 @@ func (ri *reflectInspector) paramSources(fun *ssa.Function, value ssa.Value) []i
 			walk(value.X)
 		case *ssa.Slice:
 			walk(value.X)
+			// Elements stored through an index of the slice are part of the
+			// value, even when slicing the backing array built a new value.
+			if refs := value.Referrers(); refs != nil {
+				for _, ref := range *refs {
+					if addr, ok := ref.(*ssa.IndexAddr); ok && addr.X == value {
+						walk(addr)
+					}
+				}
+			}
 		case *ssa.UnOp:
 			walk(value.X)
 		case *ssa.Phi:
@@ -748,6 +804,37 @@ func (ri *reflectInspector) paramSources(fun *ssa.Function, value ssa.Value) []i
 					}
 				}
 			}
+		case *ssa.MakeMap:
+			// The entries of a map a function returns hold the values its
+			// updates stored, including a key of interface type.
+			if refs := value.Referrers(); refs != nil {
+				for _, ref := range *refs {
+					if update, ok := ref.(*ssa.MapUpdate); ok && update.Map == value {
+						walk(update.Value)
+						walk(update.Key)
+					}
+				}
+			}
+		case *ssa.MakeSlice:
+			// A freshly made slice a function returns writes its elements
+			// through addresses derived from it.
+			if refs := value.Referrers(); refs != nil {
+				for _, ref := range *refs {
+					if addr, ok := ref.(*ssa.IndexAddr); ok && addr.X == value {
+						walk(addr)
+					}
+				}
+			}
+		case *ssa.FieldAddr:
+			// A returned struct literal is a local allocation whose fields are
+			// written through field addresses, including unnamed struct types.
+			if refs := value.Referrers(); refs != nil {
+				for _, ref := range *refs {
+					if store, ok := ref.(*ssa.Store); ok && store.Addr == value {
+						walk(store.Val)
+					}
+				}
+			}
 		case *ssa.Alloc:
 			if refs := value.Referrers(); refs != nil {
 				for _, ref := range *refs {
@@ -759,6 +846,10 @@ func (ri *reflectInspector) paramSources(fun *ssa.Function, value ssa.Value) []i
 					case *ssa.IndexAddr:
 						// An array the value allocates keeps its elements, as
 						// the backing array of a variadic argument does.
+						walk(ref)
+					case *ssa.FieldAddr:
+						// A struct allocation stores its fields through field
+						// addresses, so the field values are part of the value.
 						walk(ref)
 					}
 				}
@@ -812,11 +903,16 @@ func (ri *reflectInspector) markStoredArgument(fun *ssa.Function, store reflectP
 // callee returns unchanged, so reflection on that result reaches the caller's
 // value.
 func (ri *reflectInspector) recordReturnedParam(fun *ssa.Function, call *ssa.CallCommon, result int, visited map[ssa.Value]bool) {
-	name := staticCallName(call)
-	if name == "" {
-		return
+	var summaries []reflectResultParam
+	if name := staticCallName(call); name != "" {
+		summaries = ri.resultParams[name]
+	} else if callee := call.StaticCallee(); callee != nil {
+		summaries = ri.localResultParams[callee]
+		if summaries == nil {
+			summaries = ri.localResultParams[ssaFuncOrigin(callee)]
+		}
 	}
-	for _, returned := range ri.resultParams[name] {
+	for _, returned := range summaries {
 		if returned.Result != result {
 			continue
 		}

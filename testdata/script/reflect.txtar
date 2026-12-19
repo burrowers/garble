@@ -747,6 +747,7 @@ func main() {
 	checkForeignStores()
 	checkClosureCaptureAny()
 	checkForeignChan()
+	checkLocalReturn()
 }
 
 func rangeFuncSequence(yield func(int) bool) {
@@ -2752,6 +2753,85 @@ func reportForeign(route string, value any, field string) {
 	fmt.Printf("foreign store %s: type=%s field=%s ok=%v\n", route, t.Name(), f.Name, ok)
 }
 
+-- local_return.go --
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+
+	"test/main/foreignstore"
+)
+
+// A concrete type that reaches reflection only through a same-package helper's
+// interface parameter must keep its field names, just like the routes through
+// an imported package. Each route uses its own struct type and field name,
+// because reflection records names per type and one agreeing route would
+// otherwise mask the others.
+type localReturnDirect struct{ LocalReturnDirectField string }
+type localReturnIdentity struct{ LocalReturnIdentityField string }
+type localReturnNamed struct{ LocalReturnNamedField string }
+type localReturnChain struct{ LocalReturnChainField string }
+type localReturnSlice struct{ LocalReturnSliceField string }
+type localReturnAppend struct{ LocalReturnAppendField string }
+type localReturnArray struct{ LocalReturnArrayField string }
+type localReturnMap struct{ LocalReturnMapField string }
+type localReturnStruct struct{ LocalReturnStructField string }
+type localReturnPointer struct{ LocalReturnPointerField string }
+type localReturnNamedSlice struct{ LocalReturnNamedSliceField string }
+type localReturnIndex struct{ LocalReturnIndexField string }
+type localReturnClosure struct{ LocalReturnClosureField string }
+type localReturnMethod struct{ LocalReturnMethodField string }
+type localReturnVariadic struct{ LocalReturnVariadicField string }
+type localReturnImported struct{ LocalReturnImportedField string }
+
+type localReturnSliceType []any
+
+func localReturnIdentityFn(v any) any                    { return v }
+func localReturnNamedFn(v any) (out any)                 { return v }
+func localReturnChainFn(v any) any                       { return localReturnNamedFn(localReturnIdentityFn(v)) }
+func localReturnSliceFn(v any) []any                     { return []any{v} }
+func localReturnAppendFn(v any) []any                    { return append([]any{}, v) }
+func localReturnArrayFn(v any) [1]any                    { return [1]any{v} }
+func localReturnMapFn(v any) map[string]any              { return map[string]any{"k": v} }
+func localReturnStructFn(v any) struct{ V any }          { return struct{ V any }{V: v} }
+func localReturnPointerFn(v any) *[]any                  { s := []any{v}; return &s }
+func localReturnNamedSliceFn(v any) localReturnSliceType { return localReturnSliceType{v} }
+func localReturnIndexFn(v any) []any                     { s := make([]any, 1); s[0] = v; return s }
+func localReturnVariadicFn(vals ...any) []any            { return vals }
+
+type localReturnMethodHolder struct{}
+
+func (localReturnMethodHolder) pass(v any) any { return v }
+
+func showLocalReturn(route string, value any) {
+	b, err := json.Marshal(value)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("local return %s: %s\n", route, b)
+}
+
+func checkLocalReturn() {
+	showLocalReturn("direct", []any{localReturnDirect{LocalReturnDirectField: "a"}})
+	showLocalReturn("identity", localReturnIdentityFn(localReturnIdentity{LocalReturnIdentityField: "b"}))
+	showLocalReturn("named", localReturnNamedFn(localReturnNamed{LocalReturnNamedField: "c"}))
+	showLocalReturn("chain", localReturnChainFn(localReturnChain{LocalReturnChainField: "d"}))
+	showLocalReturn("slice", localReturnSliceFn(localReturnSlice{LocalReturnSliceField: "e"}))
+	showLocalReturn("append", localReturnAppendFn(localReturnAppend{LocalReturnAppendField: "f"}))
+	showLocalReturn("array", localReturnArrayFn(localReturnArray{LocalReturnArrayField: "g"}))
+	showLocalReturn("map", localReturnMapFn(localReturnMap{LocalReturnMapField: "h"}))
+	showLocalReturn("struct", localReturnStructFn(localReturnStruct{LocalReturnStructField: "i"}))
+	showLocalReturn("pointer", localReturnPointerFn(localReturnPointer{LocalReturnPointerField: "j"}))
+	showLocalReturn("namedslice", localReturnNamedSliceFn(localReturnNamedSlice{LocalReturnNamedSliceField: "k"}))
+	showLocalReturn("index", localReturnIndexFn(localReturnIndex{LocalReturnIndexField: "l"}))
+	closure := func(v any) []any { return []any{v} }
+	showLocalReturn("closure", closure(localReturnClosure{LocalReturnClosureField: "m"}))
+	showLocalReturn("method", localReturnMethodHolder{}.pass(localReturnMethod{LocalReturnMethodField: "n"}))
+	showLocalReturn("variadic", localReturnVariadicFn(localReturnVariadic{LocalReturnVariadicField: "o"}))
+	showLocalReturn("imported", foreignstore.Identity(localReturnImported{LocalReturnImportedField: "p"}))
+}
+
 -- main.stdout --
 M called
 ok MakeFunc
@@ -2898,6 +2978,22 @@ foreign store chan slice: type=foreignChanSlicePayload field=ForeignChanSliceAlp
 foreign store chan wrap: type=foreignChanWrapPayload field=ForeignChanWrapAlpha ok=true
 foreign store chan ptr method: type=foreignPtrMethodPayload field=ForeignPtrMethodAlpha ok=true
 foreign store chan own: type=OwnSend field=OwnSendAlpha ok=true
+local return direct: [{"LocalReturnDirectField":"a"}]
+local return identity: {"LocalReturnIdentityField":"b"}
+local return named: {"LocalReturnNamedField":"c"}
+local return chain: {"LocalReturnChainField":"d"}
+local return slice: [{"LocalReturnSliceField":"e"}]
+local return append: [{"LocalReturnAppendField":"f"}]
+local return array: [{"LocalReturnArrayField":"g"}]
+local return map: {"k":{"LocalReturnMapField":"h"}}
+local return struct: {"V":{"LocalReturnStructField":"i"}}
+local return pointer: [{"LocalReturnPointerField":"j"}]
+local return namedslice: [{"LocalReturnNamedSliceField":"k"}]
+local return index: [{"LocalReturnIndexField":"l"}]
+local return closure: [{"LocalReturnClosureField":"m"}]
+local return method: {"LocalReturnMethodField":"n"}
+local return variadic: [{"LocalReturnVariadicField":"o"}]
+local return imported: {"LocalReturnImportedField":"p"}
 range defer 2
 range defer 1
 range defer 0
