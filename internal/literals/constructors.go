@@ -294,43 +294,33 @@ func typeArgExpr(file *ast.File, info *types.Info, typ types.Type) ast.Expr {
 		info.Uses[ident] = t.Obj()
 		return ident
 	case *types.Pointer:
-		elem := typeArgExpr(file, info, t.Elem())
-		if elem == nil {
-			return nil
+		if elem := typeArgExpr(file, info, t.Elem()); elem != nil {
+			return &ast.StarExpr{X: elem}
 		}
-		return &ast.StarExpr{X: elem}
 	case *types.Slice:
-		elem := typeArgExpr(file, info, t.Elem())
-		if elem == nil {
-			return nil
+		if elem := typeArgExpr(file, info, t.Elem()); elem != nil {
+			return &ast.ArrayType{Elt: elem}
 		}
-		return &ast.ArrayType{Elt: elem}
 	case *types.Array:
-		elem := typeArgExpr(file, info, t.Elem())
-		if elem == nil {
-			return nil
+		if elem := typeArgExpr(file, info, t.Elem()); elem != nil {
+			return &ast.ArrayType{Len: ah.IntLit(int(t.Len())), Elt: elem}
 		}
-		return &ast.ArrayType{Len: ah.IntLit(int(t.Len())), Elt: elem}
 	case *types.Map:
 		key := typeArgExpr(file, info, t.Key())
-		value := typeArgExpr(file, info, t.Elem())
-		if key == nil || value == nil {
-			return nil
+		if value := typeArgExpr(file, info, t.Elem()); key != nil && value != nil {
+			return &ast.MapType{Key: key, Value: value}
 		}
-		return &ast.MapType{Key: key, Value: value}
 	case *types.Chan:
-		elem := typeArgExpr(file, info, t.Elem())
-		if elem == nil {
-			return nil
+		if elem := typeArgExpr(file, info, t.Elem()); elem != nil {
+			dir := ast.SEND | ast.RECV
+			switch t.Dir() {
+			case types.SendOnly:
+				dir = ast.SEND
+			case types.RecvOnly:
+				dir = ast.RECV
+			}
+			return &ast.ChanType{Dir: dir, Value: elem}
 		}
-		dir := ast.SEND | ast.RECV
-		switch t.Dir() {
-		case types.SendOnly:
-			dir = ast.SEND
-		case types.RecvOnly:
-			dir = ast.RECV
-		}
-		return &ast.ChanType{Dir: dir, Value: elem}
 	}
 	return nil
 }
