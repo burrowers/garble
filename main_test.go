@@ -307,34 +307,24 @@ func generateLiterals(ts *testscript.TestScript, neg bool, args []string) {
 
 	var statements []ast.Stmt
 
+	appendLiteral := func(size int) {
+		buffer := make([]byte, size)
+		testRand.Read(buffer)
+		statements = append(statements, &ast.AssignStmt{
+			Lhs: []ast.Expr{ast.NewIdent("x")},
+			Tok: token.ADD_ASSIGN,
+			Rhs: []ast.Expr{ah.StringLit(string(buffer) + uniqueLitString)},
+		})
+	}
+
 	// 100 literals up to MaxSize, all containing uniqueLitString.
 	for range 100 {
-		randSize := testRand.Intn(literals.MaxSize - len(uniqueLitString) + 1)
-		buffer := make([]byte, randSize)
-		testRand.Read(buffer)
-		statements = append(
-			statements,
-			&ast.AssignStmt{
-				Lhs: []ast.Expr{ast.NewIdent("x")},
-				Tok: token.ADD_ASSIGN,
-				Rhs: []ast.Expr{ah.StringLit(string(buffer) + uniqueLitString)},
-			},
-		)
+		appendLiteral(testRand.Intn(literals.MaxSize - len(uniqueLitString) + 1))
 	}
 
 	// 5 huge literals past MaxSize exercise the bounded-AST decoder.
 	for range 5 {
-		size := literals.MaxSize + 1 + testRand.Intn(128<<10)
-		buffer := make([]byte, size)
-		testRand.Read(buffer)
-		statements = append(
-			statements,
-			&ast.AssignStmt{
-				Lhs: []ast.Expr{ast.NewIdent("x")},
-				Tok: token.ADD_ASSIGN,
-				Rhs: []ast.Expr{ah.StringLit(string(buffer) + uniqueLitString)},
-			},
-		)
+		appendLiteral(literals.MaxSize + 1 + testRand.Intn(128<<10))
 	}
 
 	// An `init` function which includes all assignments from above
