@@ -9,6 +9,7 @@ import (
 	"math"
 	mathrand "math/rand"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -170,6 +171,25 @@ func freshPrefixes(files []*ast.File, pkg *types.Package, local, imp string) (st
 	return local, imp
 }
 
+// generatedFileName returns the basename for the file which holds the converted
+// declarations. The original source files and the generated one are written
+// into the same temporary directory, so the generated name must not collide
+// with any source file basename of the package. The default name is kept unless
+// a source file already uses it.
+func generatedFileName(fset *token.FileSet, files []*ast.File) string {
+	used := make(map[string]bool, len(files))
+	for _, file := range files {
+		if f := fset.File(file.Pos()); f != nil {
+			used[filepath.Base(f.Name())] = true
+		}
+	}
+	name := mergedFileName
+	for suffix := 1; used[name]; suffix++ {
+		name = fmt.Sprintf("%s_%d.go", strings.TrimSuffix(mergedFileName, ".go"), suffix)
+	}
+	return name
+}
+
 // Obfuscate obfuscates control flow of all functions with directive using control flattening.
 // All obfuscated functions are removed from the original file and moved to the new one.
 // Obfuscation can be customized by passing parameters from the directive, example:
@@ -269,11 +289,12 @@ func Obfuscate(fset *token.FileSet, ssaPkg *ssa.Package, files []*ast.File, obfR
 		return
 	}
 
+	newFileName = generatedFileName(fset, files)
 	newFile = &ast.File{
 		Package: token.Pos(fset.Base()),
 		Name:    ast.NewIdent(files[0].Name.Name),
 	}
-	fset.AddFile(mergedFileName, int(newFile.Package), 1) // required for correct printer output
+	fset.AddFile(newFileName, int(newFile.Package), 1) // required for correct printer output
 
 	imports := make(map[string]string)
 	funcConfig.ImportNameResolver = func(pkg *types.Package) *ast.Ident {
@@ -392,6 +413,5 @@ func Obfuscate(fset *token.FileSet, ssaPkg *ssa.Package, files []*ast.File, obfR
 		newFile.Decls = append(newFile.Decls, astFunc)
 	}
 
-	newFileName = mergedFileName
 	return
 }
