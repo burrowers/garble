@@ -1,0 +1,43 @@
+From 0a50e37c3114d8e94131131dae0a09bf8ac0c08c Mon Sep 17 00:00:00 2001
+From: Paul Scheduikat <luantak@pm.me>
+Date: Sat, 19 Dec 2026 03:54:30 +0000
+Subject: [PATCH] compile: keep the atomic coverage-counter rule under
+ obfuscation
+
+The inliner treats the sync/atomic.AddUint32 and StoreUint32 calls that
+cmd/cover synthesizes for -covermode=atomic as zero-cost, so coverage
+instrumentation does not change inlining decisions. The rule compares the
+callee's package path with "sync/atomic" and its declaration name with
+"AddUint32" or "StoreUint32". Garble hashes both spellings and no compiler
+patch translates this comparison, so every covered function is charged 28
+extra units and functions that plain Go fits into the 80-unit budget are
+refused, failing allocation-sensitive tests such as crypto/ed25519's
+TestAllocations.
+
+Resolve the package path and declaration name through
+objabi.OriginalPackageSymbol, matching the other cheap-call rules in this
+file.
+
+Refs burrowers/garble#1558
+---
+ cmd/compile/internal/inline/inl.go | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/cmd/compile/internal/inline/inl.go b/cmd/compile/internal/inline/inl.go
+index dd04102..6e95e6c 100644
+--- a/cmd/compile/internal/inline/inl.go
++++ b/cmd/compile/internal/inline/inl.go
+@@ -1341,8 +1341,8 @@ func isAtomicCoverageCounterUpdate(cn *ir.CallExpr) bool {
+ 	if name.Class != ir.PFUNC {
+ 		return false
+ 	}
+-	fn := name.Sym().Name
+-	if name.Sym().Pkg.Path != "sync/atomic" ||
++	pkgPath, fn := objabi.OriginalPackageSymbol(name.Sym().Pkg.Path, name.Sym().Name)
++	if pkgPath != "sync/atomic" ||
+ 		(fn != "AddUint32" && fn != "StoreUint32") {
+ 		return false
+ 	}
+-- 
+2.47.3
+
