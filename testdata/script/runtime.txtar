@@ -72,16 +72,18 @@ stdin stderr
 exec garble reverse -gcflags=hash/fnv=-m hash/fnv
 stdout -count=6 'can inline .*\.AppendBinary'
 
-# The inliner also discounts encoding/binary's byte-order reads, keyed on the
-# callee's package path and a receiver-qualified method name. Both halves are
-# obfuscated, so the rule loses the discount and costs the same function 31
-# units more than plain Go, which turns an inlinable function into a refused
-# one. The plain build calibrates the probe against the current inliner.
-[amd64] exec go build -gcflags=test/runtimeobfuscation/binaryread=-m ./binaryread
+# The inliner discounts the sync/atomic counter calls that cmd/cover emits in
+# -covermode=atomic builds, keyed on their package path and declaration names.
+# Garble hashes those spellings, so a covered function would cost 28 units more
+# than plain Go and lose its inline verdict. The same probe still exercises the
+# encoding/binary cheap-call rule: losing that discount adds 31 units and also
+# flips the verdict. The plain build calibrates the probe against the current
+# inliner.
+[amd64] exec go build -cover -covermode=atomic -gcflags=test/runtimeobfuscation/binaryread=-m ./binaryread
 [amd64] stderr 'can inline Read'
-[amd64] exec garble build -gcflags=test/runtimeobfuscation/binaryread=-m ./binaryread
+[amd64] exec garble build -cover -covermode=atomic -gcflags=test/runtimeobfuscation/binaryread=-m ./binaryread
 [amd64] stdin stderr
-[amd64] exec garble reverse -gcflags=test/runtimeobfuscation/binaryread=-m ./binaryread
+[amd64] exec garble reverse -cover -covermode=atomic -gcflags=test/runtimeobfuscation/binaryread=-m ./binaryread
 [amd64] stdout 'can inline Read'
 
 # Recognizing the obfuscated runtime.newobject without also translating the
