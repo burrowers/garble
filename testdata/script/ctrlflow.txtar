@@ -80,10 +80,12 @@ stderr 'controlflow directive on test/main/allocfield\.main: variable _s2a_[0-9]
 stderr 'type test/main/allocfield/other\.purse: type cannot be written from another package, and no unnamed equivalent is assignable'
 
 # An exported named basic type of another package is writable from the converted
-# file, so a cross-block value of it builds and prints plain Go's result.
+# file, so a cross-block value of it builds and prints plain Go's result. The
+# package also has source files named like the converter's generated file and
+# its next candidate, which must both keep their own names and content.
 exec garble build -o=writable-bin$exe ./writable
 exec ./writable-bin$exe
-stderr '^2$'
+stderr '^2 kept also kept 2 -2$'
 
 # The trash generator synthesizes arguments for dependency functions it picks.
 # It must skip a function whose parameter type the generated file cannot write:
@@ -1047,8 +1049,29 @@ func main() {
 	if len(os.Args) > 1 {
 		r = other.MakeRank(5)
 	}
-	println(int(r * 2))
+	println(int(r*2), collisionMarker, secondCollisionMarker, collideDelta(1), collideDelta(-1))
 }
+-- writable/GARBLE_controlflow.go --
+package main
+
+// A user source file named like the file the control-flow converter generates
+// must coexist with the generated declarations in the temporary package
+// directory instead of failing with "file exists".
+var collisionMarker = "kept"
+
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func collideDelta(n int) int {
+	if n > 0 {
+		return n + 1
+	}
+	return n - 1
+}
+-- writable/GARBLE_controlflow_1.go --
+package main
+
+// The converter's next candidate name is already in use too, so it has to keep
+// looking for a free basename.
+var secondCollisionMarker = "also kept"
 -- writable/other/other.go --
 package other
 
