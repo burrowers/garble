@@ -54,6 +54,7 @@ var compilerOverlayFiles = []string{
 	"cmd/compile/internal/ssagen/ssa.go",
 	"cmd/compile/internal/ssagen/abi.go",
 	"cmd/compile/internal/ssa/rewrite.go",
+	"cmd/compile/internal/ssa/cpufeatures.go",
 	"cmd/compile/internal/ssa/writebarrier.go",
 	"cmd/compile/internal/ssa/pair.go",
 	"cmd/compile/internal/types/pkg.go",

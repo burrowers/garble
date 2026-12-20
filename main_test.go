@@ -700,6 +700,10 @@ func TestTranslatedNameCheckSymbols(t *testing.T) {
 		!slices.Contains(mappedToolchainSymbols["internal/abi"], "NoEscape") {
 		t.Error("internal/abi.NoEscape must use the translated symbol map for cheap-call recognition")
 	}
+	if isToolchainNameDependency("internal/cpu", "X86") ||
+		!slices.Contains(mappedToolchainSymbols["internal/cpu"], "X86") {
+		t.Error("internal/cpu.X86 must use the translated symbol map for cpufeatures guard recognition")
+	}
 }
 
 // The patched linker translates a linkname reference back to its original
