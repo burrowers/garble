@@ -51,7 +51,8 @@ exec garble build '-gcflags=test/intrinsic/simdprog=-d=ssa/cpufeatures/debug=2 -
 # The CPU-feature guard matches the internal/cpu.X86 symbol and switches on
 # the loaded feature field name, so both have to survive obfuscation for the
 # guarded mask AND to get the AVX-512 feature and rewrite to KANDW.
-[amd64] ! stderr 'KANDW'
+[amd64] stderr 'has features avx\+avx2\+avx512'
+[amd64] stderr 'KANDW'
 exec ./simdmain$exe
 stdout '^simdok 311 16$'
 stdout '^portableok true$'

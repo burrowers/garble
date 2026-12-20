@@ -283,6 +283,13 @@ func hashWithStruct(strct *types.Struct, field *types.Var) string {
 		// map entry to recover it, so this one name stays as written.
 		return field.Name()
 	}
+	if isCPUFeatureGuardField(strct, field) {
+		// cmd/compile's cpufeatures pass recognizes a guard on internal/cpu.X86
+		// and switches on the loaded field's name to derive the CPU features of
+		// the guarded block. The symbol check is translated through the symbol
+		// map, while a hashed field name has no entry to recover it.
+		return field.Name()
+	}
 	// Here we use a bundled and modified version of x/tools/go/types/typeutil.NewHasher.Hash
 	// which includes two crucial modifications:
 	//
@@ -300,6 +307,42 @@ func hashWithStruct(strct *types.Struct, field *types.Var) string {
 		salt = withGarbleHash[:]
 	}
 	return hashWithCustomSalt(salt, field.Name())
+}
+
+// isCPUFeatureGuardField reports whether field is one of the internal/cpu.X86
+// feature flags the compiler's cpufeatures pass switches on. The shape decides
+// this like it does for reflect header fields: a struct holding a
+// CacheLinePad and the bool HasAVX field is the X86 feature struct, so
+// equal-shaped structs keep naming their fields consistently for conversions.
+func isCPUFeatureGuardField(strct *types.Struct, field *types.Var) bool {
+	boolType := types.Typ[types.Bool]
+	if !types.Identical(field.Type(), boolType) {
+		return false
+	}
+	switch field.Name() {
+	case "HasAVX", "HasAVXVNNI", "HasAVX2",
+		"HasAVX512", "HasAVX512F", "HasAVX512CD", "HasAVX512BW", "HasAVX512DQ",
+		"HasAVX512VL", "HasAVX512VPCLMULQDQ", "HasAVX512GFNI", "HasAVX512VNNI",
+		"HasAVX512VBMI", "HasAVX512VBMI2", "HasAVX512BITALG",
+		"HasAVX512VPOPCNTDQ",
+		"HasBMI1", "HasBMI2",
+		"HasAES", "HasADX", "HasERMS", "HasFSRM", "HasFMA", "HasGFNI",
+		"HasOSXSAVE", "HasPCLMULQDQ", "HasPOPCNT", "HasRDTSCP", "HasSHA",
+		"HasSSE3", "HasSSSE3", "HasSSE41", "HasSSE42":
+	default:
+		return false
+	}
+	hasPad, hasAVX := false, false
+	for f := range strct.Fields() {
+		if f.Name() == "HasAVX" && types.Identical(f.Type(), boolType) {
+			hasAVX = true
+		}
+		if tn := namedType(f.Type()); tn != nil && tn.Pkg() != nil &&
+			tn.Pkg().Path() == "internal/cpu" && tn.Name() == "CacheLinePad" {
+			hasPad = true
+		}
+	}
+	return hasPad && hasAVX
 }
 
 // isReflectHeaderDataField reports whether field is the Data field of a struct

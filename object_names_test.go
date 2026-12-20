@@ -37,6 +37,63 @@ func objectNamesTransformer(t *testing.T, path, source string) *transformer {
 	return &transformer{curPkg: lpkg, pkg: pkg}
 }
 
+func TestCPUFeatureFieldNames(t *testing.T) {
+	tf := objectNamesTransformer(t, "internal/cpu", `package cpu
+type CacheLinePad struct{ _ [64]byte }
+var X86 struct {
+	_ CacheLinePad
+	HasAVX bool
+	HasAES bool
+	HasVAES bool
+}
+var Plain struct{ HasAVX bool }
+var OtherPad struct {
+	_ CacheLinePad
+	HasAES bool
+}
+`)
+	sharedCache.BinaryContentID = []byte("test")
+	fieldsOf := func(name string) *types.Struct {
+		obj := tf.pkg.Scope().Lookup(name)
+		if obj == nil {
+			t.Fatalf("missing %s", name)
+		}
+		strct, ok := obj.Type().Underlying().(*types.Struct)
+		if !ok {
+			t.Fatalf("%s is not a struct", name)
+		}
+		return strct
+	}
+	x86 := fieldsOf("X86")
+	for field := range x86.Fields() {
+		got := hashWithStruct(x86, field)
+		switch field.Name() {
+		case "HasAVX", "HasAES":
+			if got != field.Name() {
+				t.Errorf("X86.%s was hashed to %q", field.Name(), got)
+			}
+		case "HasVAES":
+			if got == field.Name() {
+				t.Error("X86.HasVAES unexpectedly kept its name")
+			}
+		}
+	}
+	for _, tc := range []struct{ strct, field string }{
+		{"Plain", "HasAVX"},
+		{"OtherPad", "HasAES"},
+	} {
+		strct := fieldsOf(tc.strct)
+		for field := range strct.Fields() {
+			if field.Name() != tc.field {
+				continue
+			}
+			if got := hashWithStruct(strct, field); got == field.Name() {
+				t.Errorf("%s.%s unexpectedly kept its name", tc.strct, field.Name())
+			}
+		}
+	}
+}
+
 func TestObfuscatedCoverageNames(t *testing.T) {
 	for _, path := range []string{"example/names", "example/names [example/names.test]"} {
 		t.Run(path, func(t *testing.T) {

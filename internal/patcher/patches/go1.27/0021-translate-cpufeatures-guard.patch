@@ -1,0 +1,47 @@
+From 80169f2e6fa2d2f4f0fa1b77d48f5a28382fb9a2 Mon Sep 17 00:00:00 2001
+From: Paul Scheduikat <luantak@pm.me>
+Date: Sun, 20 Dec 2026 16:45:37 +0000
+Subject: [PATCH] compile: translate the cpufeatures CPU guard under
+ obfuscation
+
+The cpufeatures pass recognizes a guard on internal/cpu.X86 by comparing the
+address's symbol name against that plaintext spelling, and then matches the
+struct field name at the loaded offset. Garble hashes both the package path and
+the declaration, and it hashes struct field names with the struct's identity as
+salt, so the symbol check never matched and every feature-guarded SIMD rewrite
+lost its features.
+
+Resolve the symbol name through objabi.OriginalFuncName, with X86 recorded in
+the symbol map, and keep the X86 feature field names as written so the field
+switch can still match. The field exemption is keyed on the struct shape: only
+a struct with an internal/cpu.CacheLinePad field and a bool HasAVX field is
+treated as the X86 feature struct, which keeps equal-shaped structs naming
+their fields consistently for conversions.
+---
+ cmd/compile/internal/ssa/cpufeatures.go | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/cmd/compile/internal/ssa/cpufeatures.go b/cmd/compile/internal/ssa/cpufeatures.go
+index e668958..90f0e01 100644
+--- a/cmd/compile/internal/ssa/cpufeatures.go
++++ b/cmd/compile/internal/ssa/cpufeatures.go
+@@ -7,6 +7,7 @@ package ssa
+ import (
+ 	"cmd/compile/internal/types"
+ 	"cmd/internal/obj"
++	"cmd/internal/objabi"
+ 	"fmt"
+ 	"internal/goarch"
+ )
+@@ -48,7 +49,7 @@ func ifEffect(b *Block) (features CPUfeatures, taken int) {
+ 		return
+ 	}
+ 	sym := addr.Aux.(*obj.LSym)
+-	if sym.Name != "internal/cpu.X86" {
++	if objabi.OriginalFuncName(sym.Name) != "internal/cpu.X86" {
+ 		return
+ 	}
+ 	o := offPtr.AuxInt
+-- 
+2.47.3
+

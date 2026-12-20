@@ -711,6 +711,10 @@ func isToolchainNameDependency(path, name string) bool {
 // patched tools recover even though their source names are obfuscated.
 var mappedToolchainSymbols = map[string][]string{
 	"internal/abi": {"EscapeNonString", "NoEscape", "FuncPCABI0", "FuncPCABIInternal"},
+	// The compiler's cpufeatures pass recognizes a guard on internal/cpu.X86
+	// by its symbol name; both the package path and the declaration name are
+	// hashed, and the pass switches on the X86 feature field names.
+	"internal/cpu": {"X86"},
 	"reflect":      {"Value", "Method", "rtype", "interfaceType", "callMethod", "callReflect", "makeFuncStub", "methodValueCall", "SliceHeader", "StringHeader"},
 	"structs":      {"HostLayout"},
 	"embed":        {"FS"},
