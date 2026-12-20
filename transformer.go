@@ -718,7 +718,11 @@ var mappedToolchainSymbols = map[string][]string{
 	"reflect":      {"Value", "Method", "rtype", "interfaceType", "callMethod", "callReflect", "makeFuncStub", "methodValueCall", "SliceHeader", "StringHeader"},
 	"structs":      {"HostLayout"},
 	"embed":        {"FS"},
-	"runtime":      {"getg"},
+	// The new inliner's exit-call predicate recognizes os.Exit by its package
+	// path and declaration name, so the symbol map has to recover the original
+	// spelling for obfuscated builds.
+	"os":      {"Exit"},
+	"runtime": {"getg"},
 	// The compiler's b.Loop keep-alive pass recognizes testing.(*B).Loop by
 	// its package path and receiver-qualified method symbol, so both halves
 	// need their original spelling back.
