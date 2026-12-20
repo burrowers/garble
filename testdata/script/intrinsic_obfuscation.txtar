@@ -47,10 +47,15 @@ grep '^type HostLayout ' $WORK/debug/source/structs/hostlayout.go
 # recognizes its package path, declarations and generated bridge references by
 # name, so the program also uses the portable vectors and their layout.
 env GOEXPERIMENT=simd
-exec garble build -o=simdmain$exe ./simdprog
+exec garble build '-gcflags=test/intrinsic/simdprog=-d=ssa/cpufeatures/debug=2 -S' -o=simdmain$exe ./simdprog
+# The CPU-feature guard matches the internal/cpu.X86 symbol and switches on
+# the loaded feature field name, so both have to survive obfuscation for the
+# guarded mask AND to get the AVX-512 feature and rewrite to KANDW.
+[amd64] ! stderr 'KANDW'
 exec ./simdmain$exe
 stdout '^simdok 311 16$'
 stdout '^portableok true$'
+stdout '^maskok true$'
 -- go.mod --
 module test/intrinsic
 
@@ -186,4 +191,38 @@ func main() {
 	}
 	ok = ok && unsafe.Offsetof(wrapped.B) == 8+size
 	fmt.Println("portableok", ok)
+	fmt.Println("maskok", maskMatches(0x5555, 0x0f0f))
 }
+-- simdprog/mask_amd64.go --
+//go:build amd64
+
+package main
+
+import "simd/archsimd"
+
+// maskMatches compares the guarded AVX-512 mask AND against the scalar result.
+// The guard and the field it loads must survive obfuscation for the compiler
+// to attach the AVX-512 feature and rewrite the two conversions into KANDW.
+//
+//go:noinline
+func maskMatches(bits1, bits2 uint16) bool {
+	want := [16]int8{}
+	for i := range want {
+		if (bits1>>i)&1 != 0 && (bits2>>i)&1 != 0 {
+			want[i] = -1
+		}
+	}
+	got := want
+	if archsimd.X86.AVX512() {
+		m1 := archsimd.Mask8x16FromBits(bits1)
+		m2 := archsimd.Mask8x16FromBits(bits2)
+		m1.ToInt8x16().And(m2.ToInt8x16()).Store(got[:])
+	}
+	return got == want
+}
+-- simdprog/mask_other.go --
+//go:build !amd64
+
+package main
+
+func maskMatches(bits1, bits2 uint16) bool { return true }
