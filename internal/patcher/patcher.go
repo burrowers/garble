@@ -70,6 +70,7 @@ var compilerOverlayFiles = []string{
 	"cmd/compile/internal/bloop/bloop.go",
 	"cmd/compile/internal/escape/call.go",
 	"cmd/compile/internal/inline/inl.go",
+	"cmd/compile/internal/inline/inlheur/analyze_func_flags.go",
 	"cmd/compile/internal/liveness/plive.go",
 	"cmd/compile/internal/walk/expr.go",
 	"cmd/compile/internal/noder/helpers.go",

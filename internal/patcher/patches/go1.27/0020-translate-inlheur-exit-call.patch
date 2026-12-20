@@ -1,0 +1,38 @@
+From 7f33604ce9aaee45a5d3e25a92afe4ad1241ec64 Mon Sep 17 00:00:00 2001
+From: Paul Scheduikat <luantak@pm.me>
+Date: Sun, 20 Dec 2026 04:55:00 +0100
+Subject: [PATCH] compile: translate the inlheur exit-call predicate under
+ obfuscation
+
+cmd/compile/internal/inline/inlheur recognizes exit calls by comparing a callee's package path and declaration name against the plaintext "os"/"Exit" and "runtime"/"throw" pairs in isWellKnownFunc. Garble hashes both halves, so under GOEXPERIMENT=newinliner or the dumpinlfuncprops debug flag a helper whose body only calls os.Exit loses FuncPropNeverReturns and calls on its panic path lose the panicPathAdj (+40) demotion. Plain Go scores those calls 100 and keeps them over the 80 inlining budget, while Garble scores them 60 and inlines them.
+
+Resolve the path and declaration through objabi.OriginalPackageSymbol, matching the other translated compiler name checks, and carry os.Exit in the symbol map so the patched compiler can recover its original spelling.
+---
+ cmd/compile/internal/inline/inlheur/analyze_func_flags.go | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/cmd/compile/internal/inline/inlheur/analyze_func_flags.go b/cmd/compile/internal/inline/inlheur/analyze_func_flags.go
+index 22312e2..869a545 100644
+--- a/cmd/compile/internal/inline/inlheur/analyze_func_flags.go
++++ b/cmd/compile/internal/inline/inlheur/analyze_func_flags.go
+@@ -8,6 +8,7 @@ import (
+ 	"cmd/compile/internal/base"
+ 	"cmd/compile/internal/ir"
+ 	"cmd/compile/internal/types"
++	"cmd/internal/objabi"
+ 	"fmt"
+ 	"os"
+ )
+@@ -174,7 +175,8 @@ func isMainMain(fn *ir.Func) bool {
+ }
+ 
+ func isWellKnownFunc(s *types.Sym, pkg, name string) bool {
+-	return s.Pkg.Path == pkg && s.Name == name
++	pkgPath, origName := objabi.OriginalPackageSymbol(s.Pkg.Path, s.Name)
++	return pkgPath == pkg && origName == name
+ }
+ 
+ // isExitCall reports TRUE if the node itself is an unconditional
+-- 
+2.47.3
+
