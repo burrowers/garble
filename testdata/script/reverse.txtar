@@ -386,10 +386,7 @@ func CallerFuncName() string {
 -- statement_site.go --
 package main
 
-import (
-	"runtime"
-	"strconv"
-)
+import "runtime"
 
 var buf [1]byte
 
@@ -403,18 +400,7 @@ func statementPanic() {
 		if recover() == nil {
 			panic("missing bounds panic")
 		}
-		var pcs [32]uintptr
-		frames := runtime.CallersFrames(pcs[:runtime.Callers(0, pcs[:])])
-		for {
-			frame, more := frames.Next()
-			if frame.Entry == entry {
-				println("statement panic:", frame.File+":"+strconv.Itoa(frame.Line))
-				return
-			}
-			if !more {
-				panic("missing statement panic frame")
-			}
-		}
+		printPanicFrame("statement panic", entry, "missing statement panic frame")
 	}()
 	// A runtime-raised panic must not inherit the preceding call's line.
 	println("before statement panic")
@@ -445,6 +431,10 @@ func recoverFlattenedPanic(label string, entry uintptr) {
 	if recover() == nil {
 		panic("missing flattened panic")
 	}
+	printPanicFrame(label, entry, "missing flattened panic frame")
+}
+
+func printPanicFrame(label string, entry uintptr, missingFrame string) {
 	var pcs [32]uintptr
 	frames := runtime.CallersFrames(pcs[:runtime.Callers(0, pcs[:])])
 	for {
@@ -454,7 +444,7 @@ func recoverFlattenedPanic(label string, entry uintptr) {
 			return
 		}
 		if !more {
-			panic("missing flattened panic frame")
+			panic(missingFrame)
 		}
 	}
 }
@@ -614,14 +604,14 @@ multiline test/main/call_sites.go:16
 multiline test/main/call_sites.go:26
 multiline test/main/call_sites.go:19
 before statement panic
-statement panic: test/main/statement_site.go:35
+statement panic: test/main/statement_site.go:21
 deferred parent: test/main/long_main.go 51
-flattened divide: test/main/flatten_sites.go:42
-flattened assert: test/main/flatten_sites.go:49
-flattened index: test/main/flatten_sites.go:57
-flattened slice: test/main/flatten_sites.go:64
-flattened map: test/main/flatten_sites.go:71
-flattened field: test/main/flatten_sites.go:86
+flattened divide: test/main/flatten_sites.go:46
+flattened assert: test/main/flatten_sites.go:53
+flattened index: test/main/flatten_sites.go:61
+flattened slice: test/main/flatten_sites.go:68
+flattened map: test/main/flatten_sites.go:75
+flattened field: test/main/flatten_sites.go:90
 -- case/overlay/main.go --
 package main
 
