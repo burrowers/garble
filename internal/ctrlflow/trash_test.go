@@ -227,7 +227,7 @@ func obfuscateSource(t *testing.T, src string, seed int64) (*token.FileSet, *ast
 	qt.Assert(t, qt.IsNil(err))
 	ssaPkg, _, err := ssautil.BuildPackage(&types.Config{Importer: importer.Default()}, fset, types.NewPackage("test/main", ""), []*ast.File{file}, 0)
 	qt.Assert(t, qt.IsNil(err))
-	_, newFile, _, err := Obfuscate(fset, ssaPkg, []*ast.File{file}, mathrand.New(mathrand.NewSource(seed)))
+	_, newFile, _, err := Obfuscate(fset, ssaPkg, []*ast.File{file}, nil, mathrand.New(mathrand.NewSource(seed)))
 	qt.Assert(t, qt.IsNil(err))
 	var buf bytes.Buffer
 	qt.Assert(t, qt.IsNil(printer.Fprint(&buf, fset, newFile)))
