@@ -67,6 +67,11 @@ type pkgCache struct {
 	// their parameters into. A caller which reflects on such a channel has to
 	// reach the argument its own call site passes to the value parameter.
 	ReflectChannelSends []reflectChannelSend
+	// ReflectContainerStores record the containers this package's functions
+	// write their parameters into, when the container is another parameter or
+	// the receiver. A caller which reflects on such a container has to reach
+	// the argument its own call site passes to the value parameter.
+	ReflectContainerStores []reflectContainerStore
 
 	// ReflectedObjects is the transitive set used to propagate reflection through
 	// stores and conversions. Only ReflectObjectNames is sent to the linker.
@@ -117,6 +122,18 @@ type reflectChannelSend struct {
 	Recv      bool
 }
 
+// reflectContainerStore records that a function writes a value derived from
+// one of its parameters into a container reached from another parameter or
+// from its receiver. The caller which reflects on that container is another
+// process and only sees its own call arguments, so the positions have to
+// travel here.
+type reflectContainerStore struct {
+	Func      string
+	Param     int
+	Container int
+	Recv      bool
+}
+
 func (c *pkgCache) CopyFrom(c2 pkgCache) {
 	maps.Copy(c.PureConstructors, c2.PureConstructors)
 	for name, params := range c2.ReflectAPIs {
@@ -130,6 +147,7 @@ func (c *pkgCache) CopyFrom(c2 pkgCache) {
 	c.ReflectParamStores = appendUnique(c.ReflectParamStores, c2.ReflectParamStores)
 	c.ReflectResultParams = appendUnique(c.ReflectResultParams, c2.ReflectResultParams)
 	c.ReflectChannelSends = appendUnique(c.ReflectChannelSends, c2.ReflectChannelSends)
+	c.ReflectContainerStores = appendUnique(c.ReflectContainerStores, c2.ReflectContainerStores)
 }
 
 // appendUnique appends the entries of src which dst does not hold yet. The
