@@ -1425,7 +1425,8 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 			if err != nil {
 				return err
 			}
-			if isStringType(instr.X.Type()) {
+			typ := RangeType(instr.X.Type())
+			if typ != nil && isStringType(typ) {
 				runeIdxName := fc.tupleVarName(instr, 0)
 				iterValName := fc.tupleVarName(instr, 1)
 				offsetsName := fc.tupleVarName(instr, 2)
@@ -1450,13 +1451,15 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 					},
 					ah.AssignStmt(ast.NewIdent(runeIdxName), ah.IntLit(0)),
 				)
-			} else {
-				makeIterExpr, nextType, err := makeMapIteratorPolyfill(fc.tc, instr.X.Type().Underlying().(*types.Map))
+			} else if m, ok := typ.(*types.Map); ok {
+				makeIterExpr, nextType, err := makeMapIteratorPolyfill(fc.tc, m)
 				if err != nil {
 					return err
 				}
 
 				stmt = defineTypedVar(instr, nextType, ah.CallExpr(makeIterExpr, xExpr))
+			} else {
+				return fmt.Errorf("range over %v: no map or string type", instr.X.Type())
 			}
 		case *ssa.Select:
 			const reservedTupleIdx = 2
