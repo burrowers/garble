@@ -120,6 +120,9 @@ type reflectInspector struct {
 	// dependency summaries use for their callee. A parameter a callee stores
 	// into its own container only exists as the argument of these calls.
 	calleeCallSites map[string][]*ssa.CallCommon
+	// A generic function value can be invoked indirectly. Index its type
+	// arguments where it is used, before we lose the static callee.
+	instantiatedValues []instantiatedValue
 	// fieldParamStores and globalParamStores index the parameters the merged
 	// dependency caches report as written into a container position, keyed the
 	// way this package names that position.
@@ -183,7 +186,9 @@ func (ri *reflectInspector) recordReflection(ssaPkg *ssa.Package) {
 	ri.recordParamStores(ssaPkg)
 	for {
 		prev := ri.recordedCount()
-		ri.recordInstantiatedValues(ssaPkg)
+		for _, v := range ri.instantiatedValues {
+			ri.recordTypeParams(v.fun, v.name, v.targs)
+		}
 		ri.ignoreReflectedTypes(ssaPkg)
 		// A reflected receive can mark a parameter of another function as
 		// reflected after that function's own pass is over, so the positions
@@ -320,7 +325,22 @@ func (ri *reflectInspector) indexCallSites(ssaPkg *ssa.Package) {
 	}
 	ri.callSites = make(map[receiverPath][]*ssa.CallCommon)
 	ri.calleeCallSites = make(map[string][]*ssa.CallCommon)
-	scanPackageInstrs(ssaPkg, func(_ *ssa.Function, inst ssa.Instruction) {
+	var operands []*ssa.Value
+	scanPackageInstrs(ssaPkg, func(fun *ssa.Function, inst ssa.Instruction) {
+		operands = inst.Operands(operands[:0])
+		for _, op := range operands {
+			if op == nil {
+				continue
+			}
+			fn, ok := (*op).(*ssa.Function)
+			if !ok || fn == nil {
+				continue
+			}
+			if name, targs := instantiatedFuncTypeArgs(fn); name != "" {
+				ri.instantiatedValues = append(ri.instantiatedValues, instantiatedValue{fun, name, targs})
+			}
+		}
+
 		call, ok := inst.(ssa.CallInstruction)
 		if !ok {
 			return
@@ -1730,11 +1750,14 @@ func (ri *reflectInspector) recordReflectType(fun *ssa.Function, typ types.Type)
 // at one of its call sites: the callee reflects instantiations of the recorded
 // type parameters, so the types this call substitutes are reflected too.
 func (ri *reflectInspector) recordInstantiatedTypeParams(fun *ssa.Function, call *ssa.CallCommon, callName string) {
+	if len(ri.result.ReflectTypeParams[callName]) == 0 {
+		return
+	}
 	callee := call.StaticCallee()
 	if callee == nil {
 		// The implementation is only known dynamically, so this call site
 		// cannot tell which types it instantiates. The value itself is
-		// resolved by recordInstantiatedValues instead.
+		// indexed by indexCallSites instead.
 		return
 	}
 	targs := callee.TypeArgs()
@@ -1750,29 +1773,12 @@ func (ri *reflectInspector) recordInstantiatedTypeParams(fun *ssa.Function, call
 	ri.recordTypeParams(fun, callName, targs)
 }
 
-// recordInstantiatedValues records the type arguments every generic function
-// and method instantiation of this package substitutes. A direct call resolves
-// them at its call site, but the same instantiation held in a map, slice,
-// struct field or interface, passed as an argument or returned to a caller is
-// invoked without a static callee, so its call site cannot name the types it
-// substitutes. The instantiation itself is still an operand of the instruction
-// which builds or passes the value, so its own type arguments are recorded
-// here.
-func (ri *reflectInspector) recordInstantiatedValues(ssaPkg *ssa.Package) {
-	scanPackageInstrs(ssaPkg, func(fun *ssa.Function, inst ssa.Instruction) {
-		for _, op := range inst.Operands(nil) {
-			if op == nil {
-				continue
-			}
-			fn, ok := (*op).(*ssa.Function)
-			if !ok {
-				continue
-			}
-			if name, targs := instantiatedFuncTypeArgs(fn); name != "" {
-				ri.recordTypeParams(fun, name, targs)
-			}
-		}
-	})
+// The operands are fixed, but which type parameters are reflected can
+// change on each pass through the package.
+type instantiatedValue struct {
+	fun   *ssa.Function
+	name  string
+	targs []types.Type
 }
 
 // recordTypeParams records the types one call or value substitutes for the
