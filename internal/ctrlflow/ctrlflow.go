@@ -209,6 +209,7 @@ func Obfuscate(fset *token.FileSet, ssaPkg *ssa.Package, files []*ast.File, path
 	var ssaFuncs []*ssa.Function
 	var ssaParams []directiveParamMap
 	var ssaDirectives [][]string
+	var ssaInitDecls []*ast.FuncDecl
 	funcConfig := ssa2ast.DefaultConfig()
 	var importNamePrefix string
 
@@ -248,6 +249,11 @@ func Obfuscate(fset *token.FileSet, ssaPkg *ssa.Package, files []*ast.File, path
 				}
 				ssaFuncs = append(ssaFuncs, ssaFunc)
 				ssaParams = append(ssaParams, params)
+				if funcDecl.Recv == nil && funcDecl.Name.Name == "init" {
+					ssaInitDecls = append(ssaInitDecls, funcDecl)
+				} else {
+					ssaInitDecls = append(ssaInitDecls, nil)
+				}
 
 				// Compiler directives attach to the declaration they precede,
 				// so they belong on the converted function. Keeping them on
@@ -414,6 +420,17 @@ func Obfuscate(fset *token.FileSet, ssaPkg *ssa.Package, files []*ast.File, path
 		}
 		if len(prologues) > 0 {
 			astFunc.Body.List = append(prologues, astFunc.Body.List...)
+		}
+		if orig := ssaInitDecls[idx]; orig != nil {
+			// The compiler runs only package-level declarations named init, so
+			// the blanked declaration stays an init that calls the converted
+			// function. Keeping the call at the original declaration's position
+			// preserves the initializer's place in the package initialization
+			// order instead of moving it into the generated file.
+			orig.Name = ast.NewIdent("init")
+			orig.Body = ah.BlockStmt(&ast.ExprStmt{
+				X: &ast.CallExpr{Fun: ast.NewIdent(astFunc.Name.Name)},
+			})
 		}
 		newFile.Decls = append(newFile.Decls, astFunc)
 	}
