@@ -193,9 +193,9 @@ func (z goAsmNames) Msgsize() (s int) {
 // MarshalMsg implements msgp.Marshaler
 func (z *pkgCache) MarshalMsg(b []byte) (o []byte, err error) {
 	o = msgp.Require(b, z.Msgsize())
-	// map header, size 9
+	// map header, size 10
 	// string "ReflectAPIs"
-	o = append(o, 0x89, 0xab, 0x52, 0x65, 0x66, 0x6c, 0x65, 0x63, 0x74, 0x41, 0x50, 0x49, 0x73)
+	o = append(o, 0x8a, 0xab, 0x52, 0x65, 0x66, 0x6c, 0x65, 0x63, 0x74, 0x41, 0x50, 0x49, 0x73)
 	o = msgp.AppendMapHeader(o, uint32(len(z.ReflectAPIs)))
 	for za0001, za0002 := range z.ReflectAPIs {
 		o = msgp.AppendString(o, za0001)
@@ -261,26 +261,36 @@ func (z *pkgCache) MarshalMsg(b []byte) (o []byte, err error) {
 			return
 		}
 	}
+	// string "ReflectContainerStores"
+	o = append(o, 0xb6, 0x52, 0x65, 0x66, 0x6c, 0x65, 0x63, 0x74, 0x43, 0x6f, 0x6e, 0x74, 0x61, 0x69, 0x6e, 0x65, 0x72, 0x53, 0x74, 0x6f, 0x72, 0x65, 0x73)
+	o = msgp.AppendArrayHeader(o, uint32(len(z.ReflectContainerStores)))
+	for za0013 := range z.ReflectContainerStores {
+		o, err = z.ReflectContainerStores[za0013].MarshalMsg(o)
+		if err != nil {
+			err = msgp.WrapError(err, "ReflectContainerStores", za0013)
+			return
+		}
+	}
 	// string "ReflectedObjects"
 	o = append(o, 0xb0, 0x52, 0x65, 0x66, 0x6c, 0x65, 0x63, 0x74, 0x65, 0x64, 0x4f, 0x62, 0x6a, 0x65, 0x63, 0x74, 0x73)
 	o = msgp.AppendMapHeader(o, uint32(len(z.ReflectedObjects)))
-	for za0013, za0014 := range z.ReflectedObjects {
-		o = msgp.AppendString(o, za0013)
-		o = msgp.AppendBool(o, za0014)
+	for za0014, za0015 := range z.ReflectedObjects {
+		o = msgp.AppendString(o, za0014)
+		o = msgp.AppendBool(o, za0015)
 	}
 	// string "ReflectObjectNames"
 	o = append(o, 0xb2, 0x52, 0x65, 0x66, 0x6c, 0x65, 0x63, 0x74, 0x4f, 0x62, 0x6a, 0x65, 0x63, 0x74, 0x4e, 0x61, 0x6d, 0x65, 0x73)
 	o = msgp.AppendMapHeader(o, uint32(len(z.ReflectObjectNames)))
-	for za0015, za0016 := range z.ReflectObjectNames {
-		o = msgp.AppendString(o, za0015)
+	for za0016, za0017 := range z.ReflectObjectNames {
 		o = msgp.AppendString(o, za0016)
+		o = msgp.AppendString(o, za0017)
 	}
 	// string "PureConstructors"
 	o = append(o, 0xb0, 0x50, 0x75, 0x72, 0x65, 0x43, 0x6f, 0x6e, 0x73, 0x74, 0x72, 0x75, 0x63, 0x74, 0x6f, 0x72, 0x73)
 	o = msgp.AppendMapHeader(o, uint32(len(z.PureConstructors)))
-	for za0017, za0018 := range z.PureConstructors {
-		o = msgp.AppendString(o, za0017)
-		o = msgp.AppendBool(o, za0018)
+	for za0018, za0019 := range z.PureConstructors {
+		o = msgp.AppendString(o, za0018)
+		o = msgp.AppendBool(o, za0019)
 	}
 	return
 }
@@ -514,89 +524,108 @@ func (z *pkgCache) UnmarshalMsg(bts []byte) (o []byte, err error) {
 					return
 				}
 			}
-		case "ReflectedObjects":
+		case "ReflectContainerStores":
 			var zb0011 uint32
-			zb0011, bts, err = msgp.ReadMapHeaderBytes(bts)
+			zb0011, bts, err = msgp.ReadArrayHeaderBytes(bts)
+			if err != nil {
+				err = msgp.WrapError(err, "ReflectContainerStores")
+				return
+			}
+			if cap(z.ReflectContainerStores) >= int(zb0011) {
+				z.ReflectContainerStores = (z.ReflectContainerStores)[:zb0011]
+			} else {
+				z.ReflectContainerStores = make([]reflectContainerStore, zb0011)
+			}
+			for za0013 := range z.ReflectContainerStores {
+				bts, err = z.ReflectContainerStores[za0013].UnmarshalMsg(bts)
+				if err != nil {
+					err = msgp.WrapError(err, "ReflectContainerStores", za0013)
+					return
+				}
+			}
+		case "ReflectedObjects":
+			var zb0012 uint32
+			zb0012, bts, err = msgp.ReadMapHeaderBytes(bts)
 			if err != nil {
 				err = msgp.WrapError(err, "ReflectedObjects")
 				return
 			}
 			if z.ReflectedObjects == nil {
-				z.ReflectedObjects = make(map[string]bool, zb0011)
+				z.ReflectedObjects = make(map[string]bool, zb0012)
 			} else if len(z.ReflectedObjects) > 0 {
 				clear(z.ReflectedObjects)
 			}
-			for zb0011 > 0 {
-				var za0014 bool
-				zb0011--
-				var za0013 string
-				za0013, bts, err = msgp.ReadStringBytes(bts)
+			for zb0012 > 0 {
+				var za0015 bool
+				zb0012--
+				var za0014 string
+				za0014, bts, err = msgp.ReadStringBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "ReflectedObjects")
 					return
 				}
-				za0014, bts, err = msgp.ReadBoolBytes(bts)
+				za0015, bts, err = msgp.ReadBoolBytes(bts)
 				if err != nil {
-					err = msgp.WrapError(err, "ReflectedObjects", za0013)
+					err = msgp.WrapError(err, "ReflectedObjects", za0014)
 					return
 				}
-				z.ReflectedObjects[za0013] = za0014
+				z.ReflectedObjects[za0014] = za0015
 			}
 		case "ReflectObjectNames":
-			var zb0012 uint32
-			zb0012, bts, err = msgp.ReadMapHeaderBytes(bts)
+			var zb0013 uint32
+			zb0013, bts, err = msgp.ReadMapHeaderBytes(bts)
 			if err != nil {
 				err = msgp.WrapError(err, "ReflectObjectNames")
 				return
 			}
 			if z.ReflectObjectNames == nil {
-				z.ReflectObjectNames = make(map[string]string, zb0012)
+				z.ReflectObjectNames = make(map[string]string, zb0013)
 			} else if len(z.ReflectObjectNames) > 0 {
 				clear(z.ReflectObjectNames)
 			}
-			for zb0012 > 0 {
+			for zb0013 > 0 {
+				var za0017 string
+				zb0013--
 				var za0016 string
-				zb0012--
-				var za0015 string
-				za0015, bts, err = msgp.ReadStringBytes(bts)
+				za0016, bts, err = msgp.ReadStringBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "ReflectObjectNames")
 					return
 				}
-				za0016, bts, err = msgp.ReadStringBytes(bts)
+				za0017, bts, err = msgp.ReadStringBytes(bts)
 				if err != nil {
-					err = msgp.WrapError(err, "ReflectObjectNames", za0015)
+					err = msgp.WrapError(err, "ReflectObjectNames", za0016)
 					return
 				}
-				z.ReflectObjectNames[za0015] = za0016
+				z.ReflectObjectNames[za0016] = za0017
 			}
 		case "PureConstructors":
-			var zb0013 uint32
-			zb0013, bts, err = msgp.ReadMapHeaderBytes(bts)
+			var zb0014 uint32
+			zb0014, bts, err = msgp.ReadMapHeaderBytes(bts)
 			if err != nil {
 				err = msgp.WrapError(err, "PureConstructors")
 				return
 			}
 			if z.PureConstructors == nil {
-				z.PureConstructors = make(map[string]bool, zb0013)
+				z.PureConstructors = make(map[string]bool, zb0014)
 			} else if len(z.PureConstructors) > 0 {
 				clear(z.PureConstructors)
 			}
-			for zb0013 > 0 {
-				var za0018 bool
-				zb0013--
-				var za0017 string
-				za0017, bts, err = msgp.ReadStringBytes(bts)
+			for zb0014 > 0 {
+				var za0019 bool
+				zb0014--
+				var za0018 string
+				za0018, bts, err = msgp.ReadStringBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "PureConstructors")
 					return
 				}
-				za0018, bts, err = msgp.ReadBoolBytes(bts)
+				za0019, bts, err = msgp.ReadBoolBytes(bts)
 				if err != nil {
-					err = msgp.WrapError(err, "PureConstructors", za0017)
+					err = msgp.WrapError(err, "PureConstructors", za0018)
 					return
 				}
-				z.PureConstructors[za0017] = za0018
+				z.PureConstructors[za0018] = za0019
 			}
 		default:
 			bts, err = msgp.Skip(bts)
@@ -656,25 +685,29 @@ func (z *pkgCache) Msgsize() (s int) {
 	for za0012 := range z.ReflectChannelSends {
 		s += z.ReflectChannelSends[za0012].Msgsize()
 	}
+	s += 23 + msgp.ArrayHeaderSize
+	for za0013 := range z.ReflectContainerStores {
+		s += z.ReflectContainerStores[za0013].Msgsize()
+	}
 	s += 17 + msgp.MapHeaderSize
 	if z.ReflectedObjects != nil {
-		for za0013, za0014 := range z.ReflectedObjects {
-			_ = za0014
-			s += msgp.StringPrefixSize + len(za0013) + msgp.BoolSize
+		for za0014, za0015 := range z.ReflectedObjects {
+			_ = za0015
+			s += msgp.StringPrefixSize + len(za0014) + msgp.BoolSize
 		}
 	}
 	s += 19 + msgp.MapHeaderSize
 	if z.ReflectObjectNames != nil {
-		for za0015, za0016 := range z.ReflectObjectNames {
-			_ = za0016
-			s += msgp.StringPrefixSize + len(za0015) + msgp.StringPrefixSize + len(za0016)
+		for za0016, za0017 := range z.ReflectObjectNames {
+			_ = za0017
+			s += msgp.StringPrefixSize + len(za0016) + msgp.StringPrefixSize + len(za0017)
 		}
 	}
 	s += 17 + msgp.MapHeaderSize
 	if z.PureConstructors != nil {
-		for za0017, za0018 := range z.PureConstructors {
-			_ = za0018
-			s += msgp.StringPrefixSize + len(za0017) + msgp.BoolSize
+		for za0018, za0019 := range z.PureConstructors {
+			_ = za0019
+			s += msgp.StringPrefixSize + len(za0018) + msgp.BoolSize
 		}
 	}
 	return
@@ -834,6 +867,85 @@ func (z *reflectChannelSend) UnmarshalMsg(bts []byte) (o []byte, err error) {
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z *reflectChannelSend) Msgsize() (s int) {
+	s = 1 + 5 + msgp.StringPrefixSize + len(z.Func) + 6 + msgp.IntSize + 10 + msgp.IntSize + 5 + msgp.BoolSize
+	return
+}
+
+// MarshalMsg implements msgp.Marshaler
+func (z *reflectContainerStore) MarshalMsg(b []byte) (o []byte, err error) {
+	o = msgp.Require(b, z.Msgsize())
+	// map header, size 4
+	// string "Func"
+	o = append(o, 0x84, 0xa4, 0x46, 0x75, 0x6e, 0x63)
+	o = msgp.AppendString(o, z.Func)
+	// string "Param"
+	o = append(o, 0xa5, 0x50, 0x61, 0x72, 0x61, 0x6d)
+	o = msgp.AppendInt(o, z.Param)
+	// string "Container"
+	o = append(o, 0xa9, 0x43, 0x6f, 0x6e, 0x74, 0x61, 0x69, 0x6e, 0x65, 0x72)
+	o = msgp.AppendInt(o, z.Container)
+	// string "Recv"
+	o = append(o, 0xa4, 0x52, 0x65, 0x63, 0x76)
+	o = msgp.AppendBool(o, z.Recv)
+	return
+}
+
+// UnmarshalMsg implements msgp.Unmarshaler
+func (z *reflectContainerStore) UnmarshalMsg(bts []byte) (o []byte, err error) {
+	var field []byte
+	_ = field
+	var zb0001 uint32
+	zb0001, bts, err = msgp.ReadMapHeaderBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err)
+		return
+	}
+	for zb0001 > 0 {
+		zb0001--
+		field, bts, err = msgp.ReadMapKeyZC(bts)
+		if err != nil {
+			err = msgp.WrapError(err)
+			return
+		}
+		switch msgp.UnsafeString(field) {
+		case "Func":
+			z.Func, bts, err = msgp.ReadStringBytes(bts)
+			if err != nil {
+				err = msgp.WrapError(err, "Func")
+				return
+			}
+		case "Param":
+			z.Param, bts, err = msgp.ReadIntBytes(bts)
+			if err != nil {
+				err = msgp.WrapError(err, "Param")
+				return
+			}
+		case "Container":
+			z.Container, bts, err = msgp.ReadIntBytes(bts)
+			if err != nil {
+				err = msgp.WrapError(err, "Container")
+				return
+			}
+		case "Recv":
+			z.Recv, bts, err = msgp.ReadBoolBytes(bts)
+			if err != nil {
+				err = msgp.WrapError(err, "Recv")
+				return
+			}
+		default:
+			bts, err = msgp.Skip(bts)
+			if err != nil {
+				err = msgp.WrapError(err)
+				return
+			}
+		}
+	}
+	o = bts
+	return
+}
+
+// Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
+func (z *reflectContainerStore) Msgsize() (s int) {
 	s = 1 + 5 + msgp.StringPrefixSize + len(z.Func) + 6 + msgp.IntSize + 10 + msgp.IntSize + 5 + msgp.BoolSize
 	return
 }
