@@ -51,6 +51,7 @@ func TestGeneratedFileName(t *testing.T) {
 	fset := token.NewFileSet()
 	file := fset.AddFile("pkg/garble_controlflow.go", -1, 1)
 	files := []*ast.File{{Package: file.Pos(0)}}
-	// TODO: reserve case variants and overlay backing files too.
-	qt.Assert(t, qt.Equals(generatedFileName(fset, files), "GARBLE_controlflow.go"))
+	paths := []string{"overlay/GARBLE_controlflow_1.go"}
+	qt.Assert(t, qt.Equals(generatedFileName(fset, nil, nil), "GARBLE_controlflow.go"))
+	qt.Assert(t, qt.Equals(generatedFileName(fset, files, paths), "GARBLE_controlflow_2.go"))
 }

@@ -1494,7 +1494,7 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 	if flagControlFlow {
 		ssaPkg = ssaBuildPkg(tf.pkg, files, tf.info)
 
-		newFileName, newFile, affectedFiles, err := ctrlflow.Obfuscate(fset, ssaPkg, files, tf.obfRand)
+		newFileName, newFile, affectedFiles, err := ctrlflow.Obfuscate(fset, ssaPkg, files, paths, tf.obfRand)
 		if err != nil {
 			return nil, err
 		}

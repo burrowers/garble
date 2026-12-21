@@ -176,15 +176,20 @@ func freshPrefixes(files []*ast.File, pkg *types.Package, local, imp string) (st
 // into the same temporary directory, so the generated name must not collide
 // with any source file basename of the package. The default name is kept unless
 // a source file already uses it.
-func generatedFileName(fset *token.FileSet, files []*ast.File) string {
+func generatedFileName(fset *token.FileSet, files []*ast.File, paths []string) string {
 	used := make(map[string]bool, len(files))
 	for _, file := range files {
 		if f := fset.File(file.Pos()); f != nil {
-			used[filepath.Base(f.Name())] = true
+			used[strings.ToLower(filepath.Base(f.Name()))] = true
 		}
 	}
+	// An overlay can give a compiler input a different basename from
+	// the one recorded for source positions. Reserve both on every OS.
+	for _, path := range paths {
+		used[strings.ToLower(filepath.Base(path))] = true
+	}
 	name := mergedFileName
-	for suffix := 1; used[name]; suffix++ {
+	for suffix := 1; used[strings.ToLower(name)]; suffix++ {
 		name = fmt.Sprintf("%s_%d.go", strings.TrimSuffix(mergedFileName, ".go"), suffix)
 	}
 	return name
@@ -200,7 +205,7 @@ func generatedFileName(fset *token.FileSet, files []*ast.File) string {
 // flatten_passes - controls number of passes of control flow flattening. Have exponential complexity and more than 3 passes are not recommended in most cases.
 // junk_jumps - controls how many junk jumps are added. It does not affect final binary by itself, but together with flattening linearly increases complexity.
 // block_splits - controls number of times largest block must be splitted. Together with flattening improves obfuscation of long blocks without branches.
-func Obfuscate(fset *token.FileSet, ssaPkg *ssa.Package, files []*ast.File, obfRand *mathrand.Rand) (newFileName string, newFile *ast.File, affectedFiles []*ast.File, err error) {
+func Obfuscate(fset *token.FileSet, ssaPkg *ssa.Package, files []*ast.File, paths []string, obfRand *mathrand.Rand) (newFileName string, newFile *ast.File, affectedFiles []*ast.File, err error) {
 	var ssaFuncs []*ssa.Function
 	var ssaParams []directiveParamMap
 	var ssaDirectives [][]string
@@ -289,7 +294,7 @@ func Obfuscate(fset *token.FileSet, ssaPkg *ssa.Package, files []*ast.File, obfR
 		return
 	}
 
-	newFileName = generatedFileName(fset, files)
+	newFileName = generatedFileName(fset, files, paths)
 	newFile = &ast.File{
 		Package: token.Pos(fset.Base()),
 		Name:    ast.NewIdent(files[0].Name.Name),
