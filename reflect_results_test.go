@@ -84,12 +84,8 @@ func swap(m *Map, k, old, next any) { m.CompareAndSwap(k, old, next) }
 	var ri reflectInspector
 	ri.indexParamSummaries()
 	ri.recordParamStores(pkg)
-	// TODO: Load and the comparison operands do not write into the map.
 	want := []reflectContainerStore{
-		{Func: "sync.lookup", Param: 1, Container: 0},
 		{Func: "sync.put", Param: 1, Container: 0},
-		{Func: "sync.swap", Param: 1, Container: 0},
-		{Func: "sync.swap", Param: 2, Container: 0},
 		{Func: "sync.swap", Param: 3, Container: 0},
 	}
 	if got := ri.result.ReflectContainerStores; !slices.Equal(got, want) {

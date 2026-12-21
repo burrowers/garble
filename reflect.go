@@ -423,7 +423,20 @@ func (ri *reflectInspector) indexParamSummaries() {
 	ri.globalParamStores = make(map[string][]reflectParamStore)
 	ri.resultParams = make(map[string][]reflectResultParam)
 	ri.channelSends = make(map[string][]reflectChannelSend)
-	ri.containerStores = make(map[string][]reflectContainerStore)
+	// These methods store values through internal fields or unsafe
+	// pointers. Seed their writes locally so forwarding uses the same
+	// path as for ordinary Go containers. Lookup and comparison arguments
+	// never become part of the stored value.
+	ri.containerStores = map[string][]reflectContainerStore{
+		"(*sync.Map).Store":                   {{Recv: true, Param: 0}, {Recv: true, Param: 1}},
+		"(*sync.Map).LoadOrStore":             {{Recv: true, Param: 0}, {Recv: true, Param: 1}},
+		"(*sync.Map).Swap":                    {{Recv: true, Param: 0}, {Recv: true, Param: 1}},
+		"(*sync.Map).CompareAndSwap":          {{Recv: true, Param: 2}},
+		"(*sync.Pool).Put":                    {{Recv: true, Param: 0}},
+		"(*sync/atomic.Value).Store":          {{Recv: true, Param: 0}},
+		"(*sync/atomic.Value).Swap":           {{Recv: true, Param: 0}},
+		"(*sync/atomic.Value).CompareAndSwap": {{Recv: true, Param: 1}},
+	}
 	for _, store := range ri.result.ReflectParamStores {
 		if store.Global != "" {
 			ri.globalParamStores[store.Global] = append(ri.globalParamStores[store.Global], store)
@@ -461,7 +474,7 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 		var last *ssa.Function
 		var name string
 		scanPackageInstrs(ssaPkg, func(fun *ssa.Function, inst ssa.Instruction) {
-			// Only forwarding calls depend on previously recorded sends.
+			// Only forwarding calls depend on earlier sends and stores.
 			if _, call := inst.(ssa.CallInstruction); !first && !call {
 				return
 			}
@@ -559,7 +572,7 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 				if len(params) == 0 {
 					return
 				}
-				chanParam, recv, ok := channelSendSource(fun, inst.Chan)
+				chanParam, recv, ok := containerParamSource(fun, inst.Chan)
 				if ok {
 					for _, param := range params {
 						ri.addChannelSend(reflectChannelSend{
@@ -589,11 +602,11 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 					return
 				}
 				for _, send := range ri.channelSends[calleeName] {
-					chanPos := channelArgPos(call, send)
+					chanPos := containerArgPos(call, send.ChanParam, send.Recv)
 					if chanPos < 0 {
 						continue
 					}
-					chanParam, recv, ok := channelSendSource(fun, call.Args[chanPos])
+					chanParam, recv, ok := containerParamSource(fun, call.Args[chanPos])
 					if !ok {
 						continue
 					}
@@ -611,7 +624,7 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 					}
 				}
 				for _, store := range ri.containerStores[calleeName] {
-					containerPos := containerArgPos(call, store)
+					containerPos := containerArgPos(call, store.Container, store.Recv)
 					if containerPos < 0 {
 						continue
 					}
@@ -632,52 +645,10 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 						})
 					}
 				}
-				ri.recordMethodContainerStores(fun, name, call)
 			}
 		})
 		if len(ri.result.ReflectChannelSends)+len(ri.result.ReflectContainerStores) == before {
 			return
-		}
-	}
-}
-
-// recordMethodContainerStores records that a method call on a container a
-// function received as a parameter or receiver writes one of its arguments
-// into that container. The method's own package never sees the caller's
-// argument, and standard containers such as sync.Map and atomic.Value keep
-// their interface slots through internal fields and unsafe pointers, so the
-// write has to be summarised at the call site where the parameter is visible.
-func (ri *reflectInspector) recordMethodContainerStores(fun *ssa.Function, name string, call *ssa.CallCommon) {
-	if call.IsInvoke() {
-		return
-	}
-	callee := call.StaticCallee()
-	if callee == nil {
-		return
-	}
-	pkg := callee.Pkg
-	if pkg == nil {
-		pkg = ssaFuncOrigin(callee).Pkg
-	}
-	if pkg != nil && pkg.Pkg == ri.pkg {
-		return
-	}
-	sig := call.Signature()
-	if sig == nil || sig.Recv() == nil || len(call.Args) == 0 {
-		return
-	}
-	container, recv, ok := containerParamSource(fun, call.Args[0])
-	if !ok {
-		return
-	}
-	for _, arg := range call.Args[1:] {
-		if !hasInterfaceData(arg.Type()) {
-			continue
-		}
-		for _, param := range ri.paramSources(fun, arg) {
-			ri.addContainerStore(reflectContainerStore{
-				Func: name, Param: param, Container: container, Recv: recv,
-			})
 		}
 	}
 }
@@ -799,11 +770,9 @@ func localChannel(ch ssa.Value) bool {
 	return true
 }
 
-// channelSendSource names the declared parameter, or the receiver, a send's
-// channel is reached from. It reports false when the channel does not come
-// from one of the function's parameters, such as a package-level channel or a
-// fresh make(chan).
-func channelSendSource(fun *ssa.Function, ch ssa.Value) (param int, recv bool, ok bool) {
+// containerParamSource traces a channel or other container back to the
+// parameter or receiver through which the caller supplied it.
+func containerParamSource(fun *ssa.Function, container ssa.Value) (param int, recv bool, ok bool) {
 	offset := len(fun.Params) - fun.Signature.Params().Len()
 	seen := make(map[ssa.Value]bool)
 	var trace func(ssa.Value) (int, bool, bool)
@@ -859,58 +828,7 @@ func channelSendSource(fun *ssa.Function, ch ssa.Value) (param int, recv bool, o
 		}
 		return 0, false, false
 	}
-	return trace(ch)
-}
-
-// containerParamSource names the declared parameter, or the receiver, a value
-// is reached from through the addresses and loads which write into a container.
-// It reports false when the value does not come from one of the function's
-// parameters, such as a local allocation or a package-level variable.
-func containerParamSource(fun *ssa.Function, v ssa.Value) (param int, recv bool, ok bool) {
-	offset := len(fun.Params) - fun.Signature.Params().Len()
-	seen := make(map[ssa.Value]bool)
-	var trace func(ssa.Value) (int, bool, bool)
-	trace = func(v ssa.Value) (int, bool, bool) {
-		if v == nil || seen[v] {
-			return 0, false, false
-		}
-		seen[v] = true
-		switch v := v.(type) {
-		case *ssa.Parameter:
-			if v.Parent() != fun {
-				return 0, false, false
-			}
-			idx := slices.Index(fun.Params, v)
-			if idx < 0 {
-				return 0, false, false
-			}
-			decl := idx - offset
-			if decl >= 0 {
-				return decl, false, true
-			}
-			if idx == 0 && fun.Signature.Recv() != nil {
-				return -1, true, true
-			}
-		case *ssa.UnOp:
-			if v.Op == token.MUL {
-				return trace(v.X)
-			}
-		case *ssa.FieldAddr:
-			return trace(v.X)
-		case *ssa.IndexAddr:
-			return trace(v.X)
-		case *ssa.Lookup:
-			return trace(v.X)
-		case *ssa.Slice:
-			return trace(v.X)
-		case *ssa.ChangeType:
-			return trace(v.X)
-		case *ssa.ChangeInterface:
-			return trace(v.X)
-		}
-		return 0, false, false
-	}
-	return trace(v)
+	return trace(container)
 }
 
 // declaredFuncName returns the name the reflection records key a function by, or
@@ -2269,9 +2187,7 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 				}
 			}
 		}
-		// A callee which writes one of its arguments into this map only has
-		// that summary; the call is a referrer of the map itself.
-		ri.recordReferrersReflected(fun, val, visited)
+		ri.recordContainerStoreCalls(fun, val, visited)
 	case *ssa.MakeChan:
 		ri.recursivelyRecordUsedForReflect(val.Type())
 	case *ssa.MakeSlice:
@@ -2601,7 +2517,7 @@ func (ri *reflectInspector) markChannelSendArguments(fun *ssa.Function, call *ss
 		return
 	}
 	for _, send := range ri.channelSends[name] {
-		argPos := channelArgPos(call, send)
+		argPos := containerArgPos(call, send.ChanParam, send.Recv)
 		if argPos < 0 || call.Args[argPos] != ch {
 			continue
 		}
@@ -2638,7 +2554,7 @@ func (ri *reflectInspector) markContainerStoreArguments(fun *ssa.Function, call 
 		return
 	}
 	for _, store := range ri.containerStores[name] {
-		argPos := containerArgPos(call, store)
+		argPos := containerArgPos(call, store.Container, store.Recv)
 		if argPos < 0 || call.Args[argPos] != container {
 			continue
 		}
@@ -2646,51 +2562,24 @@ func (ri *reflectInspector) markContainerStoreArguments(fun *ssa.Function, call 
 	}
 }
 
-// containerArgPos returns the position in call.Args at which a call passes the
-// argument a container store summary's container is reached from, or -1 when
-// the summary does not match the call.
-func containerArgPos(call *ssa.CallCommon, store reflectContainerStore) int {
+// containerArgPos returns the argument for the receiver or declared
+// parameter that a container store or channel send reaches.
+func containerArgPos(call *ssa.CallCommon, param int, recv bool) int {
 	sig := call.Signature()
 	if sig == nil {
 		return -1
 	}
 	var argPos int
-	if store.Recv {
+	if recv {
 		if sig.Recv() == nil || len(call.Args) == 0 {
 			return -1
 		}
 		argPos = 0
 	} else {
-		if store.Container < 0 || store.Container >= sig.Params().Len() {
+		if param < 0 || param >= sig.Params().Len() {
 			return -1
 		}
-		argPos = len(call.Args) - sig.Params().Len() + store.Container
-	}
-	if argPos < 0 || argPos >= len(call.Args) {
-		return -1
-	}
-	return argPos
-}
-
-// channelArgPos returns the position in call.Args at which a call passes the
-// argument a send summary's channel is reached from, or -1 when the summary
-// does not match the call.
-func channelArgPos(call *ssa.CallCommon, send reflectChannelSend) int {
-	sig := call.Signature()
-	if sig == nil {
-		return -1
-	}
-	var argPos int
-	if send.Recv {
-		if sig.Recv() == nil || len(call.Args) == 0 {
-			return -1
-		}
-		argPos = 0
-	} else {
-		if send.ChanParam < 0 || send.ChanParam >= sig.Params().Len() {
-			return -1
-		}
-		argPos = len(call.Args) - sig.Params().Len() + send.ChanParam
+		argPos = len(call.Args) - sig.Params().Len() + param
 	}
 	if argPos < 0 || argPos >= len(call.Args) {
 		return -1
