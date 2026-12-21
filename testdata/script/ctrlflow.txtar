@@ -131,6 +131,7 @@ package main
 import (
 	"encoding/binary"
 	"encoding/hex"
+	"fmt"
 	"hash/crc32"
 	"math"
 	"runtime"
@@ -139,6 +140,33 @@ import (
 
 	"test/main/named"
 )
+
+// A flattened init keeps an init declaration that calls the converted
+// function, so it runs at its original position in the package initialization
+// order: interleaved plain and flattened initializers must match plain Go.
+var initOrder []string
+
+var initValue = 1
+
+func init() {
+	initOrder = append(initOrder, "plain-1")
+}
+
+//garble:controlflow
+func init() {
+	x := 0
+	for i := 0; i < 3; i++ {
+		if i%2 == 0 {
+			x += i
+		}
+	}
+	initOrder = append(initOrder, fmt.Sprintf("flat-%d", x))
+	initValue = 42
+}
+
+func init() {
+	initOrder = append(initOrder, "plain-2")
+}
 
 //garble:controlflow flatten_passes=0 junk_jumps=max block_splits=max
 func func1() {}
@@ -803,10 +831,29 @@ func main() {
 		panic("array type parameter composite literal changed")
 	}
 	println("type parameter arrays kept")
+	println("init order", fmt.Sprint(initOrder), fmt.Sprint(named.InitOrder), initValue, named.InitValue)
 }
 
 -- named/scores.go --
 package named
+
+// InitOrder and InitValue record the initializers of an imported package, so
+// a flattened init there runs exactly once and in plain Go's order too.
+var InitOrder []string
+
+var InitValue = 1
+
+func init() {
+	InitOrder = append(InitOrder, "named-plain")
+}
+
+//garble:controlflow
+func init() {
+	if InitValue == 1 {
+		InitValue = 42
+		InitOrder = append(InitOrder, "named-flat")
+	}
+}
 
 // Scores is an exported named slice type used from a flattened function.
 type Scores []int
@@ -1076,6 +1123,7 @@ constant bounds panicked
 map range mutations kept
 flattened positions kept
 type parameter arrays kept
+init order [plain-1 flat-2 plain-2] [named-plain named-flat] 42 42
 -- unwritable/main.go --
 package main
 
