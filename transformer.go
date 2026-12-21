@@ -470,6 +470,12 @@ func (tf *transformer) transformAsm(args []string) ([]string, error) {
 		if err := debugArtifacts.recordSource(tf.curPkg, basename, src); err != nil {
 			return nil, err
 		}
+		// An overlay can put an assembly file in a different directory.
+		// Its includes must be resolved relative to that file again.
+		if dir := filepath.Dir(path); dir != includes.sourceDir {
+			includes.sourceDir = dir
+			clear(includes.names)
+		}
 		content, err := includes.rewrite(src)
 		if err != nil {
 			return nil, err
@@ -1035,6 +1041,7 @@ func (tf *transformer) replaceAsmNames(buf *bytes.Buffer, remaining []byte, inCo
 type asmIncludes struct {
 	tf             *transformer
 	pkgDir         string
+	sourceDir      string            // directory of the assembly input
 	includeDirs    []string          // assembler -I directories, in search order
 	names          map[string]string // include path to copied name, or missingHeader
 	visiting       map[string]bool   // include paths being processed, to reject cycles
@@ -1045,9 +1052,7 @@ type asmIncludes struct {
 // cmd/asm searches them. cmd/go passes the generated and Go include directories
 // first and then the user's -asmflags, so the order of the flag list is the
 // search order. As in the assembler's flag package, both -I and --I are
-// accepted, with the value joined by "=" or in the next argument. The Go
-// toolchain's own include directory stays out of the list, so its headers are
-// still left to the assembler instead of being copied and rewritten.
+// accepted, with the value joined by "=" or in the next argument.
 func asmIncludeDirs(flags []string) []string {
 	var dirs []string
 	for i := 0; i < len(flags); i++ {
@@ -1065,9 +1070,6 @@ func asmIncludeDirs(flags []string) []string {
 		case strings.HasPrefix(arg, "--I="):
 			dir = strings.TrimPrefix(arg, "--I=")
 		default:
-			continue
-		}
-		if isGoIncludeDir(dir) {
 			continue
 		}
 		dirs = append(dirs, dir)
@@ -1140,38 +1142,35 @@ func (ai *asmIncludes) copy(includePath string) (string, bool, error) {
 	return name, false, nil
 }
 
-// readInclude reads one include from the package working directory or, when it
-// is not there, from the assembler's -I directories in the order cmd/asm
-// searches them. Without the -I search, a header reached only through
-// -asmflags remains plaintext beside the rewritten Go declarations and
-// compiler-generated go_asm.h names.
+// readInclude follows cmd/asm's search order for the top-level file and
+// all nested includes. Return fs.ErrNotExist to leave generated and Go
+// toolchain headers for the assembler to read unchanged.
 func (ai *asmIncludes) readInclude(includePath string) ([]byte, error) {
 	content, err := os.ReadFile(includePath)
 	if err == nil {
 		return content, nil
 	}
-	if !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	if filepath.Clean(includePath) == "go_asm.h" {
-		// cmd/go writes an empty go_asm.h into the assembler work directory for
-		// the first, -gensymabis pass, before the compiler writes the real
-		// header there. Leave that generated header to the assembler so the
-		// second pass reads the real go_asm.h from the same -I directory.
-		return nil, fs.ErrNotExist
-	}
-	lastErr := err
-	for _, dir := range ai.includeDirs {
-		content, err := os.ReadFile(filepath.Join(dir, includePath))
+	if ai.sourceDir != "" {
+		content, err = os.ReadFile(filepath.Join(ai.sourceDir, includePath))
 		if err == nil {
 			return content, nil
 		}
-		lastErr = err
 	}
-	if errors.Is(lastErr, fs.ErrNotExist) {
+	// cmd/go's empty placeholder is replaced after the -gensymabis pass.
+	if filepath.Clean(includePath) == "go_asm.h" {
 		return nil, fs.ErrNotExist
 	}
-	return nil, lastErr
+	for _, dir := range ai.includeDirs {
+		content, err = os.ReadFile(filepath.Join(dir, includePath))
+		if err == nil {
+			// A later -I may contain a header with the same name.
+			if isGoIncludeDir(dir) {
+				return nil, fs.ErrNotExist
+			}
+			return content, nil
+		}
+	}
+	return nil, err
 }
 
 // asmScanPhase is how much of a preprocessor directive the lexer has read when
