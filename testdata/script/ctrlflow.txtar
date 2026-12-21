@@ -9,6 +9,7 @@ stderr '"test/main.func1" function has no effect on the resulting binary'
 # end of the enclosing function.
 stderr 'control flow obfuscation for "test/main\.deferRangeFunction" is skipped: a defer inside a range-over-func loop body cannot be converted back to source'
 stderr 'control flow obfuscation for "test/main\.nanRange" is skipped: map keys may contain NaN'
+stderr 'control flow obfuscation for "test/main\.floatCoreMapRange" is skipped: map keys may contain NaN'
 
 exec ./main
 cmp stderr main.stderr
@@ -621,6 +622,118 @@ func crossBlockPointerReceiverValue(pick bool) (int, byte) {
 	return len(pointed), pointed[0]
 }
 
+// The range kind of a type parameter is fixed by the core type of its type
+// set. A direct union, a named interface constraint and a union of distinct
+// named map types all reach the same map or string lowering as their concrete
+// counterpart.
+type stringCore interface {
+	~string
+}
+
+type namedString string
+
+type stringCoreUnion interface {
+	string | namedString
+}
+
+type mapCore interface {
+	~map[string]int
+}
+
+type namedCountMap map[string]int
+
+type mapCoreUnion interface {
+	map[string]int | namedCountMap
+}
+
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func stringCoreRange[S ~string](s S) int {
+	n := 0
+	for range s {
+		n++
+	}
+	return n
+}
+
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func nestedStringCoreRange[S stringCore](s S) int {
+	n := 0
+	for range s {
+		n++
+	}
+	return n
+}
+
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func stringUnionCoreRange[S stringCoreUnion](s S) int {
+	n := 0
+	for range s {
+		n++
+	}
+	return n
+}
+
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func mapCoreRange[M ~map[string]int](m M) int {
+	total := 0
+	for _, v := range m {
+		total += v
+	}
+	return total
+}
+
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func nestedMapCoreRange[M mapCore](m M) int {
+	total := 0
+	for k := range m {
+		total += len(k)
+	}
+	return total
+}
+
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func mapUnionCoreRange[M mapCoreUnion](m M) int {
+	total := 0
+	for range m {
+		total++
+	}
+	return total
+}
+
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func mapGenericValueRange[M ~map[string]V, V ~string](m M) int {
+	total := 0
+	for k, v := range m {
+		total += len(k) + len(v)
+	}
+	return total
+}
+
+type coreMapBox[M ~map[string]int] struct {
+	m M
+}
+
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func (b coreMapBox[M]) total() int {
+	total := 0
+	for _, v := range b.m {
+		total += v
+	}
+	return total
+}
+
+// A map-core type parameter with a float key needs the same NaN guard as a
+// concrete map[float64]int.
+//
+//garble:controlflow flatten_passes=1
+func floatCoreMapRange[M ~map[float64]int](m M) int {
+	total := 0
+	for _, v := range m {
+		total += v
+	}
+	return total
+}
+
 // A NaN key cannot be looked up even while its entry still exists.
 // Keep this separate so the deletion tests still exercise the iterator.
 //
@@ -690,6 +803,10 @@ func mapMutationRange() {
 		panic("map range skipped entries with zero values")
 	}
 	println("map range mutations kept")
+
+	println("core string ranges", stringCoreRange("héllo"), nestedStringCoreRange("hé"), stringUnionCoreRange("héllo"), stringUnionCoreRange(namedString("hé")))
+	mapSum := map[string]int{"a": 2, "bb": 3}
+	println("core map ranges", mapCoreRange(mapSum), mapCoreRange(namedCountMap{"abc": 4}), nestedMapCoreRange(mapSum), mapUnionCoreRange(mapSum), mapUnionCoreRange(namedCountMap{"x": 1}), mapGenericValueRange(map[string]namedString{"ab": "cde", "f": "g"}), coreMapBox[map[string]int]{m: mapSum}.total(), floatCoreMapRange(map[float64]int{math.NaN(): 7}))
 }
 
 //garble:controlflow flatten_passes=1 junk_jumps=10 block_splits=10 trash_blocks=32
@@ -1213,6 +1330,8 @@ cross
 0 44 2147483647 -2147483648 -2147483648 -2147483648 -1
 constant bounds panicked
 map range mutations kept
+core string ranges 5 2 5 2
+core map ranges 5 4 3 2 1 7 5 7
 flattened positions kept
 type parameter arrays kept
 init order [plain-1 flat-2 plain-2] [named-plain named-flat] 42 42
