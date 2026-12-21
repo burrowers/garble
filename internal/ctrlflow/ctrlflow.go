@@ -106,7 +106,7 @@ func unsupportedRange(fn *ssa.Function) string {
 			for _, instr := range block.Instrs {
 				switch instr := instr.(type) {
 				case *ssa.Range:
-					if m, ok := instr.X.Type().Underlying().(*types.Map); ok && mayContainNaN(m.Key()) {
+					if m, ok := ssa2ast.RangeType(instr.X.Type()).(*types.Map); ok && mayContainNaN(m.Key()) {
 						return "map keys may contain NaN and cannot reliably be looked up"
 					}
 				case *ssa.Defer:
