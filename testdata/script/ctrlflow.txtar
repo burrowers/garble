@@ -103,6 +103,7 @@ exec ./stores-bin$exe
 stderr 'store total 22'
 stderr 'badge total 11 12'
 stderr 'collide p:a r:ok 3 42 global:OK9 IMP3'
+stderr 'promoted foreign 91'
 
 # An unexported foreign type with an exported generic method still crosses a
 # block boundary through its ordinary methods: an emulated interface cannot
@@ -912,6 +913,40 @@ func main() {
 	println("badge total", BadgeTotal(true), BadgeTotal(false))
 	s, n := collideResult(2)
 	println("collide", collideParam("a", 1), s, n, collideAnon(41), collidePackage(1), collideImportName(3))
+	println("promoted foreign", promotedForeign())
+}
+
+// promotedForeign selects promoted fields and methods of foreign types whose
+// embedding path crosses an unexported embedded field. Go promotes those
+// selectors, while the selector of the embedding field itself is inaccessible
+// from the converting package.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func promotedForeign() int {
+	outer := other.NewPromotedOuter(7)
+	bound := outer.Add
+	pair, label := outer.Pair("x")
+	total := bound(1) + outer.N + outer.Add(2) + pair + len(label)
+
+	value := other.NewPromotedValue(3)
+	total += value.Scale(2) + value.M
+
+	deep := other.NewPromotedDeep(4)
+	total += deep.Double() + deep.L
+
+	iface := other.NewPromotedIface(5)
+	tag := iface.Tag
+	total += tag(1) + iface.Tag(2)
+
+	generic := other.NewPromotedGeneric(6)
+	strs := other.NewPromotedGeneric("s")
+	total += generic.Get() + generic.V + len(strs.Get())
+
+	outer.N = 10
+	ptr := &outer.N
+	*ptr += 2
+	total += outer.N
+	return total
 }
 
 // badge and badges are unexported foreign types whose exported method sets
@@ -1046,6 +1081,63 @@ func MakeBadges() badges { return badges{7} }
 func (s badges) Value() int { return s[0] }
 
 func (s badges) Echo[T any](v T) T { return v }
+
+// hiddenInner and its siblings are unexported embedded fields of exported
+// types. A flattened caller in another package can select their promoted
+// fields and methods, but cannot select the embedding field itself.
+type hiddenInner struct{ N int }
+
+func (h *hiddenInner) Add(x int) int { return h.N + x }
+
+func (h *hiddenInner) Pair[T any](x T) (int, T) { return h.N, x }
+
+type PromotedOuter struct{ *hiddenInner }
+
+func NewPromotedOuter(v int) *PromotedOuter {
+	return &PromotedOuter{hiddenInner: &hiddenInner{N: v}}
+}
+
+type hiddenValue struct{ M int }
+
+func (h hiddenValue) Scale(x int) int { return h.M * x }
+
+type PromotedValue struct{ hiddenValue }
+
+func NewPromotedValue(v int) PromotedValue { return PromotedValue{hiddenValue{M: v}} }
+
+type hiddenLeaf struct{ L int }
+
+func (h hiddenLeaf) Double() int { return h.L * 2 }
+
+type PromotedMid struct{ hiddenLeaf }
+
+type PromotedDeep struct{ PromotedMid }
+
+func NewPromotedDeep(v int) PromotedDeep {
+	return PromotedDeep{PromotedMid: PromotedMid{hiddenLeaf: hiddenLeaf{L: v}}}
+}
+
+type hiddenIface interface{ Tag(x int) int }
+
+type hiddenTag struct{ n int }
+
+func (h *hiddenTag) Tag(x int) int { return h.n + x }
+
+type PromotedIface struct{ hiddenIface }
+
+func NewPromotedIface(v int) *PromotedIface {
+	return &PromotedIface{hiddenIface: &hiddenTag{n: v}}
+}
+
+type hiddenGeneric[T any] struct{ V T }
+
+func (h hiddenGeneric[T]) Get() T { return h.V }
+
+type PromotedGeneric[T any] struct{ *hiddenGeneric[T] }
+
+func NewPromotedGeneric[T any](v T) *PromotedGeneric[T] {
+	return &PromotedGeneric[T]{hiddenGeneric: &hiddenGeneric[T]{V: v}}
+}
 -- main.stderr --
 LittleEndian
 binary.LittleEndian
