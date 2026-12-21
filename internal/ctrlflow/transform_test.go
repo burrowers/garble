@@ -4,6 +4,8 @@
 package ctrlflow
 
 import (
+	"go/ast"
+	"go/token"
 	"testing"
 
 	qt "github.com/go-quicktest/qt"
@@ -43,4 +45,12 @@ func main() {
 			qt.Assert(t, qt.IsNotNil(newFile))
 		}()
 	}
+}
+
+func TestGeneratedFileName(t *testing.T) {
+	fset := token.NewFileSet()
+	file := fset.AddFile("pkg/garble_controlflow.go", -1, 1)
+	files := []*ast.File{{Package: file.Pos(0)}}
+	// TODO: reserve case variants and overlay backing files too.
+	qt.Assert(t, qt.Equals(generatedFileName(fset, files), "GARBLE_controlflow.go"))
 }
