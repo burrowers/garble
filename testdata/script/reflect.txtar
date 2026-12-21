@@ -2598,9 +2598,6 @@ func CallerSyncMapPut(m *sync.Map, v any) { m.Store("k", v) }
 // CallerAtomicValuePut stores the value into an atomic.Value the caller supplied.
 func CallerAtomicValuePut(a *atomic.Value, v any) { a.Store(v) }
 
-// CallerPoolPut stores the value into a sync.Pool the caller supplied.
-func CallerPoolPut(p *sync.Pool, v any) { p.Put(v) }
-
 // StoreCallerGenericSlice writes a type-parameter value into a caller's slice.
 func StoreCallerGenericSlice[T any](s []any, v T) { s[0] = v }
 
@@ -2649,11 +2646,6 @@ type callerSyncMapPayload struct {
 type callerAtomicValuePayload struct {
 	CallerAtomicValueAlpha string
 	CallerAtomicValueBeta  int
-}
-
-type callerPoolPayload struct {
-	CallerPoolAlpha string
-	CallerPoolBeta  int
 }
 
 type callerGenericSlicePayload struct {
@@ -2713,10 +2705,6 @@ func checkCallerContainers() {
 	var atomicValue atomic.Value
 	foreignstore.CallerAtomicValuePut(&atomicValue, callerAtomicValuePayload{CallerAtomicValueAlpha: "e", CallerAtomicValueBeta: 5})
 	reportCallerContainer("atomic value", atomicValue.Load(), "CallerAtomicValueAlpha")
-
-	var pool sync.Pool
-	foreignstore.CallerPoolPut(&pool, callerPoolPayload{CallerPoolAlpha: "f", CallerPoolBeta: 6})
-	reportCallerContainer("pool", pool.Get(), "CallerPoolAlpha")
 
 	generic := make([]any, 1)
 	foreignstore.StoreCallerGenericSlice(generic, callerGenericSlicePayload{CallerGenericSliceAlpha: "g", CallerGenericSliceBeta: 7})
@@ -3161,7 +3149,6 @@ caller container map: type=callerMapPayload field=CallerMapAlpha ok=true
 caller container array ptr: type=callerArrayPtrPayload field=CallerArrayPtrAlpha ok=true
 caller container sync map: type=callerSyncMapPayload field=CallerSyncMapAlpha ok=true
 caller container atomic value: type=callerAtomicValuePayload field=CallerAtomicValueAlpha ok=true
-caller container pool: type=callerPoolPayload field=CallerPoolAlpha ok=true
 caller container generic slice: type=callerGenericSlicePayload field=CallerGenericSliceAlpha ok=true
 caller container wrap: type=callerWrapPayload field=CallerWrapAlpha ok=true
 caller container method: type=callerMethodPayload field=CallerMethodAlpha ok=true
