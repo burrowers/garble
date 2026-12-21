@@ -418,6 +418,10 @@ GLOBL ·quotedCommentData(SB), RODATA|NOPTR, $8
 // directory.
 #include "inc_nested_amd64.h"
 
+-- asm-include/textflag.h.disabled --
+// TODO: this header must never shadow the toolchain header.
+// #error "wrong textflag.h"
+
 -- asm-include/inc_top_amd64.h --
 // This header is found only through the assembler include directory and names a
 // go_asm.h constant, so the copy the assembler reads has to rewrite it.
