@@ -748,6 +748,7 @@ func main() {
 	checkClosureCaptureAny()
 	checkForeignChan()
 	checkLocalReturn()
+	checkCallerContainers()
 }
 
 func rangeFuncSequence(yield func(int) bool) {
@@ -2487,6 +2488,11 @@ type RecursiveGenericArg struct{ RecursiveGenericArgName string }
 -- foreignstore/foreign.go --
 package foreignstore
 
+import (
+	"sync"
+	"sync/atomic"
+)
+
 // Box is this package's own struct type. Its Value field carries an interface
 // value, so the concrete type behind it is only known at the caller which
 // stored into it.
@@ -2576,6 +2582,162 @@ type OwnSend struct{ OwnSendAlpha string }
 
 // SendOwn sends a value this package declared through an interface channel.
 func SendOwn(ch chan any) { ch <- OwnSend{OwnSendAlpha: "own"} }
+
+// StoreCallerSlice writes the value into a slice the caller supplied.
+func StoreCallerSlice(s []any, v any) { s[0] = v }
+
+// StoreCallerMap writes the value into a map the caller supplied.
+func StoreCallerMap(m map[string]any, v any) { m["k"] = v }
+
+// StoreCallerArrayPtr writes the value into an array the caller supplied.
+func StoreCallerArrayPtr(a *[1]any, v any) { a[0] = v }
+
+// CallerSyncMapPut stores the value into a sync.Map the caller supplied.
+func CallerSyncMapPut(m *sync.Map, v any) { m.Store("k", v) }
+
+// CallerAtomicValuePut stores the value into an atomic.Value the caller supplied.
+func CallerAtomicValuePut(a *atomic.Value, v any) { a.Store(v) }
+
+// CallerPoolPut stores the value into a sync.Pool the caller supplied.
+func CallerPoolPut(p *sync.Pool, v any) { p.Put(v) }
+
+// StoreCallerGenericSlice writes a type-parameter value into a caller's slice.
+func StoreCallerGenericSlice[T any](s []any, v T) { s[0] = v }
+
+// WrapCallerSlice forwards its arguments to StoreCallerSlice in this package.
+func WrapCallerSlice(s []any, v any) { StoreCallerSlice(s, v) }
+
+// CallerHolder stores the value into a slice field of a caller-supplied struct.
+type CallerHolder struct{ Items []any }
+
+func (h *CallerHolder) Add(v any) { h.Items[0] = v }
+
+-- caller_container.go --
+package main
+
+import (
+	"fmt"
+	"reflect"
+	"sync"
+	"sync/atomic"
+
+	"test/main/foreignstore"
+)
+
+// Each route uses its own struct type and field names, since a reflected
+// field is recorded by the identity of its struct type.
+type callerSlicePayload struct {
+	CallerSliceAlpha string
+	CallerSliceBeta  int
+}
+
+type callerMapPayload struct {
+	CallerMapAlpha string
+	CallerMapBeta  int
+}
+
+type callerArrayPtrPayload struct {
+	CallerArrayPtrAlpha string
+	CallerArrayPtrBeta  int
+}
+
+type callerSyncMapPayload struct {
+	CallerSyncMapAlpha string
+	CallerSyncMapBeta  int
+}
+
+type callerAtomicValuePayload struct {
+	CallerAtomicValueAlpha string
+	CallerAtomicValueBeta  int
+}
+
+type callerPoolPayload struct {
+	CallerPoolAlpha string
+	CallerPoolBeta  int
+}
+
+type callerGenericSlicePayload struct {
+	CallerGenericSliceAlpha string
+	CallerGenericSliceBeta  int
+}
+
+type callerWrapPayload struct {
+	CallerWrapAlpha string
+	CallerWrapBeta  int
+}
+
+type callerMethodPayload struct {
+	CallerMethodAlpha string
+	CallerMethodBeta  int
+}
+
+type callerSliceSamePayload struct {
+	CallerSliceSameAlpha string
+	CallerSliceSameBeta  int
+}
+
+type callerMapSamePayload struct {
+	CallerMapSameAlpha string
+	CallerMapSameBeta  int
+}
+
+func storeCallerSliceSame(s []any, v any) { s[0] = v }
+func storeCallerMapSame(m map[string]any, v any) {
+	m["k"] = v
+}
+
+func reportCallerContainer(route string, value any, field string) {
+	t := reflect.TypeOf(value)
+	f, ok := t.FieldByName(field)
+	fmt.Printf("caller container %s: type=%s field=%s ok=%v\n", route, t.Name(), f.Name, ok)
+}
+
+func checkCallerContainers() {
+	slice := make([]any, 1)
+	foreignstore.StoreCallerSlice(slice, callerSlicePayload{CallerSliceAlpha: "a", CallerSliceBeta: 1})
+	reportCallerContainer("slice", slice[0], "CallerSliceAlpha")
+
+	byMap := map[string]any{}
+	foreignstore.StoreCallerMap(byMap, callerMapPayload{CallerMapAlpha: "b", CallerMapBeta: 2})
+	reportCallerContainer("map", byMap["k"], "CallerMapAlpha")
+
+	var array [1]any
+	foreignstore.StoreCallerArrayPtr(&array, callerArrayPtrPayload{CallerArrayPtrAlpha: "c", CallerArrayPtrBeta: 3})
+	reportCallerContainer("array ptr", array[0], "CallerArrayPtrAlpha")
+
+	var syncMap sync.Map
+	foreignstore.CallerSyncMapPut(&syncMap, callerSyncMapPayload{CallerSyncMapAlpha: "d", CallerSyncMapBeta: 4})
+	fv, _ := syncMap.Load("k")
+	reportCallerContainer("sync map", fv, "CallerSyncMapAlpha")
+
+	var atomicValue atomic.Value
+	foreignstore.CallerAtomicValuePut(&atomicValue, callerAtomicValuePayload{CallerAtomicValueAlpha: "e", CallerAtomicValueBeta: 5})
+	reportCallerContainer("atomic value", atomicValue.Load(), "CallerAtomicValueAlpha")
+
+	var pool sync.Pool
+	foreignstore.CallerPoolPut(&pool, callerPoolPayload{CallerPoolAlpha: "f", CallerPoolBeta: 6})
+	reportCallerContainer("pool", pool.Get(), "CallerPoolAlpha")
+
+	generic := make([]any, 1)
+	foreignstore.StoreCallerGenericSlice(generic, callerGenericSlicePayload{CallerGenericSliceAlpha: "g", CallerGenericSliceBeta: 7})
+	reportCallerContainer("generic slice", generic[0], "CallerGenericSliceAlpha")
+
+	wrapped := make([]any, 1)
+	foreignstore.WrapCallerSlice(wrapped, callerWrapPayload{CallerWrapAlpha: "h", CallerWrapBeta: 8})
+	reportCallerContainer("wrap", wrapped[0], "CallerWrapAlpha")
+
+	holder := &foreignstore.CallerHolder{Items: make([]any, 1)}
+	holder.Add(callerMethodPayload{CallerMethodAlpha: "i", CallerMethodBeta: 9})
+	reportCallerContainer("method", holder.Items[0], "CallerMethodAlpha")
+
+	sameSlice := make([]any, 1)
+	storeCallerSliceSame(sameSlice, callerSliceSamePayload{CallerSliceSameAlpha: "j", CallerSliceSameBeta: 10})
+	reportCallerContainer("slice same", sameSlice[0], "CallerSliceSameAlpha")
+
+	sameMap := map[string]any{}
+	storeCallerMapSame(sameMap, callerMapSamePayload{CallerMapSameAlpha: "k", CallerMapSameBeta: 11})
+	reportCallerContainer("map same", sameMap["k"], "CallerMapSameAlpha")
+}
 
 -- foreign_store.go --
 package main
@@ -2994,6 +3156,17 @@ local return closure: [{"LocalReturnClosureField":"m"}]
 local return method: {"LocalReturnMethodField":"n"}
 local return variadic: [{"LocalReturnVariadicField":"o"}]
 local return imported: {"LocalReturnImportedField":"p"}
+caller container slice: type=callerSlicePayload field=CallerSliceAlpha ok=true
+caller container map: type=callerMapPayload field=CallerMapAlpha ok=true
+caller container array ptr: type=callerArrayPtrPayload field=CallerArrayPtrAlpha ok=true
+caller container sync map: type=callerSyncMapPayload field=CallerSyncMapAlpha ok=true
+caller container atomic value: type=callerAtomicValuePayload field=CallerAtomicValueAlpha ok=true
+caller container pool: type=callerPoolPayload field=CallerPoolAlpha ok=true
+caller container generic slice: type=callerGenericSlicePayload field=CallerGenericSliceAlpha ok=true
+caller container wrap: type=callerWrapPayload field=CallerWrapAlpha ok=true
+caller container method: type=callerMethodPayload field=CallerMethodAlpha ok=true
+caller container slice same: type=callerSliceSamePayload field=CallerSliceSameAlpha ok=true
+caller container map same: type=callerMapSamePayload field=CallerMapSameAlpha ok=true
 range defer 2
 range defer 1
 range defer 0
