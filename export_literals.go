@@ -19,8 +19,12 @@ func portableExportInfo(file *ast.File, info *types.Info) *types.Info {
 	portable.Types = maps.Clone(info.Types)
 	for node := range ast.Preorder(file) {
 		if call, ok := node.(*ast.CallExpr); ok && len(call.Args) == 1 && info.Types[call.Fun].IsType() {
-			if slice, ok := info.TypeOf(call.Fun).Underlying().(*types.Slice); ok &&
-				(slice.Elem() == types.Universe.Lookup("byte").Type() || slice.Elem() == types.Universe.Lookup("rune").Type()) {
+			// A string can convert to a slice of defined byte or rune
+			// elements too. A type parameter can stand for such a slice.
+			target := types.Unalias(info.TypeOf(call.Fun))
+			_, slice := target.Underlying().(*types.Slice)
+			_, param := target.(*types.TypeParam)
+			if slice || param {
 				arg := call.Args[0]
 				if value := info.Types[arg].Value; value != nil && value.Kind() == constant.String && !portableLiteralExpr(arg) {
 					// Keep the whole dependent constant argument in source:
@@ -39,18 +43,11 @@ func portableExportInfo(file *ast.File, info *types.Info) *types.Info {
 				}
 			}
 		}
-		if lit, ok := node.(*ast.CompositeLit); ok {
-			var elem types.Type
-			switch typ := info.TypeOf(lit.Type).(type) {
-			case *types.Array:
-				elem = typ.Elem()
-			case *types.Slice:
-				elem = typ.Elem()
-			}
-			if elem == types.Universe.Lookup("byte").Type() && !portableCompositeLiteral(lit) {
-				// Only the composite decoder reads this type. Mask it rather
-				// than its integer operands, which must still prune the walk
-				// through unevaluated len/unsafe.Sizeof arguments.
+		if lit, ok := node.(*ast.CompositeLit); ok && lit.Type != nil {
+			typ := types.Unalias(info.TypeOf(lit.Type))
+			if !portableCompositeLiteral(lit, typ) {
+				// Mask the type used by the byte decoder, keeping the integer
+				// constants that prune unevaluated len/unsafe.Sizeof operands.
 				portable.Types[lit.Type] = types.TypeAndValue{}
 			}
 		}
@@ -94,13 +91,25 @@ func portableExportInfo(file *ast.File, info *types.Info) *types.Info {
 	return &portable
 }
 
-func portableCompositeLiteral(lit *ast.CompositeLit) bool {
-	array, ok := lit.Type.(*ast.ArrayType)
-	if !ok {
+func portableCompositeLiteral(lit *ast.CompositeLit, typ types.Type) bool {
+	// Named arrays and type parameters can hide an array bound from
+	// another file. A decoder sized for this target may not even compile
+	// on another one. Named slices have no such bound.
+	if _, ok := typ.(*types.TypeParam); ok {
 		return false
 	}
-	if _, inferred := array.Len.(*ast.Ellipsis); array.Len != nil && !inferred && !portableLiteralExpr(array.Len) {
-		return false
+	switch typ.Underlying().(type) {
+	case *types.Array:
+		array, ok := lit.Type.(*ast.ArrayType)
+		if !ok {
+			return false
+		}
+		if _, inferred := array.Len.(*ast.Ellipsis); !inferred && !portableLiteralExpr(array.Len) {
+			return false
+		}
+	case *types.Slice:
+	default:
+		return true
 	}
 	for _, elem := range lit.Elts {
 		if !portableLiteralExpr(elem) {
