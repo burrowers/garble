@@ -345,6 +345,10 @@ func genericBoxCheck() {
 // composite literal; there is no nil array value to convert from.
 type zeroValues [3]int
 
+type arr3 [3]int
+
+type arr2 [2]int
+
 // zeroArrayValues materializes zero values of unnamed, named and nested array
 // types, and one behind an interface, inside a flattened function.
 //
@@ -475,6 +479,58 @@ func positionTest() {
 func callerLine() int {
 	_, _, line, _ := runtime.Caller(1)
 	return line
+}
+
+// indexArrayTypeParam indexes and writes a type parameter with an array core
+// type. go/ssa represents the addressable array as an allocation of pointer
+// type *A, and Go's pointer-to-array indexing shorthand does not apply to a
+// type parameter, so the generated source has to dereference the allocation.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func indexArrayTypeParam[A ~[3]int](a A) int {
+	a[1] = 7
+	return a[0] + a[1] + a[2]
+}
+
+// sliceArrayTypeParam slices a type parameter with an array core type and
+// writes through the resulting slice.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func sliceArrayTypeParam[A ~[3]int](a A) int {
+	s := a[:]
+	s[2] = 9
+	return len(s) + s[0] + s[2]
+}
+
+// pointerArrayTypeParam indexes and slices a pointer to a type parameter
+// directly; go/ssa lowers both operations to the pointer operand.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func pointerArrayTypeParam[A ~[3]int](p *A) int {
+	(*p)[1] = 4
+	s := (*p)[:]
+	return (*p)[0] + s[1] + s[2]
+}
+
+// localArrayTypeParam indexes a local variable of a type parameter with an
+// array core type, another allocation of pointer type *A.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func localArrayTypeParam[A ~[3]int]() int {
+	var a A
+	a[0] = 5
+	return a[0]
+}
+
+// compositeArrayTypeParam returns a composite literal of a type parameter with
+// an array core type, which go/ssa builds through the same pointer indexing.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func compositeArrayTypeParam[A ~[2]int](a, b int) A {
+	if a > b {
+		return A{a, b}
+	}
+	return A{b, a}
 }
 
 // crossBlockForeignValue keeps values of unexported foreign named types across
@@ -730,6 +786,23 @@ func main() {
 	nanRange()
 	mapMutationRange()
 	positionTest()
+	if got := indexArrayTypeParam(arr3{1, 2, 3}); got != 11 {
+		panic("array type parameter index changed")
+	}
+	if got := sliceArrayTypeParam(arr3{4, 5, 6}); got != 16 {
+		panic("array type parameter slice changed")
+	}
+	ptrArr := arr3{2, 3, 4}
+	if got := pointerArrayTypeParam(&ptrArr); got != 10 {
+		panic("pointer to array type parameter changed")
+	}
+	if got := localArrayTypeParam[arr3](); got != 5 {
+		panic("local array type parameter changed")
+	}
+	if got := compositeArrayTypeParam[arr2](1, 2); got != (arr2{2, 1}) {
+		panic("array type parameter composite literal changed")
+	}
+	println("type parameter arrays kept")
 }
 
 -- named/scores.go --
@@ -1002,6 +1075,7 @@ cross
 constant bounds panicked
 map range mutations kept
 flattened positions kept
+type parameter arrays kept
 -- unwritable/main.go --
 package main
 
