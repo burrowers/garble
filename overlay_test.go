@@ -86,6 +86,30 @@ func TestCompilerListedNames(t *testing.T) {
 	}
 }
 
+func TestAsmOverlayBasename(t *testing.T) {
+	// cmd/go runs the assembler in the imported package directory. The
+	// build's relative overlay file cannot be read there.
+	restoreOnCleanup(t, &sourceOverlay)
+	sourceOverlay = func() map[string]string { return nil }
+	restoreOnCleanup(t, &sharedCache)
+	sharedCache = &sharedCacheType{ListedPackages: newListedPackages()}
+	restoreOnCleanup(t, &sharedTempDir)
+	sharedTempDir = t.TempDir()
+	backing := filepath.Join(t.TempDir(), "backing.txt")
+	writeTestFile(t, backing, []byte("// overlaid assembly\n"), 0600)
+	pkg := &listedPackage{ImportPath: "example.com/sub", Name: "sub", SFiles: []string{"original.s"}}
+	tf := transformer{curPkg: pkg}
+	args, err := tf.transformAsm([]string{"-p", pkg.ImportPath, "-trimpath", backing + "=>example.com/sub/original.s;", "-gensymabis", backing})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// TODO: hash the listed name even if the overlay is unavailable.
+	want := hashWithPackage(pkg, "backing.txt") + ".s"
+	if got := filepath.Base(args[len(args)-1]); got != want {
+		t.Fatalf("assembly file name = %q, want %q", got, want)
+	}
+}
+
 // restoreOnCleanup restores *ptr when the test finishes.
 func restoreOnCleanup[T any](tb testing.TB, ptr *T) {
 	old := *ptr
