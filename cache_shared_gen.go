@@ -11,53 +11,34 @@ import (
 // MarshalMsg implements msgp.Marshaler
 func (z listedModule) MarshalMsg(b []byte) (o []byte, err error) {
 	o = msgp.Require(b, z.Msgsize())
-	// map header, size 2
-	// string "Path"
-	o = append(o, 0x82, 0xa4, 0x50, 0x61, 0x74, 0x68)
+	// array header, size 2
+	o = append(o, 0x92)
 	o = msgp.AppendString(o, z.Path)
-	// string "Version"
-	o = append(o, 0xa7, 0x56, 0x65, 0x72, 0x73, 0x69, 0x6f, 0x6e)
 	o = msgp.AppendString(o, z.Version)
 	return
 }
 
 // UnmarshalMsg implements msgp.Unmarshaler
 func (z *listedModule) UnmarshalMsg(bts []byte) (o []byte, err error) {
-	var field []byte
-	_ = field
 	var zb0001 uint32
-	zb0001, bts, err = msgp.ReadMapHeaderBytes(bts)
+	zb0001, bts, err = msgp.ReadArrayHeaderBytes(bts)
 	if err != nil {
 		err = msgp.WrapError(err)
 		return
 	}
-	for zb0001 > 0 {
-		zb0001--
-		field, bts, err = msgp.ReadMapKeyZC(bts)
-		if err != nil {
-			err = msgp.WrapError(err)
-			return
-		}
-		switch msgp.UnsafeString(field) {
-		case "Path":
-			z.Path, bts, err = msgp.ReadStringBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "Path")
-				return
-			}
-		case "Version":
-			z.Version, bts, err = msgp.ReadStringBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "Version")
-				return
-			}
-		default:
-			bts, err = msgp.Skip(bts)
-			if err != nil {
-				err = msgp.WrapError(err)
-				return
-			}
-		}
+	if zb0001 != 2 {
+		err = msgp.ArrayError{Wanted: 2, Got: zb0001}
+		return
+	}
+	z.Path, bts, err = msgp.ReadStringBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "Path")
+		return
+	}
+	z.Version, bts, err = msgp.ReadStringBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "Version")
+		return
 	}
 	o = bts
 	return
@@ -65,342 +46,255 @@ func (z *listedModule) UnmarshalMsg(bts []byte) (o []byte, err error) {
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z listedModule) Msgsize() (s int) {
-	s = 1 + 5 + msgp.StringPrefixSize + len(z.Path) + 8 + msgp.StringPrefixSize + len(z.Version)
+	s = 1 + msgp.StringPrefixSize + len(z.Path) + msgp.StringPrefixSize + len(z.Version)
 	return
 }
 
 // MarshalMsg implements msgp.Marshaler
 func (z *listedPackage) MarshalMsg(b []byte) (o []byte, err error) {
 	o = msgp.Require(b, z.Msgsize())
-	// map header, size 14
-	// string "Name"
-	o = append(o, 0x8e, 0xa4, 0x4e, 0x61, 0x6d, 0x65)
+	// array header, size 14
+	o = append(o, 0x9e)
 	o = msgp.AppendString(o, z.Name)
-	// string "ImportPath"
-	o = append(o, 0xaa, 0x49, 0x6d, 0x70, 0x6f, 0x72, 0x74, 0x50, 0x61, 0x74, 0x68)
 	o = msgp.AppendString(o, z.ImportPath)
-	// string "ForTest"
-	o = append(o, 0xa7, 0x46, 0x6f, 0x72, 0x54, 0x65, 0x73, 0x74)
 	o = msgp.AppendString(o, z.ForTest)
-	// string "Export"
-	o = append(o, 0xa6, 0x45, 0x78, 0x70, 0x6f, 0x72, 0x74)
 	o = msgp.AppendString(o, z.Export)
-	// string "BuildID"
-	o = append(o, 0xa7, 0x42, 0x75, 0x69, 0x6c, 0x64, 0x49, 0x44)
 	o = msgp.AppendString(o, z.BuildID)
-	// string "ImportMap"
-	o = append(o, 0xa9, 0x49, 0x6d, 0x70, 0x6f, 0x72, 0x74, 0x4d, 0x61, 0x70)
 	o = msgp.AppendMapHeader(o, uint32(len(z.ImportMap)))
 	for za0001, za0002 := range z.ImportMap {
 		o = msgp.AppendString(o, za0001)
 		o = msgp.AppendString(o, za0002)
 	}
-	// string "Standard"
-	o = append(o, 0xa8, 0x53, 0x74, 0x61, 0x6e, 0x64, 0x61, 0x72, 0x64)
 	o = msgp.AppendBool(o, z.Standard)
-	// string "Module"
-	o = append(o, 0xa6, 0x4d, 0x6f, 0x64, 0x75, 0x6c, 0x65)
 	if z.Module == nil {
 		o = msgp.AppendNil(o)
 	} else {
-		// map header, size 2
-		// string "Path"
-		o = append(o, 0x82, 0xa4, 0x50, 0x61, 0x74, 0x68)
+		// array header, size 2
+		o = append(o, 0x92)
 		o = msgp.AppendString(o, z.Module.Path)
-		// string "Version"
-		o = append(o, 0xa7, 0x56, 0x65, 0x72, 0x73, 0x69, 0x6f, 0x6e)
 		o = msgp.AppendString(o, z.Module.Version)
 	}
-	// string "Dir"
-	o = append(o, 0xa3, 0x44, 0x69, 0x72)
 	o = msgp.AppendString(o, z.Dir)
-	// string "CompiledGoFiles"
-	o = append(o, 0xaf, 0x43, 0x6f, 0x6d, 0x70, 0x69, 0x6c, 0x65, 0x64, 0x47, 0x6f, 0x46, 0x69, 0x6c, 0x65, 0x73)
 	o = msgp.AppendArrayHeader(o, uint32(len(z.CompiledGoFiles)))
 	for za0003 := range z.CompiledGoFiles {
 		o = msgp.AppendString(o, z.CompiledGoFiles[za0003])
 	}
-	// string "SFiles"
-	o = append(o, 0xa6, 0x53, 0x46, 0x69, 0x6c, 0x65, 0x73)
 	o = msgp.AppendArrayHeader(o, uint32(len(z.SFiles)))
 	for za0004 := range z.SFiles {
 		o = msgp.AppendString(o, z.SFiles[za0004])
 	}
-	// string "Imports"
-	o = append(o, 0xa7, 0x49, 0x6d, 0x70, 0x6f, 0x72, 0x74, 0x73)
 	o = msgp.AppendArrayHeader(o, uint32(len(z.Imports)))
 	for za0005 := range z.Imports {
 		o = msgp.AppendString(o, z.Imports[za0005])
 	}
-	// string "Error"
-	o = append(o, 0xa5, 0x45, 0x72, 0x72, 0x6f, 0x72)
 	if z.Error == nil {
 		o = msgp.AppendNil(o)
 	} else {
-		// map header, size 2
-		// string "Pos"
-		o = append(o, 0x82, 0xa3, 0x50, 0x6f, 0x73)
+		// array header, size 2
+		o = append(o, 0x92)
 		o = msgp.AppendString(o, z.Error.Pos)
-		// string "Err"
-		o = append(o, 0xa3, 0x45, 0x72, 0x72)
 		o = msgp.AppendString(o, z.Error.Err)
 	}
-	// string "GarbleActionID"
-	o = append(o, 0xae, 0x47, 0x61, 0x72, 0x62, 0x6c, 0x65, 0x41, 0x63, 0x74, 0x69, 0x6f, 0x6e, 0x49, 0x44)
 	o = msgp.AppendBytes(o, (z.GarbleActionID)[:])
 	return
 }
 
 // UnmarshalMsg implements msgp.Unmarshaler
 func (z *listedPackage) UnmarshalMsg(bts []byte) (o []byte, err error) {
-	var field []byte
-	_ = field
 	var zb0001 uint32
-	zb0001, bts, err = msgp.ReadMapHeaderBytes(bts)
+	zb0001, bts, err = msgp.ReadArrayHeaderBytes(bts)
 	if err != nil {
 		err = msgp.WrapError(err)
 		return
 	}
-	for zb0001 > 0 {
-		zb0001--
-		field, bts, err = msgp.ReadMapKeyZC(bts)
+	if zb0001 != 14 {
+		err = msgp.ArrayError{Wanted: 14, Got: zb0001}
+		return
+	}
+	z.Name, bts, err = msgp.ReadStringBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "Name")
+		return
+	}
+	z.ImportPath, bts, err = msgp.ReadStringBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "ImportPath")
+		return
+	}
+	z.ForTest, bts, err = msgp.ReadStringBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "ForTest")
+		return
+	}
+	z.Export, bts, err = msgp.ReadStringBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "Export")
+		return
+	}
+	z.BuildID, bts, err = msgp.ReadStringBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "BuildID")
+		return
+	}
+	var zb0002 uint32
+	zb0002, bts, err = msgp.ReadMapHeaderBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "ImportMap")
+		return
+	}
+	if z.ImportMap == nil {
+		z.ImportMap = make(map[string]string, zb0002)
+	} else if len(z.ImportMap) > 0 {
+		clear(z.ImportMap)
+	}
+	var field []byte
+	_ = field
+	for zb0002 > 0 {
+		var za0002 string
+		zb0002--
+		var za0001 string
+		za0001, bts, err = msgp.ReadStringBytes(bts)
 		if err != nil {
-			err = msgp.WrapError(err)
+			err = msgp.WrapError(err, "ImportMap")
 			return
 		}
-		switch msgp.UnsafeString(field) {
-		case "Name":
-			z.Name, bts, err = msgp.ReadStringBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "Name")
-				return
-			}
-		case "ImportPath":
-			z.ImportPath, bts, err = msgp.ReadStringBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "ImportPath")
-				return
-			}
-		case "ForTest":
-			z.ForTest, bts, err = msgp.ReadStringBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "ForTest")
-				return
-			}
-		case "Export":
-			z.Export, bts, err = msgp.ReadStringBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "Export")
-				return
-			}
-		case "BuildID":
-			z.BuildID, bts, err = msgp.ReadStringBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "BuildID")
-				return
-			}
-		case "ImportMap":
-			var zb0002 uint32
-			zb0002, bts, err = msgp.ReadMapHeaderBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "ImportMap")
-				return
-			}
-			if z.ImportMap == nil {
-				z.ImportMap = make(map[string]string, zb0002)
-			} else if len(z.ImportMap) > 0 {
-				clear(z.ImportMap)
-			}
-			for zb0002 > 0 {
-				var za0002 string
-				zb0002--
-				var za0001 string
-				za0001, bts, err = msgp.ReadStringBytes(bts)
-				if err != nil {
-					err = msgp.WrapError(err, "ImportMap")
-					return
-				}
-				za0002, bts, err = msgp.ReadStringBytes(bts)
-				if err != nil {
-					err = msgp.WrapError(err, "ImportMap", za0001)
-					return
-				}
-				z.ImportMap[za0001] = za0002
-			}
-		case "Standard":
-			z.Standard, bts, err = msgp.ReadBoolBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "Standard")
-				return
-			}
-		case "Module":
-			if msgp.IsNil(bts) {
-				bts, err = msgp.ReadNilBytes(bts)
-				if err != nil {
-					return
-				}
-				z.Module = nil
-			} else {
-				if z.Module == nil {
-					z.Module = new(listedModule)
-				}
-				var zb0003 uint32
-				zb0003, bts, err = msgp.ReadMapHeaderBytes(bts)
-				if err != nil {
-					err = msgp.WrapError(err, "Module")
-					return
-				}
-				for zb0003 > 0 {
-					zb0003--
-					field, bts, err = msgp.ReadMapKeyZC(bts)
-					if err != nil {
-						err = msgp.WrapError(err, "Module")
-						return
-					}
-					switch msgp.UnsafeString(field) {
-					case "Path":
-						z.Module.Path, bts, err = msgp.ReadStringBytes(bts)
-						if err != nil {
-							err = msgp.WrapError(err, "Module", "Path")
-							return
-						}
-					case "Version":
-						z.Module.Version, bts, err = msgp.ReadStringBytes(bts)
-						if err != nil {
-							err = msgp.WrapError(err, "Module", "Version")
-							return
-						}
-					default:
-						bts, err = msgp.Skip(bts)
-						if err != nil {
-							err = msgp.WrapError(err, "Module")
-							return
-						}
-					}
-				}
-			}
-		case "Dir":
-			z.Dir, bts, err = msgp.ReadStringBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "Dir")
-				return
-			}
-		case "CompiledGoFiles":
-			var zb0004 uint32
-			zb0004, bts, err = msgp.ReadArrayHeaderBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "CompiledGoFiles")
-				return
-			}
-			if cap(z.CompiledGoFiles) >= int(zb0004) {
-				z.CompiledGoFiles = (z.CompiledGoFiles)[:zb0004]
-			} else {
-				z.CompiledGoFiles = make([]string, zb0004)
-			}
-			for za0003 := range z.CompiledGoFiles {
-				z.CompiledGoFiles[za0003], bts, err = msgp.ReadStringBytes(bts)
-				if err != nil {
-					err = msgp.WrapError(err, "CompiledGoFiles", za0003)
-					return
-				}
-			}
-		case "SFiles":
-			var zb0005 uint32
-			zb0005, bts, err = msgp.ReadArrayHeaderBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "SFiles")
-				return
-			}
-			if cap(z.SFiles) >= int(zb0005) {
-				z.SFiles = (z.SFiles)[:zb0005]
-			} else {
-				z.SFiles = make([]string, zb0005)
-			}
-			for za0004 := range z.SFiles {
-				z.SFiles[za0004], bts, err = msgp.ReadStringBytes(bts)
-				if err != nil {
-					err = msgp.WrapError(err, "SFiles", za0004)
-					return
-				}
-			}
-		case "Imports":
-			var zb0006 uint32
-			zb0006, bts, err = msgp.ReadArrayHeaderBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "Imports")
-				return
-			}
-			if cap(z.Imports) >= int(zb0006) {
-				z.Imports = (z.Imports)[:zb0006]
-			} else {
-				z.Imports = make([]string, zb0006)
-			}
-			for za0005 := range z.Imports {
-				z.Imports[za0005], bts, err = msgp.ReadStringBytes(bts)
-				if err != nil {
-					err = msgp.WrapError(err, "Imports", za0005)
-					return
-				}
-			}
-		case "Error":
-			if msgp.IsNil(bts) {
-				bts, err = msgp.ReadNilBytes(bts)
-				if err != nil {
-					return
-				}
-				z.Error = nil
-			} else {
-				if z.Error == nil {
-					z.Error = new(packageError)
-				}
-				var zb0007 uint32
-				zb0007, bts, err = msgp.ReadMapHeaderBytes(bts)
-				if err != nil {
-					err = msgp.WrapError(err, "Error")
-					return
-				}
-				for zb0007 > 0 {
-					zb0007--
-					field, bts, err = msgp.ReadMapKeyZC(bts)
-					if err != nil {
-						err = msgp.WrapError(err, "Error")
-						return
-					}
-					switch msgp.UnsafeString(field) {
-					case "Pos":
-						z.Error.Pos, bts, err = msgp.ReadStringBytes(bts)
-						if err != nil {
-							err = msgp.WrapError(err, "Error", "Pos")
-							return
-						}
-					case "Err":
-						z.Error.Err, bts, err = msgp.ReadStringBytes(bts)
-						if err != nil {
-							err = msgp.WrapError(err, "Error", "Err")
-							return
-						}
-					default:
-						bts, err = msgp.Skip(bts)
-						if err != nil {
-							err = msgp.WrapError(err, "Error")
-							return
-						}
-					}
-				}
-			}
-		case "GarbleActionID":
-			bts, err = msgp.ReadExactBytes(bts, (z.GarbleActionID)[:])
-			if err != nil {
-				err = msgp.WrapError(err, "GarbleActionID")
-				return
-			}
-		default:
-			bts, err = msgp.Skip(bts)
-			if err != nil {
-				err = msgp.WrapError(err)
-				return
-			}
+		za0002, bts, err = msgp.ReadStringBytes(bts)
+		if err != nil {
+			err = msgp.WrapError(err, "ImportMap", za0001)
+			return
 		}
+		z.ImportMap[za0001] = za0002
+	}
+	z.Standard, bts, err = msgp.ReadBoolBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "Standard")
+		return
+	}
+	if msgp.IsNil(bts) {
+		bts, err = msgp.ReadNilBytes(bts)
+		if err != nil {
+			return
+		}
+		z.Module = nil
+	} else {
+		if z.Module == nil {
+			z.Module = new(listedModule)
+		}
+		var zb0003 uint32
+		zb0003, bts, err = msgp.ReadArrayHeaderBytes(bts)
+		if err != nil {
+			err = msgp.WrapError(err, "Module")
+			return
+		}
+		if zb0003 != 2 {
+			err = msgp.ArrayError{Wanted: 2, Got: zb0003}
+			return
+		}
+		z.Module.Path, bts, err = msgp.ReadStringBytes(bts)
+		if err != nil {
+			err = msgp.WrapError(err, "Module", "Path")
+			return
+		}
+		z.Module.Version, bts, err = msgp.ReadStringBytes(bts)
+		if err != nil {
+			err = msgp.WrapError(err, "Module", "Version")
+			return
+		}
+	}
+	z.Dir, bts, err = msgp.ReadStringBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "Dir")
+		return
+	}
+	var zb0004 uint32
+	zb0004, bts, err = msgp.ReadArrayHeaderBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "CompiledGoFiles")
+		return
+	}
+	if cap(z.CompiledGoFiles) >= int(zb0004) {
+		z.CompiledGoFiles = (z.CompiledGoFiles)[:zb0004]
+	} else {
+		z.CompiledGoFiles = make([]string, zb0004)
+	}
+	for za0003 := range z.CompiledGoFiles {
+		z.CompiledGoFiles[za0003], bts, err = msgp.ReadStringBytes(bts)
+		if err != nil {
+			err = msgp.WrapError(err, "CompiledGoFiles", za0003)
+			return
+		}
+	}
+	var zb0005 uint32
+	zb0005, bts, err = msgp.ReadArrayHeaderBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "SFiles")
+		return
+	}
+	if cap(z.SFiles) >= int(zb0005) {
+		z.SFiles = (z.SFiles)[:zb0005]
+	} else {
+		z.SFiles = make([]string, zb0005)
+	}
+	for za0004 := range z.SFiles {
+		z.SFiles[za0004], bts, err = msgp.ReadStringBytes(bts)
+		if err != nil {
+			err = msgp.WrapError(err, "SFiles", za0004)
+			return
+		}
+	}
+	var zb0006 uint32
+	zb0006, bts, err = msgp.ReadArrayHeaderBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "Imports")
+		return
+	}
+	if cap(z.Imports) >= int(zb0006) {
+		z.Imports = (z.Imports)[:zb0006]
+	} else {
+		z.Imports = make([]string, zb0006)
+	}
+	for za0005 := range z.Imports {
+		z.Imports[za0005], bts, err = msgp.ReadStringBytes(bts)
+		if err != nil {
+			err = msgp.WrapError(err, "Imports", za0005)
+			return
+		}
+	}
+	if msgp.IsNil(bts) {
+		bts, err = msgp.ReadNilBytes(bts)
+		if err != nil {
+			return
+		}
+		z.Error = nil
+	} else {
+		if z.Error == nil {
+			z.Error = new(packageError)
+		}
+		var zb0007 uint32
+		zb0007, bts, err = msgp.ReadArrayHeaderBytes(bts)
+		if err != nil {
+			err = msgp.WrapError(err, "Error")
+			return
+		}
+		if zb0007 != 2 {
+			err = msgp.ArrayError{Wanted: 2, Got: zb0007}
+			return
+		}
+		z.Error.Pos, bts, err = msgp.ReadStringBytes(bts)
+		if err != nil {
+			err = msgp.WrapError(err, "Error", "Pos")
+			return
+		}
+		z.Error.Err, bts, err = msgp.ReadStringBytes(bts)
+		if err != nil {
+			err = msgp.WrapError(err, "Error", "Err")
+			return
+		}
+	}
+	bts, err = msgp.ReadExactBytes(bts, (z.GarbleActionID)[:])
+	if err != nil {
+		err = msgp.WrapError(err, "GarbleActionID")
+		return
 	}
 	o = bts
 	return
@@ -408,210 +302,71 @@ func (z *listedPackage) UnmarshalMsg(bts []byte) (o []byte, err error) {
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z *listedPackage) Msgsize() (s int) {
-	s = 1 + 5 + msgp.StringPrefixSize + len(z.Name) + 11 + msgp.StringPrefixSize + len(z.ImportPath) + 8 + msgp.StringPrefixSize + len(z.ForTest) + 7 + msgp.StringPrefixSize + len(z.Export) + 8 + msgp.StringPrefixSize + len(z.BuildID) + 10 + msgp.MapHeaderSize
+	s = 1 + msgp.StringPrefixSize + len(z.Name) + msgp.StringPrefixSize + len(z.ImportPath) + msgp.StringPrefixSize + len(z.ForTest) + msgp.StringPrefixSize + len(z.Export) + msgp.StringPrefixSize + len(z.BuildID) + msgp.MapHeaderSize
 	if z.ImportMap != nil {
 		for za0001, za0002 := range z.ImportMap {
 			_ = za0002
 			s += msgp.StringPrefixSize + len(za0001) + msgp.StringPrefixSize + len(za0002)
 		}
 	}
-	s += 9 + msgp.BoolSize + 7
+	s += msgp.BoolSize
 	if z.Module == nil {
 		s += msgp.NilSize
 	} else {
-		s += 1 + 5 + msgp.StringPrefixSize + len(z.Module.Path) + 8 + msgp.StringPrefixSize + len(z.Module.Version)
+		s += 1 + msgp.StringPrefixSize + len(z.Module.Path) + msgp.StringPrefixSize + len(z.Module.Version)
 	}
-	s += 4 + msgp.StringPrefixSize + len(z.Dir) + 16 + msgp.ArrayHeaderSize
+	s += msgp.StringPrefixSize + len(z.Dir) + msgp.ArrayHeaderSize
 	for za0003 := range z.CompiledGoFiles {
 		s += msgp.StringPrefixSize + len(z.CompiledGoFiles[za0003])
 	}
-	s += 7 + msgp.ArrayHeaderSize
+	s += msgp.ArrayHeaderSize
 	for za0004 := range z.SFiles {
 		s += msgp.StringPrefixSize + len(z.SFiles[za0004])
 	}
-	s += 8 + msgp.ArrayHeaderSize
+	s += msgp.ArrayHeaderSize
 	for za0005 := range z.Imports {
 		s += msgp.StringPrefixSize + len(z.Imports[za0005])
 	}
-	s += 6
 	if z.Error == nil {
 		s += msgp.NilSize
 	} else {
-		s += 1 + 4 + msgp.StringPrefixSize + len(z.Error.Pos) + 4 + msgp.StringPrefixSize + len(z.Error.Err)
+		s += 1 + msgp.StringPrefixSize + len(z.Error.Pos) + msgp.StringPrefixSize + len(z.Error.Err)
 	}
-	s += 15 + msgp.ArrayHeaderSize + (sha256.Size * (msgp.ByteSize))
-	return
-}
-
-// MarshalMsg implements msgp.Marshaler
-func (z *listedPackagesData) MarshalMsg(b []byte) (o []byte, err error) {
-	o = msgp.Require(b, z.Msgsize())
-	// map header, size 1
-	// string "Index"
-	o = append(o, 0x81, 0xa5, 0x49, 0x6e, 0x64, 0x65, 0x78)
-	o = msgp.AppendMapHeader(o, uint32(len(z.Index)))
-	for za0001, za0002 := range z.Index {
-		o = msgp.AppendString(o, za0001)
-		// map header, size 2
-		// string "Offset"
-		o = append(o, 0x82, 0xa6, 0x4f, 0x66, 0x66, 0x73, 0x65, 0x74)
-		o = msgp.AppendUint64(o, za0002.Offset)
-		// string "Length"
-		o = append(o, 0xa6, 0x4c, 0x65, 0x6e, 0x67, 0x74, 0x68)
-		o = msgp.AppendUint64(o, za0002.Length)
-	}
-	return
-}
-
-// UnmarshalMsg implements msgp.Unmarshaler
-func (z *listedPackagesData) UnmarshalMsg(bts []byte) (o []byte, err error) {
-	var field []byte
-	_ = field
-	var zb0001 uint32
-	zb0001, bts, err = msgp.ReadMapHeaderBytes(bts)
-	if err != nil {
-		err = msgp.WrapError(err)
-		return
-	}
-	for zb0001 > 0 {
-		zb0001--
-		field, bts, err = msgp.ReadMapKeyZC(bts)
-		if err != nil {
-			err = msgp.WrapError(err)
-			return
-		}
-		switch msgp.UnsafeString(field) {
-		case "Index":
-			var zb0002 uint32
-			zb0002, bts, err = msgp.ReadMapHeaderBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "Index")
-				return
-			}
-			if z.Index == nil {
-				z.Index = make(map[string]pkgRange, zb0002)
-			} else if len(z.Index) > 0 {
-				clear(z.Index)
-			}
-			for zb0002 > 0 {
-				var za0002 pkgRange
-				zb0002--
-				var za0001 string
-				za0001, bts, err = msgp.ReadStringBytes(bts)
-				if err != nil {
-					err = msgp.WrapError(err, "Index")
-					return
-				}
-				var zb0003 uint32
-				zb0003, bts, err = msgp.ReadMapHeaderBytes(bts)
-				if err != nil {
-					err = msgp.WrapError(err, "Index", za0001)
-					return
-				}
-				for zb0003 > 0 {
-					zb0003--
-					field, bts, err = msgp.ReadMapKeyZC(bts)
-					if err != nil {
-						err = msgp.WrapError(err, "Index", za0001)
-						return
-					}
-					switch msgp.UnsafeString(field) {
-					case "Offset":
-						za0002.Offset, bts, err = msgp.ReadUint64Bytes(bts)
-						if err != nil {
-							err = msgp.WrapError(err, "Index", za0001, "Offset")
-							return
-						}
-					case "Length":
-						za0002.Length, bts, err = msgp.ReadUint64Bytes(bts)
-						if err != nil {
-							err = msgp.WrapError(err, "Index", za0001, "Length")
-							return
-						}
-					default:
-						bts, err = msgp.Skip(bts)
-						if err != nil {
-							err = msgp.WrapError(err, "Index", za0001)
-							return
-						}
-					}
-				}
-				z.Index[za0001] = za0002
-			}
-		default:
-			bts, err = msgp.Skip(bts)
-			if err != nil {
-				err = msgp.WrapError(err)
-				return
-			}
-		}
-	}
-	o = bts
-	return
-}
-
-// Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
-func (z *listedPackagesData) Msgsize() (s int) {
-	s = 1 + 6 + msgp.MapHeaderSize
-	if z.Index != nil {
-		for za0001, za0002 := range z.Index {
-			_ = za0002
-			s += msgp.StringPrefixSize + len(za0001) + 1 + 7 + msgp.Uint64Size + 7 + msgp.Uint64Size
-		}
-	}
+	s += msgp.ArrayHeaderSize + (sha256.Size * (msgp.ByteSize))
 	return
 }
 
 // MarshalMsg implements msgp.Marshaler
 func (z packageError) MarshalMsg(b []byte) (o []byte, err error) {
 	o = msgp.Require(b, z.Msgsize())
-	// map header, size 2
-	// string "Pos"
-	o = append(o, 0x82, 0xa3, 0x50, 0x6f, 0x73)
+	// array header, size 2
+	o = append(o, 0x92)
 	o = msgp.AppendString(o, z.Pos)
-	// string "Err"
-	o = append(o, 0xa3, 0x45, 0x72, 0x72)
 	o = msgp.AppendString(o, z.Err)
 	return
 }
 
 // UnmarshalMsg implements msgp.Unmarshaler
 func (z *packageError) UnmarshalMsg(bts []byte) (o []byte, err error) {
-	var field []byte
-	_ = field
 	var zb0001 uint32
-	zb0001, bts, err = msgp.ReadMapHeaderBytes(bts)
+	zb0001, bts, err = msgp.ReadArrayHeaderBytes(bts)
 	if err != nil {
 		err = msgp.WrapError(err)
 		return
 	}
-	for zb0001 > 0 {
-		zb0001--
-		field, bts, err = msgp.ReadMapKeyZC(bts)
-		if err != nil {
-			err = msgp.WrapError(err)
-			return
-		}
-		switch msgp.UnsafeString(field) {
-		case "Pos":
-			z.Pos, bts, err = msgp.ReadStringBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "Pos")
-				return
-			}
-		case "Err":
-			z.Err, bts, err = msgp.ReadStringBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "Err")
-				return
-			}
-		default:
-			bts, err = msgp.Skip(bts)
-			if err != nil {
-				err = msgp.WrapError(err)
-				return
-			}
-		}
+	if zb0001 != 2 {
+		err = msgp.ArrayError{Wanted: 2, Got: zb0001}
+		return
+	}
+	z.Pos, bts, err = msgp.ReadStringBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "Pos")
+		return
+	}
+	z.Err, bts, err = msgp.ReadStringBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "Err")
+		return
 	}
 	o = bts
 	return
@@ -619,104 +374,28 @@ func (z *packageError) UnmarshalMsg(bts []byte) (o []byte, err error) {
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z packageError) Msgsize() (s int) {
-	s = 1 + 4 + msgp.StringPrefixSize + len(z.Pos) + 4 + msgp.StringPrefixSize + len(z.Err)
-	return
-}
-
-// MarshalMsg implements msgp.Marshaler
-func (z pkgRange) MarshalMsg(b []byte) (o []byte, err error) {
-	o = msgp.Require(b, z.Msgsize())
-	// map header, size 2
-	// string "Offset"
-	o = append(o, 0x82, 0xa6, 0x4f, 0x66, 0x66, 0x73, 0x65, 0x74)
-	o = msgp.AppendUint64(o, z.Offset)
-	// string "Length"
-	o = append(o, 0xa6, 0x4c, 0x65, 0x6e, 0x67, 0x74, 0x68)
-	o = msgp.AppendUint64(o, z.Length)
-	return
-}
-
-// UnmarshalMsg implements msgp.Unmarshaler
-func (z *pkgRange) UnmarshalMsg(bts []byte) (o []byte, err error) {
-	var field []byte
-	_ = field
-	var zb0001 uint32
-	zb0001, bts, err = msgp.ReadMapHeaderBytes(bts)
-	if err != nil {
-		err = msgp.WrapError(err)
-		return
-	}
-	for zb0001 > 0 {
-		zb0001--
-		field, bts, err = msgp.ReadMapKeyZC(bts)
-		if err != nil {
-			err = msgp.WrapError(err)
-			return
-		}
-		switch msgp.UnsafeString(field) {
-		case "Offset":
-			z.Offset, bts, err = msgp.ReadUint64Bytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "Offset")
-				return
-			}
-		case "Length":
-			z.Length, bts, err = msgp.ReadUint64Bytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "Length")
-				return
-			}
-		default:
-			bts, err = msgp.Skip(bts)
-			if err != nil {
-				err = msgp.WrapError(err)
-				return
-			}
-		}
-	}
-	o = bts
-	return
-}
-
-// Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
-func (z pkgRange) Msgsize() (s int) {
-	s = 1 + 7 + msgp.Uint64Size + 7 + msgp.Uint64Size
+	s = 1 + msgp.StringPrefixSize + len(z.Pos) + msgp.StringPrefixSize + len(z.Err)
 	return
 }
 
 // MarshalMsg implements msgp.Marshaler
 func (z *sharedCacheType) MarshalMsg(b []byte) (o []byte, err error) {
 	o = msgp.Require(b, z.Msgsize())
-	// map header, size 13
-	// string "Words"
-	o = append(o, 0x8d, 0xa5, 0x57, 0x6f, 0x72, 0x64, 0x73)
+	// array header, size 13
+	o = append(o, 0x9d)
 	o = msgp.AppendArrayHeader(o, uint32(len(z.Words)))
 	for za0001 := range z.Words {
 		o = msgp.AppendString(o, z.Words[za0001])
 	}
-	// string "WordCount"
-	o = append(o, 0xa9, 0x57, 0x6f, 0x72, 0x64, 0x43, 0x6f, 0x75, 0x6e, 0x74)
 	o = msgp.AppendInt(o, z.WordCount)
-	// string "ForwardBuildFlags"
-	o = append(o, 0xb1, 0x46, 0x6f, 0x72, 0x77, 0x61, 0x72, 0x64, 0x42, 0x75, 0x69, 0x6c, 0x64, 0x46, 0x6c, 0x61, 0x67, 0x73)
 	o = msgp.AppendArrayHeader(o, uint32(len(z.ForwardBuildFlags)))
 	for za0002 := range z.ForwardBuildFlags {
 		o = msgp.AppendString(o, z.ForwardBuildFlags[za0002])
 	}
-	// string "UsesPlugins"
-	o = append(o, 0xab, 0x55, 0x73, 0x65, 0x73, 0x50, 0x6c, 0x75, 0x67, 0x69, 0x6e, 0x73)
 	o = msgp.AppendBool(o, z.UsesPlugins)
-	// string "RuntimePkgPathMap"
-	o = append(o, 0xb1, 0x52, 0x75, 0x6e, 0x74, 0x69, 0x6d, 0x65, 0x50, 0x6b, 0x67, 0x50, 0x61, 0x74, 0x68, 0x4d, 0x61, 0x70)
 	o = msgp.AppendString(o, z.RuntimePkgPathMap)
-	// string "SymbolMap"
-	o = append(o, 0xa9, 0x53, 0x79, 0x6d, 0x62, 0x6f, 0x6c, 0x4d, 0x61, 0x70)
 	o = msgp.AppendString(o, z.SymbolMap)
-	// string "CacheDir"
-	o = append(o, 0xa8, 0x43, 0x61, 0x63, 0x68, 0x65, 0x44, 0x69, 0x72)
 	o = msgp.AppendString(o, z.CacheDir)
-	// string "ListedPackages"
-	o = append(o, 0xae, 0x4c, 0x69, 0x73, 0x74, 0x65, 0x64, 0x50, 0x61, 0x63, 0x6b, 0x61, 0x67, 0x65, 0x73)
 	if z.ListedPackages == nil {
 		o = msgp.AppendNil(o)
 	} else {
@@ -726,23 +405,13 @@ func (z *sharedCacheType) MarshalMsg(b []byte) (o []byte, err error) {
 			return
 		}
 	}
-	// string "BinaryContentID"
-	o = append(o, 0xaf, 0x42, 0x69, 0x6e, 0x61, 0x72, 0x79, 0x43, 0x6f, 0x6e, 0x74, 0x65, 0x6e, 0x74, 0x49, 0x44)
 	o = msgp.AppendBytes(o, z.BinaryContentID)
-	// string "LinknameActionID"
-	o = append(o, 0xb0, 0x4c, 0x69, 0x6e, 0x6b, 0x6e, 0x61, 0x6d, 0x65, 0x41, 0x63, 0x74, 0x69, 0x6f, 0x6e, 0x49, 0x44)
 	o = msgp.AppendBytes(o, (z.LinknameActionID)[:])
-	// string "MainLinknameTargets"
-	o = append(o, 0xb3, 0x4d, 0x61, 0x69, 0x6e, 0x4c, 0x69, 0x6e, 0x6b, 0x6e, 0x61, 0x6d, 0x65, 0x54, 0x61, 0x72, 0x67, 0x65, 0x74, 0x73)
 	o = msgp.AppendArrayHeader(o, uint32(len(z.MainLinknameTargets)))
 	for za0004 := range z.MainLinknameTargets {
 		o = msgp.AppendString(o, z.MainLinknameTargets[za0004])
 	}
-	// string "GoCmd"
-	o = append(o, 0xa5, 0x47, 0x6f, 0x43, 0x6d, 0x64)
 	o = msgp.AppendString(o, z.GoCmd)
-	// string "GoEnv"
-	o = append(o, 0xa5, 0x47, 0x6f, 0x45, 0x6e, 0x76)
 	// map header, size 5
 	// string "GOOS"
 	o = append(o, 0x85, 0xa4, 0x47, 0x4f, 0x4f, 0x53)
@@ -764,201 +433,176 @@ func (z *sharedCacheType) MarshalMsg(b []byte) (o []byte, err error) {
 
 // UnmarshalMsg implements msgp.Unmarshaler
 func (z *sharedCacheType) UnmarshalMsg(bts []byte) (o []byte, err error) {
-	var field []byte
-	_ = field
 	var zb0001 uint32
-	zb0001, bts, err = msgp.ReadMapHeaderBytes(bts)
+	zb0001, bts, err = msgp.ReadArrayHeaderBytes(bts)
 	if err != nil {
 		err = msgp.WrapError(err)
 		return
 	}
-	for zb0001 > 0 {
-		zb0001--
+	if zb0001 != 13 {
+		err = msgp.ArrayError{Wanted: 13, Got: zb0001}
+		return
+	}
+	var zb0002 uint32
+	zb0002, bts, err = msgp.ReadArrayHeaderBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "Words")
+		return
+	}
+	if cap(z.Words) >= int(zb0002) {
+		z.Words = (z.Words)[:zb0002]
+	} else {
+		z.Words = make([]string, zb0002)
+	}
+	for za0001 := range z.Words {
+		z.Words[za0001], bts, err = msgp.ReadStringBytes(bts)
+		if err != nil {
+			err = msgp.WrapError(err, "Words", za0001)
+			return
+		}
+	}
+	z.WordCount, bts, err = msgp.ReadIntBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "WordCount")
+		return
+	}
+	var zb0003 uint32
+	zb0003, bts, err = msgp.ReadArrayHeaderBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "ForwardBuildFlags")
+		return
+	}
+	if cap(z.ForwardBuildFlags) >= int(zb0003) {
+		z.ForwardBuildFlags = (z.ForwardBuildFlags)[:zb0003]
+	} else {
+		z.ForwardBuildFlags = make([]string, zb0003)
+	}
+	for za0002 := range z.ForwardBuildFlags {
+		z.ForwardBuildFlags[za0002], bts, err = msgp.ReadStringBytes(bts)
+		if err != nil {
+			err = msgp.WrapError(err, "ForwardBuildFlags", za0002)
+			return
+		}
+	}
+	z.UsesPlugins, bts, err = msgp.ReadBoolBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "UsesPlugins")
+		return
+	}
+	z.RuntimePkgPathMap, bts, err = msgp.ReadStringBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "RuntimePkgPathMap")
+		return
+	}
+	z.SymbolMap, bts, err = msgp.ReadStringBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "SymbolMap")
+		return
+	}
+	z.CacheDir, bts, err = msgp.ReadStringBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "CacheDir")
+		return
+	}
+	if msgp.IsNil(bts) {
+		bts, err = msgp.ReadNilBytes(bts)
+		if err != nil {
+			return
+		}
+		z.ListedPackages = nil
+	} else {
+		if z.ListedPackages == nil {
+			z.ListedPackages = new(listedPackages)
+		}
+		bts, err = z.ListedPackages.UnmarshalMsg(bts)
+		if err != nil {
+			err = msgp.WrapError(err, "ListedPackages")
+			return
+		}
+	}
+	z.BinaryContentID, bts, err = msgp.ReadBytesBytes(bts, z.BinaryContentID)
+	if err != nil {
+		err = msgp.WrapError(err, "BinaryContentID")
+		return
+	}
+	bts, err = msgp.ReadExactBytes(bts, (z.LinknameActionID)[:])
+	if err != nil {
+		err = msgp.WrapError(err, "LinknameActionID")
+		return
+	}
+	var zb0004 uint32
+	zb0004, bts, err = msgp.ReadArrayHeaderBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "MainLinknameTargets")
+		return
+	}
+	if cap(z.MainLinknameTargets) >= int(zb0004) {
+		z.MainLinknameTargets = (z.MainLinknameTargets)[:zb0004]
+	} else {
+		z.MainLinknameTargets = make([]string, zb0004)
+	}
+	for za0004 := range z.MainLinknameTargets {
+		z.MainLinknameTargets[za0004], bts, err = msgp.ReadStringBytes(bts)
+		if err != nil {
+			err = msgp.WrapError(err, "MainLinknameTargets", za0004)
+			return
+		}
+	}
+	z.GoCmd, bts, err = msgp.ReadStringBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "GoCmd")
+		return
+	}
+	var field []byte
+	_ = field
+	var zb0005 uint32
+	zb0005, bts, err = msgp.ReadMapHeaderBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "GoEnv")
+		return
+	}
+	for zb0005 > 0 {
+		zb0005--
 		field, bts, err = msgp.ReadMapKeyZC(bts)
 		if err != nil {
-			err = msgp.WrapError(err)
+			err = msgp.WrapError(err, "GoEnv")
 			return
 		}
 		switch msgp.UnsafeString(field) {
-		case "Words":
-			var zb0002 uint32
-			zb0002, bts, err = msgp.ReadArrayHeaderBytes(bts)
+		case "GOOS":
+			z.GoEnv.GOOS, bts, err = msgp.ReadStringBytes(bts)
 			if err != nil {
-				err = msgp.WrapError(err, "Words")
+				err = msgp.WrapError(err, "GoEnv", "GOOS")
 				return
 			}
-			if cap(z.Words) >= int(zb0002) {
-				z.Words = (z.Words)[:zb0002]
-			} else {
-				z.Words = make([]string, zb0002)
-			}
-			for za0001 := range z.Words {
-				z.Words[za0001], bts, err = msgp.ReadStringBytes(bts)
-				if err != nil {
-					err = msgp.WrapError(err, "Words", za0001)
-					return
-				}
-			}
-		case "WordCount":
-			z.WordCount, bts, err = msgp.ReadIntBytes(bts)
+		case "GOARCH":
+			z.GoEnv.GOARCH, bts, err = msgp.ReadStringBytes(bts)
 			if err != nil {
-				err = msgp.WrapError(err, "WordCount")
+				err = msgp.WrapError(err, "GoEnv", "GOARCH")
 				return
 			}
-		case "ForwardBuildFlags":
-			var zb0003 uint32
-			zb0003, bts, err = msgp.ReadArrayHeaderBytes(bts)
+		case "GOVERSION":
+			z.GoEnv.GOVERSION, bts, err = msgp.ReadStringBytes(bts)
 			if err != nil {
-				err = msgp.WrapError(err, "ForwardBuildFlags")
+				err = msgp.WrapError(err, "GoEnv", "GOVERSION")
 				return
 			}
-			if cap(z.ForwardBuildFlags) >= int(zb0003) {
-				z.ForwardBuildFlags = (z.ForwardBuildFlags)[:zb0003]
-			} else {
-				z.ForwardBuildFlags = make([]string, zb0003)
-			}
-			for za0002 := range z.ForwardBuildFlags {
-				z.ForwardBuildFlags[za0002], bts, err = msgp.ReadStringBytes(bts)
-				if err != nil {
-					err = msgp.WrapError(err, "ForwardBuildFlags", za0002)
-					return
-				}
-			}
-		case "UsesPlugins":
-			z.UsesPlugins, bts, err = msgp.ReadBoolBytes(bts)
+		case "GOROOT":
+			z.GoEnv.GOROOT, bts, err = msgp.ReadStringBytes(bts)
 			if err != nil {
-				err = msgp.WrapError(err, "UsesPlugins")
+				err = msgp.WrapError(err, "GoEnv", "GOROOT")
 				return
 			}
-		case "RuntimePkgPathMap":
-			z.RuntimePkgPathMap, bts, err = msgp.ReadStringBytes(bts)
+		case "GOFLAGS":
+			z.GoEnv.GOFLAGS, bts, err = msgp.ReadStringBytes(bts)
 			if err != nil {
-				err = msgp.WrapError(err, "RuntimePkgPathMap")
+				err = msgp.WrapError(err, "GoEnv", "GOFLAGS")
 				return
-			}
-		case "SymbolMap":
-			z.SymbolMap, bts, err = msgp.ReadStringBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "SymbolMap")
-				return
-			}
-		case "CacheDir":
-			z.CacheDir, bts, err = msgp.ReadStringBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "CacheDir")
-				return
-			}
-		case "ListedPackages":
-			if msgp.IsNil(bts) {
-				bts, err = msgp.ReadNilBytes(bts)
-				if err != nil {
-					return
-				}
-				z.ListedPackages = nil
-			} else {
-				if z.ListedPackages == nil {
-					z.ListedPackages = new(listedPackages)
-				}
-				bts, err = z.ListedPackages.UnmarshalMsg(bts)
-				if err != nil {
-					err = msgp.WrapError(err, "ListedPackages")
-					return
-				}
-			}
-		case "BinaryContentID":
-			z.BinaryContentID, bts, err = msgp.ReadBytesBytes(bts, z.BinaryContentID)
-			if err != nil {
-				err = msgp.WrapError(err, "BinaryContentID")
-				return
-			}
-		case "LinknameActionID":
-			bts, err = msgp.ReadExactBytes(bts, (z.LinknameActionID)[:])
-			if err != nil {
-				err = msgp.WrapError(err, "LinknameActionID")
-				return
-			}
-		case "MainLinknameTargets":
-			var zb0004 uint32
-			zb0004, bts, err = msgp.ReadArrayHeaderBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "MainLinknameTargets")
-				return
-			}
-			if cap(z.MainLinknameTargets) >= int(zb0004) {
-				z.MainLinknameTargets = (z.MainLinknameTargets)[:zb0004]
-			} else {
-				z.MainLinknameTargets = make([]string, zb0004)
-			}
-			for za0004 := range z.MainLinknameTargets {
-				z.MainLinknameTargets[za0004], bts, err = msgp.ReadStringBytes(bts)
-				if err != nil {
-					err = msgp.WrapError(err, "MainLinknameTargets", za0004)
-					return
-				}
-			}
-		case "GoCmd":
-			z.GoCmd, bts, err = msgp.ReadStringBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "GoCmd")
-				return
-			}
-		case "GoEnv":
-			var zb0005 uint32
-			zb0005, bts, err = msgp.ReadMapHeaderBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "GoEnv")
-				return
-			}
-			for zb0005 > 0 {
-				zb0005--
-				field, bts, err = msgp.ReadMapKeyZC(bts)
-				if err != nil {
-					err = msgp.WrapError(err, "GoEnv")
-					return
-				}
-				switch msgp.UnsafeString(field) {
-				case "GOOS":
-					z.GoEnv.GOOS, bts, err = msgp.ReadStringBytes(bts)
-					if err != nil {
-						err = msgp.WrapError(err, "GoEnv", "GOOS")
-						return
-					}
-				case "GOARCH":
-					z.GoEnv.GOARCH, bts, err = msgp.ReadStringBytes(bts)
-					if err != nil {
-						err = msgp.WrapError(err, "GoEnv", "GOARCH")
-						return
-					}
-				case "GOVERSION":
-					z.GoEnv.GOVERSION, bts, err = msgp.ReadStringBytes(bts)
-					if err != nil {
-						err = msgp.WrapError(err, "GoEnv", "GOVERSION")
-						return
-					}
-				case "GOROOT":
-					z.GoEnv.GOROOT, bts, err = msgp.ReadStringBytes(bts)
-					if err != nil {
-						err = msgp.WrapError(err, "GoEnv", "GOROOT")
-						return
-					}
-				case "GOFLAGS":
-					z.GoEnv.GOFLAGS, bts, err = msgp.ReadStringBytes(bts)
-					if err != nil {
-						err = msgp.WrapError(err, "GoEnv", "GOFLAGS")
-						return
-					}
-				default:
-					bts, err = msgp.Skip(bts)
-					if err != nil {
-						err = msgp.WrapError(err, "GoEnv")
-						return
-					}
-				}
 			}
 		default:
 			bts, err = msgp.Skip(bts)
 			if err != nil {
-				err = msgp.WrapError(err)
+				err = msgp.WrapError(err, "GoEnv")
 				return
 			}
 		}
@@ -969,24 +613,24 @@ func (z *sharedCacheType) UnmarshalMsg(bts []byte) (o []byte, err error) {
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z *sharedCacheType) Msgsize() (s int) {
-	s = 1 + 6 + msgp.ArrayHeaderSize
+	s = 1 + msgp.ArrayHeaderSize
 	for za0001 := range z.Words {
 		s += msgp.StringPrefixSize + len(z.Words[za0001])
 	}
-	s += 10 + msgp.IntSize + 18 + msgp.ArrayHeaderSize
+	s += msgp.IntSize + msgp.ArrayHeaderSize
 	for za0002 := range z.ForwardBuildFlags {
 		s += msgp.StringPrefixSize + len(z.ForwardBuildFlags[za0002])
 	}
-	s += 12 + msgp.BoolSize + 18 + msgp.StringPrefixSize + len(z.RuntimePkgPathMap) + 10 + msgp.StringPrefixSize + len(z.SymbolMap) + 9 + msgp.StringPrefixSize + len(z.CacheDir) + 15
+	s += msgp.BoolSize + msgp.StringPrefixSize + len(z.RuntimePkgPathMap) + msgp.StringPrefixSize + len(z.SymbolMap) + msgp.StringPrefixSize + len(z.CacheDir)
 	if z.ListedPackages == nil {
 		s += msgp.NilSize
 	} else {
 		s += z.ListedPackages.Msgsize()
 	}
-	s += 16 + msgp.BytesPrefixSize + len(z.BinaryContentID) + 17 + msgp.ArrayHeaderSize + (sha256.Size * (msgp.ByteSize)) + 20 + msgp.ArrayHeaderSize
+	s += msgp.BytesPrefixSize + len(z.BinaryContentID) + msgp.ArrayHeaderSize + (sha256.Size * (msgp.ByteSize)) + msgp.ArrayHeaderSize
 	for za0004 := range z.MainLinknameTargets {
 		s += msgp.StringPrefixSize + len(z.MainLinknameTargets[za0004])
 	}
-	s += 6 + msgp.StringPrefixSize + len(z.GoCmd) + 6 + 1 + 5 + msgp.StringPrefixSize + len(z.GoEnv.GOOS) + 7 + msgp.StringPrefixSize + len(z.GoEnv.GOARCH) + 10 + msgp.StringPrefixSize + len(z.GoEnv.GOVERSION) + 7 + msgp.StringPrefixSize + len(z.GoEnv.GOROOT) + 8 + msgp.StringPrefixSize + len(z.GoEnv.GOFLAGS)
+	s += msgp.StringPrefixSize + len(z.GoCmd) + 1 + 5 + msgp.StringPrefixSize + len(z.GoEnv.GOOS) + 7 + msgp.StringPrefixSize + len(z.GoEnv.GOARCH) + 10 + msgp.StringPrefixSize + len(z.GoEnv.GOVERSION) + 7 + msgp.StringPrefixSize + len(z.GoEnv.GOROOT) + 8 + msgp.StringPrefixSize + len(z.GoEnv.GOFLAGS)
 	return
 }
