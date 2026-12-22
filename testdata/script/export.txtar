@@ -54,7 +54,7 @@ grepfiles $WORK/out/example.com/exported/internal '[\\/]internal[\\/][^\\/]+[\\/
 
 # Inspect every emitted Go file, including the renamed internal package.
 exec gofmt $WORK/out
-stdout -count=14 '^// DO NOT EDIT: code obfuscated by garble$'
+stdout -count=15 '^// DO NOT EDIT: code obfuscated by garble$'
 stdout 'Copyright 2026 Export Test Authors'
 stdout 'SPDX-License-Identifier: BSD-3-Clause'
 stdout 'Package library exercises source export\.'
@@ -67,6 +67,7 @@ stdout 'EMBEDDED_MULTI_GENERIC_DOC'
 stdout 'Permission is hereby granted, free of charge'
 stdout 'THE SOFTWARE IS PROVIDED WITHOUT WARRANTY'
 stdout '//go:embed data/message.txt'
+stdout '//go:linkname\tinertTab example\.com/exported\.Target'
 ! stdout '\b(privateOffset|privateOrder|privatePayload|privateEmbedded|privateField|privateMethod|privateResult|privateResultField|privateIdentity|selectedValue|InternalValue|InternalAdjust)\b'
 ! stdout 'IMPLEMENTATION_COMMENT_MUST_DISAPPEAR|PRIVATE_DECLARATION_COMMENT_MUST_DISAPPEAR|INTERNAL_IMPLEMENTATION_SECRET_COMMENT|privateLicenseInternal'
 stdout '^//go:build exporttag$'
@@ -283,6 +284,17 @@ package library
 func init() {
 	privateOrder += "z"
 }
+
+-- source/inertlink.go --
+package library
+
+// Directives whose separator cmd/compile does not read are inert in plain Go,
+// so they must not make export reject the library or change the comments.
+//
+//go:linkname	inertTab example.com/exported.Target
+//go:linknamestd	inertStd runtime.nanotime
+//go:linkname
+func inertLinknameUse() string { return "inert" }
 
 -- source/tag.go --
 //go:build exporttag
