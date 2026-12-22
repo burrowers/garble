@@ -633,6 +633,50 @@ func typeParamRuneConv[S ~[]rune]() S {
 	return S("héllo wörld ünïcode")
 }
 
+// A constraint can reach its rune-slice core through an embedded named
+// interface, including an interface that also carries methods. The conversion
+// still has plain Go's exact capacity.
+type nestedRuneBase interface{ ~[]rune }
+
+type nestedRuneConstraint interface{ nestedRuneBase }
+
+type doubleNestedRune interface{ nestedRuneConstraint }
+
+type nestedRuneMethodBase interface {
+	~[]rune
+	Marker()
+}
+
+type nestedRuneMethod interface{ nestedRuneMethodBase }
+
+type nestedRuneElemBase interface{ ~[]definedRuneElem }
+
+type nestedRuneElemConstraint interface{ nestedRuneElemBase }
+
+type markedRunes []rune
+
+func (markedRunes) Marker() {}
+
+func nestedRuneConv[S nestedRuneConstraint]() S {
+	return S("héllo wörld ünïcode")
+}
+
+func inlineNestedRuneConv[S interface{ nestedRuneBase }]() S {
+	return S("héllo wörld ünïcode")
+}
+
+func doubleNestedRuneConv[S doubleNestedRune]() S {
+	return S("héllo wörld ünïcode")
+}
+
+func nestedRuneMethodConv[S nestedRuneMethod]() S {
+	return S("héllo wörld ünïcode")
+}
+
+func nestedRuneElemConv[S nestedRuneElemConstraint]() S {
+	return S("é界Ωruneelemconv")
+}
+
 func typeParamDefinedByteLiteral[S ~[]typeParamByte]() S {
 	return S{1, 2, 3, 4, 5, 6, 7, 8}
 }
@@ -655,6 +699,21 @@ func main() {
 	}
 	if got := typeParamRuneConv[[]rune](); len(got) != cap(got) || got[0] != 'h' || got[len(got)-1] != 'e' {
 		panic("type parameter rune slice conversion changed")
+	}
+	if got := nestedRuneConv[[]rune](); len(got) != cap(got) || len(got) != 19 || got[0] != 'h' || got[len(got)-1] != 'e' {
+		panic("nested rune constraint conversion changed")
+	}
+	if got := inlineNestedRuneConv[[]rune](); len(got) != cap(got) || len(got) != 19 {
+		panic("inline nested rune constraint conversion changed")
+	}
+	if got := doubleNestedRuneConv[[]rune](); len(got) != cap(got) || len(got) != 19 {
+		panic("double nested rune constraint conversion changed")
+	}
+	if got := nestedRuneMethodConv[markedRunes](); len(got) != cap(got) || len(got) != 19 || got[0] != 'h' {
+		panic("nested rune method constraint conversion changed")
+	}
+	if got := nestedRuneElemConv[definedRuneElemSlice](); len(got) != cap(got) || len(got) != 15 || got[0] != 'é' || got[len(got)-1] != 'v' {
+		panic("nested rune element constraint conversion changed")
 	}
 	if got := typeParamDefinedByteLiteral[[]typeParamByte](); len(got) != 8 || byte(got[7]) != 8 {
 		panic("type parameter defined byte literal changed")
