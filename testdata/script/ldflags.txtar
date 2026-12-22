@@ -199,6 +199,15 @@ func TestLinkerValues(t *testing.T) {
 	}
 }
 
+// cmd/go adds -X testing.testBinary=1 only to the generated test main's link
+// flags. The -literals transformer must keep the assignment when no
+// compile-time injection exists, or testing.Testing reports false.
+func TestTestingReportsTestBinary(t *testing.T) {
+	if !testing.Testing() {
+		t.Fatal("testing.Testing() == false in a garble test binary")
+	}
+}
+
 -- main_ext_test.go --
 // An external test package gives this module a test variant whose plain path,
 // domain.test/main_test, is not an importable package. Garble must not ask the
