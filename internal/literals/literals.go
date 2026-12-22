@@ -756,6 +756,9 @@ func conversionSlice(t types.Type) *types.Slice {
 
 // coreSliceType returns the slice type that every type in tp's type set has as
 // its underlying type, or nil when the set has none or more than one.
+//
+// Follow embedded interfaces to their type terms. An interface with
+// only methods does not narrow the underlying type.
 func coreSliceType(tp *types.TypeParam) *types.Slice {
 	iface, ok := tp.Constraint().Underlying().(*types.Interface)
 	if !ok {
@@ -770,19 +773,38 @@ func coreSliceType(tp *types.TypeParam) *types.Slice {
 		core = slice
 		return true
 	}
-	for i := 0; i < iface.NumEmbeddeds(); i++ {
-		switch embedded := iface.EmbeddedType(i).(type) {
-		case *types.Union:
-			for j := 0; j < embedded.Len(); j++ {
-				if !consider(embedded.Term(j).Type()) {
-					return nil
+	// Shared constraints can have exponentially many paths from the root.
+	seen := make(map[*types.Interface]bool)
+	var walk func(*types.Interface) bool
+	walk = func(iface *types.Interface) bool {
+		if seen[iface] {
+			return true
+		}
+		seen[iface] = true
+		for i := 0; i < iface.NumEmbeddeds(); i++ {
+			switch embedded := iface.EmbeddedType(i).(type) {
+			case *types.Union:
+				for j := 0; j < embedded.Len(); j++ {
+					if !consider(embedded.Term(j).Type()) {
+						return false
+					}
+				}
+			default:
+				if embeddedIface, ok := embedded.Underlying().(*types.Interface); ok {
+					if !walk(embeddedIface) {
+						return false
+					}
+					continue
+				}
+				if !consider(embedded) {
+					return false
 				}
 			}
-		default:
-			if !consider(embedded) {
-				return nil
-			}
 		}
+		return true
+	}
+	if !walk(iface) {
+		return nil
 	}
 	return core
 }
