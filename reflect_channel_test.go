@@ -13,8 +13,7 @@ func foreign(c chan any) {
 	c <- struct{ Shared int }{2}
 }
 `)
-	oldSeed := flagSeed
-	t.Cleanup(func() { flagSeed = oldSeed })
+	restoreOnCleanup(t, &flagSeed)
 	flagSeed = seedFlag{bytes: []byte("channel-send")}
 	ri := reflectInspector{pkg: pkg.Pkg, result: pkgCache{
 		ReflectedObjects: map[string]bool{}, ReflectObjectNames: map[string]string{},

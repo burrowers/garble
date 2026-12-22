@@ -17,8 +17,7 @@ func TestParseOverlayPaths(t *testing.T) {
 	}
 	// The backing file is itself replaced when named as a source file.
 	// cmd/go applies just one replacement for each input.
-	old := sourceOverlay
-	t.Cleanup(func() { sourceOverlay = old })
+	restoreOnCleanup(t, &sourceOverlay)
 	sourceOverlay = func() map[string]string {
 		return map[string]string{listed: backing, backing: other}
 	}
@@ -41,6 +40,12 @@ func TestParseOverlayPaths(t *testing.T) {
 			t.Errorf("%s: got %s in %s, want %s in %s", tc.path, fn.Name.Name, pos.Filename, tc.wantName, tc.wantFile)
 		}
 	}
+}
+
+// restoreOnCleanup restores *ptr when the test finishes.
+func restoreOnCleanup[T any](tb testing.TB, ptr *T) {
+	old := *ptr
+	tb.Cleanup(func() { *ptr = old })
 }
 
 // writeTestFile writes data to path, failing the test on error.

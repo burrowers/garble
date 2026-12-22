@@ -31,9 +31,8 @@ func objectNamesTransformer(t *testing.T, path, source string) *transformer {
 	lpkg := &listedPackage{ImportPath: path, Name: pkg.Name(), CompiledGoFiles: []string{"names.go"}, GarbleActionID: [32]byte{1}}
 	pkgs := newListedPackages()
 	pkgs.set(path, lpkg)
-	old := sharedCache
+	restoreOnCleanup(t, &sharedCache)
 	sharedCache = &sharedCacheType{ListedPackages: pkgs}
-	t.Cleanup(func() { sharedCache = old })
 	return &transformer{curPkg: lpkg, pkg: pkg}
 }
 

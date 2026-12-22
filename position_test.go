@@ -12,8 +12,7 @@ import (
 )
 
 func TestGeneratedHeaderPreservesOriginalBodyPositions(t *testing.T) {
-	oldSet := fset
-	t.Cleanup(func() { fset = oldSet })
+	restoreOnCleanup(t, &fset)
 	fset = token.NewFileSet()
 	file, err := parser.ParseFile(fset, "original.go", "package p\nfunc original() { println(1) }\n", 0)
 	if err != nil {
@@ -51,8 +50,7 @@ func TestGeneratedHeaderPreservesOriginalBodyPositions(t *testing.T) {
 }
 
 func TestGeneratedFunctionPositions(t *testing.T) {
-	oldSet := fset
-	t.Cleanup(func() { fset = oldSet })
+	restoreOnCleanup(t, &fset)
 	fset = token.NewFileSet()
 	file, err := parser.ParseFile(fset, "original.go", "package p\nfunc original() { println(1) }\nfunc following() { println(2) }\n", 0)
 	if err != nil {
