@@ -51,6 +51,9 @@ type EmbeddedValue struct {
 type GlobalInit struct {
 	Global  *ast.Ident
 	Factory string
+	// IfStatic marks an -X replacement. Only the compiler knows whether
+	// the original initializer folds to data or runs at startup.
+	IfStatic bool
 }
 
 // Obfuscate replaces literals with obfuscated anonymous functions.
@@ -120,21 +123,24 @@ func ObfuscateWithGlobalInits(rand *mathrand.Rand, file *ast.File, info *types.I
 					for range node.Names {
 						node.Values = append(node.Values, &ast.BasicLit{Kind: token.STRING, Value: `""`})
 					}
-				} else if hadValues && (len(node.Values) != len(node.Names) ||
-					(info.Types[node.Values[i]].Value == nil && !isEmbeddedPlaceholder(node.Values[i], embeds))) {
-					// Like cmd/link, leave non-constant initializers alone. An
-					// embedded variable has no initializer in the source, so -X
-					// still applies to it; see isEmbeddedPlaceholder.
+				} else if hadValues && len(node.Values) != len(node.Names) {
+					continue // a multi-result call runs at initialization
+				}
+				replacement := func() ast.Expr {
+					if len(value) < MinSize {
+						return &ast.BasicLit{Kind: token.STRING, Value: strconv.Quote(value)}
+					}
+					return obfuscateString(or, value)
+				}
+				if hadValues && info.Types[node.Values[i]].Value == nil && !isEmbeddedPlaceholder(node.Values[i], embeds) {
+					// Keep the call and its side effects. If the compiler folds it
+					// into static data, the linker would overwrite that data with
+					// -X. Give the compiler a decoder to use in that case only.
+					factory := or.globalLiteralFactory(ast.NewIdent("string"), replacement)
+					globalInits = append(globalInits, GlobalInit{Global: name, Factory: factory, IfStatic: true})
 					continue
 				}
-				// Like source literals, values above MaxSize still get
-				// obfuscated; pickObfuscator falls back to the blob decoder
-				// for them. Only values below MinSize stay in plaintext.
-				expr := ast.Expr(&ast.BasicLit{Kind: token.STRING, Value: strconv.Quote(value)})
-				if len(value) >= MinSize {
-					expr = obfuscateString(or, value)
-				}
-				node.Values[i] = withPos(expr, name.Pos()).(ast.Expr)
+				node.Values[i] = withPos(replacement(), name.Pos()).(ast.Expr)
 			}
 			if len(node.Names) == 1 && len(node.Values) == 1 && node.Names[0].Name != "_" {
 				obj := info.Defs[node.Names[0]].(*types.Var)
