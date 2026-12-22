@@ -12,6 +12,23 @@ import (
 	"testing"
 )
 
+func TestCoreSliceSharedConstraints(t *testing.T) {
+	// Each layer embeds two interfaces sharing the previous layer.
+	// There are over four billion paths but fewer than 100 interfaces.
+	embed := func(terms ...types.Type) *types.Interface {
+		return types.NewInterfaceType(nil, terms)
+	}
+	slice := types.NewSlice(types.Typ[types.Rune])
+	constraint := embed(slice)
+	for range 32 {
+		constraint = embed(embed(constraint), embed(constraint))
+	}
+	param := types.NewTypeParam(types.NewTypeName(token.NoPos, nil, "T", nil), constraint)
+	if got := coreSliceType(param); got == nil || !types.Identical(got, slice) {
+		t.Fatalf("core slice = %v, want %v", got, slice)
+	}
+}
+
 // TestByteTypeParamCore covers type sets a composite literal cannot be written
 // with, such as a union of two different byte types, or one that can only be
 // reached through a nested constraint. Those shapes must stay unrewritten
