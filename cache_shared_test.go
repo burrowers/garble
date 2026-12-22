@@ -11,6 +11,35 @@ import (
 	"testing"
 )
 
+func TestListedPackagesLazyDecode(t *testing.T) {
+	original := newListedPackages()
+	for _, path := range []string{"a", "b"} {
+		original.set(path, &listedPackage{ImportPath: path, Name: path})
+	}
+	data, err := original.MarshalMsg(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded listedPackages
+	if rest, err := decoded.UnmarshalMsg(data); err != nil || len(rest) != 0 {
+		t.Fatalf("decode: %v, remainder %d", err, len(rest))
+	}
+	if !decoded.has("a") || decoded.has("missing") || len(decoded.entries) != 0 {
+		t.Fatal("package lookup should only consult the index")
+	}
+	a, ok := decoded.get("a")
+	if !ok || a.Name != "a" || len(decoded.entries) != 1 {
+		t.Fatalf("expected only a to be decoded, got %v", decoded.entries)
+	}
+	decoded.set("b", &listedPackage{Name: "replacement"})
+	if all := decoded.all(); len(all) != 2 || all["a"] != a || all["b"].Name != "replacement" {
+		t.Fatalf("lost decoded or replaced package: %v", all)
+	}
+	if _, err := decoded.UnmarshalMsg(data[:len(data)-1]); err == nil {
+		t.Fatal("accepted a truncated payload")
+	}
+}
+
 func TestListedTestMainCacheRoundTrip(t *testing.T) {
 	original := listedPackage{
 		Name:       "main",

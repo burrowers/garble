@@ -33,6 +33,10 @@ import (
 // is needed since our types are unexported; `msg:"-"` skips a field.
 //go:generate go tool msgp -file=$GOFILE -o=cache_shared_gen.go -io=false -tests=false -unexported
 
+// The shared file lives for one build and all readers run the same binary.
+// Encode records positionally so each package can omit the field names.
+//msgp:tuple sharedCacheType listedPackage listedModule packageError
+
 // listedPackages is ignored as it has hand-written marshalers for its lazy index.
 //msgp:ignore listedPackages
 
@@ -122,36 +126,13 @@ var sharedCache *sharedCacheType
 
 // listedPackages holds the listedPackage entries obtained via 'go list'.
 //
-// The root process fills it eagerly. Each toolexec sub-process only needs a few
-// packages, so the serialized blob is an index of byte offsets plus concatenated
-// per-package payloads, decoded lazily on first access; decode cost then scales
-// with the packages a sub-process touches, not the whole graph.
-//
-// The payloads use msgp rather than gob: a fresh gob.Decoder compiles a decoding
-// engine per call, which lazy per-entry decoding would pay once per package.
+// The root process fills entries eagerly. Each toolexec subprocess decodes
+// only the packages it touches, plus any it adds via appendListedPackages.
 type listedPackages struct {
-	// entries holds decoded packages. In the root process it holds every
-	// package; in a sub-process it is populated lazily by get, and also holds
-	// any packages added dynamically via appendListedPackages.
 	entries map[string]*listedPackage
-
-	// index and data back the lazy decoding in sub-processes. index maps an
-	// import path to the byte range of its payload within data. Both are nil
-	// in the root process, where entries already holds everything.
-	index map[string]pkgRange
-	data  []byte
-}
-
-// pkgRange locates a single package's payload within the packages data blob.
-type pkgRange struct {
-	Offset, Length uint64
-}
-
-// listedPackagesData is the serialized index of listedPackages: each import
-// path to the byte range of its payload. The concatenated payloads follow the
-// index in the blob; see [listedPackages.MarshalMsg].
-type listedPackagesData struct {
-	Index map[string]pkgRange
+	// The payloads alias the shared cache file buffer read by loadSharedCache.
+	// Keep that buffer immutable for the lifetime of the index.
+	index map[string][]byte
 }
 
 func newListedPackages() *listedPackages {
@@ -165,12 +146,12 @@ func (l *listedPackages) get(path string) (*listedPackage, bool) {
 	if pkg, ok := l.entries[path]; ok {
 		return pkg, true
 	}
-	r, ok := l.index[path]
+	data, ok := l.index[path]
 	if !ok {
 		return nil, false
 	}
 	pkg := new(listedPackage)
-	if _, err := pkg.UnmarshalMsg(l.data[r.Offset : r.Offset+r.Length]); err != nil {
+	if _, err := pkg.UnmarshalMsg(data); err != nil {
 		panic(fmt.Sprintf("cannot decode listed package %q: %v", path, err))
 	}
 	l.entries[path] = pkg
@@ -200,56 +181,58 @@ func (l *listedPackages) all() map[string]*listedPackage {
 	return l.entries
 }
 
-// MarshalMsg implements msgp.Marshaler, encoding the byte-range index followed
-// by the concatenated per-package payloads. The payloads are appended as a raw
-// bytes value so UnmarshalMsg can alias them rather than copying.
+// MarshalMsg writes a map of import paths to length-prefixed package
+// payloads. Reuse one scratch buffer to determine each payload's length.
 func (l *listedPackages) MarshalMsg(b []byte) ([]byte, error) {
-	blob := listedPackagesData{Index: make(map[string]pkgRange, len(l.entries))}
-	var data []byte
-	for path, pkg := range l.entries {
-		start := len(data)
+	entries := l.all()
+	b = msgp.AppendMapHeader(b, uint32(len(entries)))
+	var payload []byte
+	for path, pkg := range entries {
 		var err error
-		if data, err = pkg.MarshalMsg(data); err != nil {
+		payload, err = pkg.MarshalMsg(payload[:0])
+		if err != nil {
 			return nil, err
 		}
-		blob.Index[path] = pkgRange{uint64(start), uint64(len(data) - start)}
+		b = msgp.AppendString(b, path)
+		b = msgp.AppendBytes(b, payload)
 	}
-	b, err := blob.MarshalMsg(b)
-	if err != nil {
-		return nil, err
-	}
-	return msgp.AppendBytes(b, data), nil
+	return b, nil
 }
 
-// UnmarshalMsg implements msgp.Unmarshaler, loading the index and payload bytes;
-// individual packages are decoded lazily by get.
+// UnmarshalMsg indexes payloads without copying or decoding them.
 func (l *listedPackages) UnmarshalMsg(b []byte) ([]byte, error) {
-	var blob listedPackagesData
-	o, err := blob.UnmarshalMsg(b)
+	count, b, err := msgp.ReadMapHeaderBytes(b)
 	if err != nil {
-		return o, err
+		return b, err
 	}
-	l.index = blob.Index
-	// ReadBytesZC aliases the input rather than copying, so l.data points into
-	// the caller's buffer; loadSharedCache passes a fresh os.ReadFile buffer that
-	// lives as long as l.data. Do not pool or mutate that buffer.
-	l.data, o, err = msgp.ReadBytesZC(o)
-	if err != nil {
-		return o, err
+	// Each entry needs at least a key and a value header.
+	if uint64(count) > uint64(len(b)/2) {
+		return b, msgp.ErrShortBytes
+	}
+	index := make(map[string][]byte, count)
+	for range count {
+		var path string
+		path, b, err = msgp.ReadStringBytes(b)
+		if err != nil {
+			return b, err
+		}
+		index[path], b, err = msgp.ReadBytesZC(b)
+		if err != nil {
+			return b, err
+		}
 	}
 	l.entries = make(map[string]*listedPackage)
-	return o, nil
+	l.index = index
+	return b, nil
 }
 
-// Msgsize estimates the encoded size, used by msgp to preallocate. It need not
-// be exact, as the buffer grows on demand.
+// Msgsize estimates the encoded size for msgp's preallocation.
 func (l *listedPackages) Msgsize() int {
-	rangeSize := pkgRange{}.Msgsize()
-	s := msgp.MapHeaderSize + msgp.BytesPrefixSize
-	for path, pkg := range l.entries {
-		s += msgp.StringPrefixSize + len(path) + rangeSize + pkg.Msgsize()
+	size := msgp.MapHeaderSize
+	for path, pkg := range l.all() {
+		size += msgp.StringPrefixSize + len(path) + msgp.BytesPrefixSize + pkg.Msgsize()
 	}
-	return s
+	return size
 }
 
 // sharedCacheFilename is the msgp-encoded cache file in the GARBLE_SHARED dir.
