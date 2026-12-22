@@ -129,6 +129,7 @@ type reflectCallSite struct {
 	firstParam int
 	typeArgs   []types.Type
 	typeFor    []types.Type
+	callbacks  []callbackUse
 }
 
 type reflectStep struct {
@@ -242,6 +243,7 @@ func (ri *reflectInspector) extractReflectCall(fn *reflectFunctionFlow, call *ss
 		site.args = call.Args
 		// A receiver or another synthetic argument can precede the declared ones.
 		site.firstParam = len(call.Args) - sig.Params().Len()
+		site.callbacks = ri.callbackUses(call, site, step)
 		ri.work.watch(reflectFact{kind: reflectAPIFact, name: name}, step)
 		if callee == nil && len(ri.result.ReflectAPIs[name]) == 0 {
 			site.fallback = reflectSignatureKey(sig)
@@ -342,6 +344,16 @@ func (ri *reflectInspector) applyReflectCall(fun *ssa.Function, site *reflectCal
 			}
 			maps.Copy(known, localParams)
 		}
+	}
+	if len(site.callbacks) > 0 {
+		combined := make(map[int]bool)
+		maps.Copy(combined, known)
+		for _, use := range site.callbacks {
+			if pos := ri.reflectedCallbackParam(use); pos >= 0 {
+				combined[pos] = true
+			}
+		}
+		known = combined
 	}
 	for _, pos := range slices.Sorted(maps.Keys(known)) {
 		argPos := site.firstParam + pos

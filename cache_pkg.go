@@ -72,6 +72,9 @@ type pkgCache struct {
 	// the receiver. A caller which reflects on such a container has to reach
 	// the argument its own call site passes to the value parameter.
 	ReflectContainerStores []reflectContainerStore
+	// ReflectCallbacks describes calls through parameters. Only the caller
+	// knows whether the supplied function reflects on the argument.
+	ReflectCallbacks []reflectCallback
 
 	// ReflectedObjects is the transitive set used to propagate reflection through
 	// stores and conversions. Only ReflectObjectNames is sent to the linker.
@@ -134,6 +137,18 @@ type reflectContainerStore struct {
 	Recv      bool
 }
 
+// reflectCallback records a call to parameter Callback of Func, possibly
+// through a container Path. Argument Arg comes from the enclosing parameter
+// Param, or from a concrete value with the given archive Names if Param is -1.
+type reflectCallback struct {
+	Func     string
+	Callback int
+	Path     string
+	Arg      int
+	Param    int
+	Names    string
+}
+
 func (c *pkgCache) CopyFrom(c2 pkgCache) {
 	maps.Copy(c.PureConstructors, c2.PureConstructors)
 	for name, params := range c2.ReflectAPIs {
@@ -148,6 +163,7 @@ func (c *pkgCache) CopyFrom(c2 pkgCache) {
 	c.ReflectResultParams = appendUnique(c.ReflectResultParams, c2.ReflectResultParams)
 	c.ReflectChannelSends = appendUnique(c.ReflectChannelSends, c2.ReflectChannelSends)
 	c.ReflectContainerStores = appendUnique(c.ReflectContainerStores, c2.ReflectContainerStores)
+	c.ReflectCallbacks = appendUnique(c.ReflectCallbacks, c2.ReflectCallbacks)
 }
 
 // appendUnique appends the entries of src which dst does not hold yet. The

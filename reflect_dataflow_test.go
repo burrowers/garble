@@ -271,9 +271,8 @@ func aCallbacks() {
 	ri.recordReflection(pkg)
 	names := slices.Collect(maps.Values(ri.result.ReflectObjectNames))
 	for _, name := range []string{"CallbackUsed", "CallbackConstructed", "CallbackElement"} {
-		// TODO(#1536): these names should be preserved.
-		if slices.Contains(names, name) {
-			t.Errorf("unexpectedly preserved %s", name)
+		if !slices.Contains(names, name) {
+			t.Errorf("missing %s", name)
 		}
 	}
 	for _, name := range []string{"CallbackUnused", "CallbackOther"} {
