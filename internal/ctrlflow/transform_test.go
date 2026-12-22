@@ -55,3 +55,30 @@ func TestGeneratedFileName(t *testing.T) {
 	qt.Assert(t, qt.Equals(generatedFileName(fset, nil, nil), "GARBLE_controlflow.go"))
 	qt.Assert(t, qt.Equals(generatedFileName(fset, files, paths), "GARBLE_controlflow_2.go"))
 }
+
+func TestConvertedInitNames(t *testing.T) {
+	const src = `package main
+var _s2a_init0 int
+
+//garble:controlflow
+func init() { _s2a_init0 = 1 }
+
+//garble:controlflow
+func init() { _s2a_init0++ }
+`
+	_, file, _ := obfuscateSource(t, src, 1)
+	seen := map[string]bool{"_s2a_init0": true, "init": true}
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		name := fn.Name.Name
+		// TODO: SSA init names are invalid until the naming pass runs.
+		if token.IsIdentifier(name) || seen[name] {
+			t.Fatalf("unexpected initializer name %q", name)
+		}
+		seen[name] = true
+	}
+	qt.Assert(t, qt.HasLen(seen, 4))
+}
