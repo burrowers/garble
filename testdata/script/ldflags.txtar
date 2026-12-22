@@ -18,8 +18,7 @@ stderr '^folded_replaced folded_replaced$'
 exec garble -tiny -literals -seed=0002deadbeef build -ldflags=${LDFLAGS}
 exec ./main
 cmp stdout main.stdout
-# TODO(#1462) Preserve the injected value when the compiler folds the call.
-stderr '^fdv fdv$'
+stderr '^folded_replaced folded_replaced$'
 ! binsubstr main$exe 'folded_replaced' 'ignored_value'
 ! binsubstr main$exe 'unexportedVersion' 'ExportedUnset'
 ! binsubstr main$exe 'v1.22.33' 'garble_replaced' 'original embedded payload' 'LONGINJECTEDMARKER' 'tab_replaced'
@@ -29,8 +28,7 @@ stderr '^fdv fdv$'
 exec garble -literals -seed=0002deadbeef build -ldflags=${LDFLAGS}
 exec ./main
 cmp stdout main.stdout
-# TODO(#1462) Preserve the injected value when the compiler folds the call.
-stderr '^fdv fdv$'
+stderr '^folded_replaced folded_replaced$'
 ! binsubstr main$exe 'folded_replaced' 'ignored_value'
 ! binsubstr main$exe 'v1.22.33' 'garble_replaced' 'another_replaced' 'original embedded payload' 'LONGINJECTEDMARKER' 'tab_replaced'
 
@@ -49,10 +47,11 @@ stdout 'ok'
 env EXPECT_TEST_VARIANT=
 
 # ldflags now affect compilation, so cached builds must use the new value.
-exec garble -tiny -literals -seed=0002deadbeef build -ldflags=${LDFLAGS}' -X main.unexportedVersion=cache_changed_717 -X main.unexportedVersion=cache_final_717'
+exec garble -tiny -literals -seed=0002deadbeef build -ldflags=${LDFLAGS}' -X main.unexportedVersion=cache_changed_717 -X main.unexportedVersion=cache_final_717 -X main.foldedVersion=folded_changed_717'
 exec ./main
 stdout 'version: "cache_final_717"'
-! binsubstr main$exe 'cache_changed_717' 'cache_final_717'
+stderr '^folded_changed_717 folded_changed_717$'
+! binsubstr main$exe 'cache_changed_717' 'cache_final_717' 'folded_changed_717'
 
 # Linker type errors must not disappear when values move to compilation.
 ! exec garble -literals build -ldflags=-X=main.notString=invalid
@@ -139,6 +138,7 @@ var nonConstant = someFunc()
 // The compiler can fold this call to static data, so -X applies before
 // other initializers read the variable. Keep the literal below MinSize.
 func foldedFunc() string { return "fdv" }
+
 var foldedVersion = foldedFunc()
 var copiedFolded = foldedVersion
 

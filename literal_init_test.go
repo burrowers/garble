@@ -307,6 +307,7 @@ func TestLiteralInitManifestCompiler(t *testing.T) {
 		{"linkname-single", string(data), ""},
 		{"linknamestd", string(data), ""},
 		{"linknamestd-single", string(data), ""},
+		{"invalid-linker-factory", `{"-X value":"missing"}`, "invalid -X literal factory"},
 		{"mismatched-factory", `{"value":"otherFactory"}`, "invalid certified literal factory"},
 		{"invalid-assignment", `{"value":"factory"}`, "invalid certified literal initializer"},
 		{"malformed", "{bad json", "invalid literal init certificate"},
@@ -343,6 +344,9 @@ func TestLiteralInitManifestCompiler(t *testing.T) {
 					directive = "//go:linknamestd value"
 				}
 				text = "package p\nimport _ \"unsafe\"\n" + directive + "\nvar value = factory()\n//go:noinline\nfunc factory() string { return \"value\" }\n"
+			}
+			if tc.name == "invalid-linker-factory" {
+				text = "package p\nvar value = folded()\nfunc folded() string { return \"old\" }\n"
 			}
 			if tc.name == "invalid-assignment" {
 				text = "package p\nvar value = factory(1)\n//go:noinline\nfunc factory(n int) string { return \"value\" }\n"

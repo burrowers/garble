@@ -340,10 +340,20 @@ func mainErr(args []string) error {
 		switch tool {
 		case "compile", "asm":
 			certificates := make(map[string]string, len(tf.literalGlobalInits))
-			// Libraries and future plugins can reference globals outside this live graph.
-			// Compiler -shared is only PIC, including ordinary Darwin arm64 executables.
-			if tool == "compile" && !sharedCache.strongLiteralInit() {
+			if tool == "compile" {
+				// Libraries and future plugins can reference globals outside this live graph.
+				// Compiler -shared is only PIC, including ordinary Darwin arm64 executables.
+				strong := sharedCache.strongLiteralInit()
 				for _, init := range tf.literalGlobalInits {
+					if init.IfStatic {
+						// A replacement is a strong assignment, independent of
+						// the weak-call optimization for ordinary literal inits.
+						certificates["-X "+init.Global.Name] = init.Factory
+						continue
+					}
+					if strong {
+						continue
+					}
 					// Aliases can coalesce with another package's BSS definition,
 					// losing the R_KEEP edge that retains the owner's initializer.
 					if tf.linknamedGlobals[tf.info.Defs[init.Global].(*types.Var)] {

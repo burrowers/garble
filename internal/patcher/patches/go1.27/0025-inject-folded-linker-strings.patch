@@ -1,0 +1,44 @@
+diff --git a/cmd/compile/internal/staticinit/sched.go b/cmd/compile/internal/staticinit/sched.go
+--- a/cmd/compile/internal/staticinit/sched.go
++++ b/cmd/compile/internal/staticinit/sched.go
+@@ -58,8 +58,34 @@
+ func (s *Schedule) StaticInit(n ir.Node) {
+-	if !s.tryStaticInit(n) {
+-		if base.Flag.Percent != 0 {
+-			ir.Dump("StaticInit failed", n)
+-		}
+-		s.append(n)
+-	}
++	if s.tryStaticInit(n) {
++		s.injectLinkerString(n)
++		return
++	}
++	if base.Flag.Percent != 0 {
++		ir.Dump("StaticInit failed", n)
++	}
++	s.append(n)
++}
++
++// A dynamic initializer would overwrite cmd/link's -X value. Only a
++// successful static assignment leaves that value visible. Decode it
++// here, before later initializers can read the original static data.
++func (s *Schedule) injectLinkerString(n ir.Node) {
++	if len(literalInitCertificates) == 0 || n.Op() != ir.OAS {
++		return
++	}
++	dst, ok := n.(*ir.AssignStmt).X.(*ir.Name)
++	if !ok || dst.Class != ir.PEXTERN || dst.Sym().Pkg != types.LocalPkg {
++		return
++	}
++	factory, ok := literalInitCertificates["-X "+dst.Sym().Name]
++	if !ok {
++		return
++	}
++	fn, ok := typecheck.Lookup(factory).Def.(*ir.Name)
++	if !ok || fn.Class != ir.PFUNC || fn.Func == nil || fn.Type().NumParams() != 0 ||
++		fn.Type().NumResults() != 1 || !dst.Type().IsString() || !types.Identical(fn.Type().Result(0).Type, dst.Type()) {
++		base.Fatalf("invalid -X literal factory for %v", dst)
++	}
++	call := ir.NewCallExpr(n.Pos(), ir.OCALL, fn, nil)
++	s.append(ir.NewAssignStmt(n.Pos(), dst, call))
+ }
