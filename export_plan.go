@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	"golang.org/x/tools/go/packages"
+
+	ah "mvdan.cc/garble/internal/asthelper"
 )
 
 type exportLoadedBuild struct {
@@ -94,9 +96,8 @@ func (e *sourceExporter) checkPackage(pkg *packages.Package) error {
 	for _, file := range pkg.Syntax {
 		for _, group := range file.Comments {
 			for _, comment := range group.List {
-				directive := strings.Fields(comment.Text)
-				if len(directive) > 0 && (directive[0] == "//go:linkname" || directive[0] == "//go:linknamestd") {
-					return fmt.Errorf("export does not support %s directives in %s", strings.TrimPrefix(directive[0], "//"), pkg.PkgPath)
+				if fields := ah.LinknameFields(comment.Text); len(fields) > 0 {
+					return fmt.Errorf("export does not support %s directives in %s", strings.TrimPrefix(fields[0], "//"), pkg.PkgPath)
 				}
 			}
 		}
