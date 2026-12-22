@@ -133,8 +133,7 @@ func TestMainLinknameTargetNaming(t *testing.T) {
 		}
 	}
 
-	old := sharedCache
-	t.Cleanup(func() { sharedCache = old })
+	restoreOnCleanup(t, &sharedCache)
 	sharedCache = &sharedCacheType{
 		ListedPackages:      newListedPackages(),
 		MainLinknameTargets: []string{"counter"},
@@ -169,8 +168,7 @@ func TestMainLinknameTargetNaming(t *testing.T) {
 }
 
 func TestLinknameActionID(t *testing.T) {
-	old := sharedCache
-	t.Cleanup(func() { sharedCache = old })
+	restoreOnCleanup(t, &sharedCache)
 	pkg := func(path, action string) *listedPackage {
 		return &listedPackage{ImportPath: path, BuildID: strings.Repeat(action, 20) + "/content"}
 	}

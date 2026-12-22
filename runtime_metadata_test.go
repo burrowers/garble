@@ -12,8 +12,7 @@ import (
 // Real consumers and typed constants are exercised by runtime_metadata.txtar.
 // Keep synthetic literals here to cover names absent from a consumer's sources.
 func TestRuntimeMetadataConsumerBoundaries(t *testing.T) {
-	oldCache := sharedCache
-	t.Cleanup(func() { sharedCache = oldCache })
+	restoreOnCleanup(t, &sharedCache)
 	sharedCache = &sharedCacheType{ListedPackages: newListedPackages()}
 	for _, path := range []string{"runtime", "reflect"} {
 		sharedCache.ListedPackages.set(path, &listedPackage{ImportPath: path, CompiledGoFiles: []string{"file.go"}, GarbleActionID: [32]byte{87}})
@@ -77,8 +76,7 @@ func relevantCaller() string { return %q }
 // A cached net/http can be reused by an unrelated main package. Its
 // comparison must also work for packages absent when it was compiled.
 func TestHTTP2CachedComparison(t *testing.T) {
-	oldCache := sharedCache
-	t.Cleanup(func() { sharedCache = oldCache })
+	restoreOnCleanup(t, &sharedCache)
 	sharedCache = &sharedCacheType{ListedPackages: newListedPackages(), BinaryContentID: []byte("test")}
 	file, err := parser.ParseFile(token.NewFileSet(), "client.go", `package http
 func knownRoundTripperImpl(s string) bool {

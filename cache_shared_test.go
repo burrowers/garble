@@ -84,9 +84,8 @@ func TestTestVariantNamesLikePlainPackage(t *testing.T) {
 	pkgs := newListedPackages()
 	pkgs.set(plain.ImportPath, plain)
 	pkgs.set(variant.ImportPath, variant)
-	old := sharedCache
+	restoreOnCleanup(t, &sharedCache)
 	sharedCache = &sharedCacheType{ListedPackages: pkgs}
-	t.Cleanup(func() { sharedCache = old })
 
 	if got := variant.namingPackage(); got != plain {
 		t.Fatalf("naming package = %q, want the plain package %q", got.ImportPath, plain.ImportPath)

@@ -13,8 +13,7 @@ import (
 )
 
 func TestWordListNameOutput(t *testing.T) {
-	old := sharedCache
-	t.Cleanup(func() { sharedCache = old })
+	restoreOnCleanup(t, &sharedCache)
 	for _, test := range []struct {
 		name  string
 		words string
@@ -42,8 +41,7 @@ func TestWordListNameOutput(t *testing.T) {
 }
 
 func BenchmarkWordListName(b *testing.B) {
-	old := sharedCache
-	b.Cleanup(func() { sharedCache = old })
+	restoreOnCleanup(b, &sharedCache)
 	sum := sha256.Sum256([]byte("word-list naming benchmark"))
 	for _, size := range []int{2, 8, 256, 65536} {
 		var text strings.Builder
@@ -92,8 +90,7 @@ func TestWordListNames(t *testing.T) {
 	if strings.Join(words, ",") != "a,b" || count != 48 {
 		t.Fatalf("%v %d", words, count)
 	}
-	old := sharedCache
-	defer func() { sharedCache = old }()
+	restoreOnCleanup(t, &sharedCache)
 	sharedCache = &sharedCacheType{Words: words, WordCount: count}
 	for _, name := range []string{"Exported", "private", "example.org/pkg"} {
 		got := hashWithCustomSalt([]byte("salt"), name)
@@ -121,8 +118,7 @@ func TestWordListNames(t *testing.T) {
 }
 
 func TestWordListCache(t *testing.T) {
-	old := sharedCache
-	defer func() { sharedCache = old }()
+	restoreOnCleanup(t, &sharedCache)
 	words, count, err := parseWordList(" a\r\nb\na\n")
 	if err != nil {
 		t.Fatal(err)

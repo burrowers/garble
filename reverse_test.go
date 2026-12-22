@@ -16,8 +16,7 @@ import (
 )
 
 func TestRunTool(t *testing.T) {
-	oldCache := sharedCache
-	t.Cleanup(func() { sharedCache = oldCache })
+	restoreOnCleanup(t, &sharedCache)
 	oldLog := log.Writer()
 	t.Cleanup(func() { log.SetOutput(oldLog) })
 	var debugLog bytes.Buffer

@@ -6,8 +6,7 @@ import (
 )
 
 func TestSymbolMapDefersGoFunctionRenaming(t *testing.T) {
-	oldCache := sharedCache
-	defer func() { sharedCache = oldCache }()
+	restoreOnCleanup(t, &sharedCache)
 	sharedCache = &sharedCacheType{ListedPackages: newListedPackages()}
 	for _, tc := range []struct {
 		path  string
@@ -84,8 +83,7 @@ func TestEncodingBinaryCostRuleSymbols(t *testing.T) {
 }
 
 func TestIntrinsicAndBuiltinSymbolProducersAgree(t *testing.T) {
-	oldCache := sharedCache
-	defer func() { sharedCache = oldCache }()
+	restoreOnCleanup(t, &sharedCache)
 	pkg := &listedPackage{ImportPath: "math/bits", Name: "bits", CompiledGoFiles: []string{"bits.go"}}
 	pkg.GarbleActionID[0] = 84
 	sharedCache = &sharedCacheType{ListedPackages: newListedPackages()}
@@ -121,8 +119,7 @@ func TestRuntimeSentinelUsesMappedDeclaration(t *testing.T) {
 // to its original name, so the target declarations need ordinary reverse
 // symbol-map entries even when no compiler pass consumes them itself.
 func TestSymbolMapCarriesBlockedLinknameTargets(t *testing.T) {
-	oldCache := sharedCache
-	defer func() { sharedCache = oldCache }()
+	restoreOnCleanup(t, &sharedCache)
 	sharedCache = &sharedCacheType{ListedPackages: newListedPackages(), BinaryContentID: []byte("test")}
 	for i, path := range []string{"time", "internal/synctest", "runtime/secret"} {
 		pkg := &listedPackage{ImportPath: path, Standard: true, CompiledGoFiles: []string{"source.go"}}
@@ -162,8 +159,7 @@ func TestSymbolMapCarriesTestingBLoop(t *testing.T) {
 // returns the symbol map wrapped in commas for whole-entry lookups.
 func buildTestSymbolMap(t *testing.T, pkg *listedPackage, actionID byte) string {
 	t.Helper()
-	oldCache := sharedCache
-	t.Cleanup(func() { sharedCache = oldCache })
+	restoreOnCleanup(t, &sharedCache)
 	pkg.GarbleActionID[0] = actionID
 	sharedCache = &sharedCacheType{ListedPackages: newListedPackages(), BinaryContentID: []byte("test")}
 	sharedCache.ListedPackages.set(pkg.ImportPath, pkg)

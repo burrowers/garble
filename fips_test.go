@@ -32,8 +32,7 @@ func corruptFIPSChecksum() {
 }
 
 func TestFIPSSnapshotPackageLookup(t *testing.T) {
-	old := sharedCache
-	defer func() { sharedCache = old }()
+	restoreOnCleanup(t, &sharedCache)
 	sharedCache = &sharedCacheType{ListedPackages: newListedPackages()}
 	root := &listedPackage{ImportPath: "crypto/internal/fips140/v1.0.0-c2097c7c", Standard: true, CompiledGoFiles: []string{"fips.go"}}
 	probe := &listedPackage{ImportPath: root.ImportPath + "/check/checktest", Standard: true, CompiledGoFiles: []string{"test.go"}}
