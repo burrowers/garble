@@ -19,12 +19,23 @@ import (
 
 func objectNamesTransformer(t *testing.T, path, source string) *transformer {
 	t.Helper()
+	tf, _ := objectNamesFile(t, path, source)
+	return tf
+}
+
+func objectNamesFile(t *testing.T, path, source string) (*transformer, *ast.File) {
+	t.Helper()
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "names.go", source, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pkg, err := new(types.Config).Check(path, fset, []*ast.File{file}, nil)
+	info := &types.Info{
+		Types: make(map[ast.Expr]types.TypeAndValue),
+		Defs:  make(map[*ast.Ident]types.Object),
+		Uses:  make(map[*ast.Ident]types.Object),
+	}
+	pkg, err := new(types.Config).Check(path, fset, []*ast.File{file}, info)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +44,7 @@ func objectNamesTransformer(t *testing.T, path, source string) *transformer {
 	pkgs.set(path, lpkg)
 	restoreOnCleanup(t, &sharedCache)
 	sharedCache = &sharedCacheType{ListedPackages: pkgs}
-	return &transformer{curPkg: lpkg, pkg: pkg}
+	return &transformer{curPkg: lpkg, pkg: pkg, info: info, fieldToStruct: computeFieldToStruct(info)}, file
 }
 
 func TestCPUFeatureFieldNames(t *testing.T) {
@@ -219,27 +230,25 @@ func (Item[T]) Item() {}
 type Box[T any] struct{ *Item[T] }
 func read(b Box[int]) int { return b.Item.Value }
 `
-	tf := objectNamesTransformer(t, "example/fields", source)
+	tf, file := objectNamesFile(t, "example/fields", source)
 	sharedCache.BinaryContentID = []byte("fields")
-	fs := token.NewFileSet()
-	file, err := parser.ParseFile(fs, "fields.go", source, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tf.info = &types.Info{
-		Types: make(map[ast.Expr]types.TypeAndValue),
-		Defs:  make(map[*ast.Ident]types.Object),
-		Uses:  make(map[*ast.Ident]types.Object),
-	}
-	tf.pkg, err = new(types.Config).Check(tf.curPkg.ImportPath, fs, []*ast.File{file}, tf.info)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tf.fieldToStruct = computeFieldToStruct(tf.info)
 	before := len(file.Decls)
 	tf.transformGoFile(file)
-	// TODO: the new package-level alias refers to Box's type parameter T.
-	if got := len(file.Decls) - before; got != 1 {
-		t.Fatalf("generated %d package declarations, want 1", got)
+	if got := len(file.Decls) - before; got != 0 {
+		t.Fatalf("generated %d package declarations, want 0", got)
 	}
+	want := obfuscatedMethodName("Item")
+	if !tf.hasEmbeddedNames {
+		t.Fatal("embedded field name was not passed to the compiler")
+	}
+	ast.Inspect(file, func(node ast.Node) bool {
+		id, ok := node.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		if v, ok := tf.info.Uses[id].(*types.Var); ok && v.Embedded() && id.Name != want {
+			t.Errorf("selector = %q, want %q", id.Name, want)
+		}
+		return true
+	})
 }

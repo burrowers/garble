@@ -1,0 +1,38 @@
+diff --git a/cmd/compile/internal/types2/struct.go b/cmd/compile/internal/types2/struct.go
+index 99b7533..254d172 100644
+--- a/cmd/compile/internal/types2/struct.go
++++ b/cmd/compile/internal/types2/struct.go
+@@ -8,6 +8,7 @@ import (
+ 	"cmd/compile/internal/syntax"
+ 	. "internal/types/errors"
+ 	"strconv"
++	"strings"
+ )
+ 
+ // ----------------------------------------------------------------------------
+@@ -81,6 +82,17 @@ func (check *Checker) structType(styp *Struct, e *syntax.StructType) {
+ 	var typ Type
+ 	var tag string
+ 	add := func(ident *syntax.Name, embedded bool) {
++		// Garble can give an embedded field the spelling of a method
++		// it hides without changing the type expression. Remove the
++		// temporary prefix before recording the user-visible tag.
++		name := ident.Value
++		if embedded {
++			if data, ok := strings.CutPrefix(tag, "\x00garble:embed:"); ok {
++				if field, original, ok := strings.Cut(data, "\x00"); ok {
++					name, tag = field, original
++				}
++			}
++		}
+ 		if tag != "" && tags == nil {
+ 			tags = make([]string, len(fields))
+ 		}
+@@ -89,7 +101,6 @@ func (check *Checker) structType(styp *Struct, e *syntax.StructType) {
+ 		}
+ 
+ 		pos := ident.Pos()
+-		name := ident.Value
+ 		fld := NewField(pos, check.pkg, name, typ, embedded)
+ 		// spec: "Within a struct, non-blank field names must be unique."
+ 		if name == "_" || check.declareInSet(&fset, pos, fld) {
