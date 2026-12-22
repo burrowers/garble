@@ -30,7 +30,7 @@ grep '^//go:uintptrescapes$' $WORK/debug/garbled/test/main/GARBLE_controlflow.go
 ! grep '//go:noinline' $WORK/debug/garbled/test/main/garble_main.go
 ! grep '//go:uintptrescapes' $WORK/debug/garbled/test/main/garble_main.go
 
-# obfuscated file must contains interface for unexported interface emulation
+# The generated interface for binary.LittleEndian must use obfuscated method names.
 # Both methods use global method hashes for this fixture's fixed seed.
 grep 'LvNmTg\(\) string' $WORK/debug/garbled/test/main/GARBLE_controlflow.go
 ! grep 'GoString\(\) string' $WORK/debug/garbled/test/main/GARBLE_controlflow.go
@@ -830,16 +830,14 @@ func main() {
 	if got := namedClosureResult(); got != 12 {
 		panic("deferred closure result was lost")
 	}
-	// Reference to the unexported interface triggers creation of a new interface
-	// with a list of all functions of the private interface
+	// Use endian across the switch boundary so the converter must declare
+	// an interface for its unexported type regardless of random block splits.
 	endian := binary.LittleEndian
-	println(endian.String())
-	println(endian.GoString())
-	println(endian.Uint16([]byte{0, 1}))
-
-	// Switch statement should be simplified to if statements
 	switch endian.String() {
 	case "LittleEndian":
+		println(endian.String())
+		println(endian.GoString())
+		println(endian.Uint16([]byte{0, 1}))
 		println("correct name")
 	default:
 		panic("unreachable")
