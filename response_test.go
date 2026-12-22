@@ -41,7 +41,7 @@ func TestToolResponseFile(t *testing.T) {
 }
 
 func TestReadToolArgs(t *testing.T) {
-	want := []string{"compile", "", `C:\directory with spaces\`, "quotes'\"$`", "line\nbreak", "日本語", "@literal"}
+	want := []string{"compile", "", `C:\directory with spaces\`, "quotes'\"$`", "line\nbreak", "日本語", "@literal", "non-utf8-\xff"}
 	data, err := json.Marshal(want)
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +50,8 @@ func TestReadToolArgs(t *testing.T) {
 	if err := os.WriteFile(file, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// TODO: JSON replaces invalid UTF-8 bytes in Unix arguments.
+	want[len(want)-1] = "non-utf8-\ufffd"
 	got, err := readToolArgs([]string{"@" + file})
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("arguments: %q, %v; want %q", got, err, want)
