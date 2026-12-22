@@ -35,10 +35,20 @@ import (
 //go:generate go tool bundle -o cmdgo_quoted.go -prefix cmdgoQuoted cmd/internal/quoted
 //go:generate sed -i /go:generate/d cmdgo_quoted.go
 
+// forwardedLinkerVariables returns the -X assignments cmd/go passes to every
+// compiled package through GOFLAGS and the forwarded build flags.
+func forwardedLinkerVariables() ([]string, error) {
+	ldflags, err := cmdgoQuotedSplit(flagValue(effectiveBuildFlags(sharedCache.GoEnv.GOFLAGS, sharedCache.ForwardBuildFlags), "-ldflags"))
+	if err != nil {
+		return nil, err
+	}
+	return slices.Collect(flagValues(ldflags, "-X")), nil
+}
+
 // computeLinkerVariableStrings resolves -X assignments before literal obfuscation.
 func computeLinkerVariableStrings(pkg *types.Package, files []*ast.File, isMain bool) (map[*types.Var]string, error) {
 	values := make(map[*types.Var]string)
-	ldflags, err := cmdgoQuotedSplit(flagValue(effectiveBuildFlags(sharedCache.GoEnv.GOFLAGS, sharedCache.ForwardBuildFlags), "-ldflags"))
+	xflags, err := forwardedLinkerVariables()
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +60,7 @@ func computeLinkerVariableStrings(pkg *types.Package, files []*ast.File, isMain 
 		symPath = "main"
 	}
 	linknamed := linknamedVariableTargets(files)
-	for val := range flagValues(ldflags, "-X") {
+	for _, val := range xflags {
 		fullName, value, found := strings.Cut(val, "=")
 		i := strings.LastIndexByte(fullName, '.')
 		if !found || i < 0 {
@@ -2493,7 +2503,22 @@ func (tf *transformer) transformLink(args []string) ([]string, error) {
 	}
 
 	// Make sure -X works with obfuscated identifiers. With -literals,
-	// ordinary packages receive these values during compilation instead.
+	// ordinary packages receive forwarded assignments during compilation
+	// instead; assignments cmd/go adds only to the link invocation keep their
+	// retargeted flag.
+	var forwardedXTargets map[string]bool
+	if flagLiterals {
+		xvals, err := forwardedLinkerVariables()
+		if err != nil {
+			return nil, err
+		}
+		forwardedXTargets = make(map[string]bool, len(xvals))
+		for _, val := range xvals {
+			if fullName, _, found := strings.Cut(val, "="); found {
+				forwardedXTargets[fullName] = true
+			}
+		}
+	}
 	xflags := slices.Collect(flagValues(flags, "-X"))
 	var keptFlags []string
 	for i := 0; i < len(flags); i++ {
@@ -2538,9 +2563,12 @@ func (tf *transformer) transformLink(args []string) ([]string, error) {
 				continue
 			}
 		}
-		if flagLiterals && lpkg.toObfuscate() && !isRuntimePkgPath(lpkg.baseImportPath()) {
+		if flagLiterals && lpkg.toObfuscate() && !isRuntimePkgPath(lpkg.baseImportPath()) && forwardedXTargets[fullName] {
 			// Compilation already injected the value. Leaving either spelling
-			// here would add a plaintext string to the binary.
+			// here would add a plaintext string to the binary. cmd/go adds
+			// some assignments, such as testing.testBinary=1, only to the
+			// test main's link flags, so keep the retargeted flag when the
+			// compiler never saw the assignment.
 			flags = flags[:len(flags)-1]
 			continue
 		}
