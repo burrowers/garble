@@ -144,6 +144,8 @@ type reflectInspector struct {
 	// reached from another parameter or its receiver, keyed by the callee's
 	// name.
 	containerStores map[string][]reflectContainerStore
+	// callbacks indexes callback invocations by helper or factory result.
+	callbacks map[string][]reflectCallback
 	// paramStoresDone guards the summary scan, which only has to run once.
 	paramStoresDone bool
 	// seenParamStores, seenResultParams, seenChannelSends and
@@ -188,6 +190,7 @@ func (ri *reflectInspector) recordReflection(ssaPkg *ssa.Package) {
 	ri.indexCallSites(ssaPkg)
 	ri.indexParamSummaries()
 	ri.recordParamStores(ssaPkg)
+	ri.indexCallbacks(ssaPkg)
 	ri.seedReflectInternals()
 	ri.solvePackageReflection(ssaPkg)
 }
@@ -2645,14 +2648,18 @@ func (ri *reflectInspector) recordUsedForReflect(obj types.Object, parent *types
 	if obfName == "" {
 		return
 	}
+	ri.recordReflectName(obfName, obj.Name())
+	if flagDebug {
+		log.Printf("reflect: preserving object %s as %q -> %q", obj, obfName, obj.Name())
+	}
+}
+
+func (ri *reflectInspector) recordReflectName(obfName, name string) {
 	if !ri.result.ReflectedObjects[obfName] {
 		ri.result.ReflectedObjects[obfName] = true
 		ri.work.changed(reflectFact{kind: reflectObjectFact, name: obfName})
 	}
-	ri.result.ReflectObjectNames[obfName] = obj.Name()
-	if flagDebug {
-		log.Printf("reflect: preserving object %s as %q -> %q", obj, obfName, obj.Name())
-	}
+	ri.result.ReflectObjectNames[obfName] = name
 }
 
 // We only mark named objects, so this function looks for a named object
