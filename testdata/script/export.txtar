@@ -10,22 +10,27 @@ env GOFLAGS=-race
 ! exec garble export $WORK/rejected ./...
 stderr 'empty GOFLAGS'
 env GOFLAGS=
-! exec garble export $WORK/rejected ./...
-stderr 'missingWithoutTag'
+! exec garble export -tags=exporttag $WORK/rejected ./...
+stderr 'flag provided but not defined: -tags'
 ! exists $WORK/rejected
-! exec garble export -tags=exporttag,linkname $WORK/rejected ./...
-stderr 'export does not support go:linkname directives in example.com/exported'
+# A broken tagged implementation must fail the whole export.
+! exec garble export $WORK/rejected ./broken
+stderr 'missingWithTag'
 ! exists $WORK/rejected
-! exec garble export -tags=exporttag,linknamestd $WORK/rejected ./...
-stderr 'export does not support go:linknamestd directives in example.com/exported'
+! exec garble export $WORK/rejected ./badlink
+stderr 'export does not support go:linkname directives in example.com/exported/badlink'
 ! exists $WORK/rejected
-! exec garble export -tags=exporttag,nestedinternal $WORK/rejected ./...
+! exec garble export $WORK/rejected ./badstd
+stderr 'export does not support go:linknamestd directives in example.com/exported/badstd'
+! exists $WORK/rejected
+! exec garble export $WORK/rejected ./internal/a/internal/nested
 stderr 'export does not support nested internal packages: example.com/exported/internal/a/internal/nested'
 ! exists $WORK/rejected
-! exec garble export -tags=adjacentinternal $WORK/rejected ./internal/internal/nested
+! exec garble export $WORK/rejected ./internal/internal/nested
 stderr 'export does not support nested internal packages: example.com/exported/internal/internal/nested'
 ! exists $WORK/rejected
-exec garble -seed=AAAAAAAAAAA export -tags=exporttag $WORK/out ./...
+rm broken badlink badstd internal/a/internal internal/internal
+exec garble -seed=AAAAAAAAAAA export $WORK/out ./...
 
 # Public paths, source file ordering, module metadata and embedded assets survive.
 cmp go.mod $WORK/out/example.com/exported/go.mod
@@ -43,13 +48,13 @@ exists $WORK/out/example.com/exported/support/types.go
 ! exists $WORK/out/example.com/exported/NOTICE.GO
 ! exists $WORK/out/example.com/exported/internal/helperpath/license.go
 ! exists $WORK/out/example.com/exported/internal/helperpath
-! exists $WORK/out/example.com/exported/notag.go
+exists $WORK/out/example.com/exported/notag.go
 # The internal boundary must stay in place even though its child is renamed.
 grepfiles $WORK/out/example.com/exported/internal '[\\/]internal[\\/][^\\/]+[\\/]helper\.go$'
 
 # Inspect every emitted Go file, including the renamed internal package.
 exec gofmt $WORK/out
-stdout -count=13 '^// DO NOT EDIT: code obfuscated by garble$'
+stdout -count=14 '^// DO NOT EDIT: code obfuscated by garble$'
 stdout 'Copyright 2026 Export Test Authors'
 stdout 'SPDX-License-Identifier: BSD-3-Clause'
 stdout 'Package library exercises source export\.'
@@ -65,12 +70,13 @@ stdout '//go:embed data/message.txt'
 ! stdout '\b(privateOffset|privateOrder|privatePayload|privateEmbedded|privateField|privateMethod|privateResult|privateResultField|privateIdentity|selectedValue|InternalValue|InternalAdjust)\b'
 ! stdout 'IMPLEMENTATION_COMMENT_MUST_DISAPPEAR|PRIVATE_DECLARATION_COMMENT_MUST_DISAPPEAR|INTERNAL_IMPLEMENTATION_SECRET_COMMENT|privateLicenseInternal'
 stdout '^//go:build exporttag$'
-! stdout 'original-source\.go|//line |/\*line |missingWithoutTag'
+stdout '^//go:build !exporttag$'
+! stdout 'original-source\.go|//line |/\*line '
 # Do not retain the original blank lines between implementation statements.
 ! stdout '\n\n\treturn\b'
 
 # Literal decoding must also be ordinary Go source, not patched-toolchain output.
-exec garble -literals -seed=AAAAAAAAAAA export -tags=exporttag $WORK/encoded ./...
+exec garble -literals -seed=AAAAAAAAAAA export $WORK/encoded ./...
 grep -count=1 '^// DO NOT EDIT: code obfuscated by garble$' $WORK/encoded/example.com/exported/api.go
 grep -count=1 '^// DO NOT EDIT: code obfuscated by garble$' $WORK/encoded/example.com/exported/a_init.go
 ! grep 'privateLicenseAlgorithm|IMPLEMENTATION_SECRET_COMMENT|license source secret' $WORK/encoded/example.com/exported/license.go
@@ -89,16 +95,20 @@ grep 'opaque exported literal' $WORK/out/example.com/exported/literal.go
 grep 'New constructs a Box\.\n// Its result supports ordinary Go interfaces\.' $WORK/out/example.com/exported/api.go
 
 # Refuse to overwrite an existing export, leaving its metadata intact.
-! exec garble -seed=AAAAAAAAAAA export -tags=exporttag $WORK/out ./...
+! exec garble -seed=AAAAAAAAAAA export $WORK/out ./...
 stderr 'exist'
 cmp go.mod $WORK/out/example.com/exported/go.mod
 
 cd $WORK
 rm source
 cd consumer
+exec go run -mod=mod .
+cmp stdout default.stdout
 exec go run -mod=mod -tags=exporttag .
 cmp stdout want.stdout
 cp encoded.mod go.mod
+exec go run -mod=mod .
+cmp stdout default.stdout
 exec go run -mod=mod -tags=exporttag .
 cmp stdout want.stdout
 
@@ -124,17 +134,12 @@ package library
 import (
 	_ "embed"
 
-	dep "example.com/exporttagdep"
-
 	_ "example.com/exported/internal/a"
 	_ "example.com/exported/internal/b"
 	"example.com/exported/internal/helperpath"
 	labels "example.com/exported/support"
 	"example.com/exported/support/state"
 )
-
-// Dependency exercises a tagged API in an untouched third-party module.
-func Dependency() int { return dep.Tagged() }
 
 // PublicConst remains available to consumers.
 const PublicConst = 7
@@ -284,11 +289,31 @@ func init() {
 
 package library
 
+import dep "example.com/exporttagdep"
+
+// Dependency exercises a tagged API in an untouched third-party module.
+func Dependency() int { return dep.Tagged() }
+
 const selectedValue = 3
 
--- source/linkname.go --
-//go:build linkname
+-- source/broken/base.go --
+package broken
 
+-- source/broken/tag.go --
+//go:build exporttag
+
+package broken
+
+var _ = missingWithTag
+
+-- source/generate.go --
+//go:build ignore
+
+package main
+
+func main() {}
+
+-- source/badlink/linkname.go --
 package library
 
 import _ "unsafe"
@@ -296,9 +321,7 @@ import _ "unsafe"
 //go:linkname Alias example.com/exported/internal/helperpath.privateLinked
 var Alias int
 
--- source/linknamestd.go --
-//go:build linknamestd
-
+-- source/badstd/linknamestd.go --
 package library
 
 import _ "unsafe"
@@ -307,11 +330,13 @@ import _ "unsafe"
 var Alias int
 
 -- source/notag.go --
-//go:build !exporttag
+// +build !exporttag
 
 package library
 
-var _ = missingWithoutTag
+func Dependency() int { return 11 }
+
+const selectedValue = 5
 
 -- source/support/types.go --
 // Package support contains public types used in the exported API.
@@ -341,15 +366,11 @@ func InternalAdjust(value InternalValue) int {
 }
 
 -- source/internal/internal/nested/nested.go --
-//go:build adjacentinternal
-
 package nested
 
 const Value = 1
 
 -- source/internal/a/internal/nested/nested.go --
-//go:build nestedinternal
-
 package nested
 
 const Value = 1
@@ -420,9 +441,7 @@ import (
 type count int
 
 func main() {
-	if library.Dependency() != 7 {
-		panic("tagged dependency")
-	}
+	fmt.Println(library.Dependency())
 	box := library.New(count(5))
 	var writer io.Writer = box
 	n, err := writer.Write([]byte("abc"))
@@ -448,7 +467,14 @@ func main() {
 	fmt.Print(strings.TrimSuffix(library.State(), "\n"))
 }
 
+-- consumer/default.stdout --
+11
+38 3 23 29 changed changed changed
+31 50 36
+7 41
+bza:az:asset
 -- consumer/want.stdout --
+7
 36 3 23 29 changed changed changed
 31 50 36
 7 41

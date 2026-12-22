@@ -59,11 +59,8 @@ Some use cases for Go require sharing a Go binary with the end user.
 If the source code for the binary is private or requires a purchase,
 its obfuscation can help discourage reverse engineering.
 
-A similar use case is a Go library whose source is private or purchased.
-Since Go libraries cannot be imported in binary form, and Go plugins
-[have their shortcomings](https://github.com/golang/go/issues/19282),
-sharing obfuscated source code becomes an option.
-See [exporting libraries](#exporting-libraries) below.
+For private Go libraries, you can [export obfuscated source](#exporting-libraries)
+that consumers import and build with the ordinary Go toolchain.
 
 Obfuscation can also help with aspects entirely unrelated to licensing.
 For example, the `-tiny` flag can make binaries 15% smaller,
@@ -73,61 +70,39 @@ anti-virus scans incorrectly treating Go binaries as malware.
 
 ### Exporting libraries
 
-To distribute an obfuscated library as ordinary Go source, run:
+To share a pure-Go library as obfuscated source, run this from the module
+root with `GOFLAGS` unset. The destination directory must not already exist.
 
 ```sh
-garble export out example.com/library/...
+garble export out ./...
 ```
 
-The resulting module is under `out/example.com/library`, including its `go.mod`,
-`go.sum`, license files and embedded assets. Consumers use the normal Go toolchain;
-Garble is not needed to build the exported source. The destination must not exist.
-Garble builds the exported packages with plain `go build` before publishing them;
-a failed export does not leave a partial destination.
+For a module named `example.com/library`, distribute the contents of
+`out/example.com/library`. Consumers keep their existing imports and build
+with the standard Go toolchain. They don't need Garble.
 
-Public import paths, exported declarations, documentation and license comments
-remain readable. Private identifiers and internal package paths are renamed, and
-implementation comments and source positions are removed. Exported fields and
-methods remain unchanged even in internal packages, since their identities can
-be required by consumers' struct conversions and interfaces. Embedded exported
-type names also remain unchanged to preserve their promoted field names.
+**One export includes all custom build tags and supported platforms.**
+For example, if your library has implementations guarded by `//go:build purego`
+and `//go:build !purego`, both are included. Consumers can build the same
+source with `go build` or `go build -tags=purego`. The export command takes
+no `-tags` flag.
 
-Export handles pure-Go libraries from one module, including their same-module
-dependencies. It discovers platform variants automatically across the selected
-Go toolchain's supported `GOOS`/`GOARCH` pairs. Filename suffixes such as
-`_windows.go` and build constraints such as `//go:build unix` are retained in
-one output tree; no target list or separate export per platform is needed.
-Targets selecting the same module and nonstandard dependency source files with
-the same Go type sizes share an obfuscation and validation pass.
+Garble keeps the public API, documentation, license notices, module files and
+embedded assets. It renames private identifiers and internal package paths
+and removes implementation comments and source positions. Add `-literals`
+before `export` to obfuscate literals. Embedded assets, platform-dependent
+expressions and some literals needed for correct slice and array sizes stay
+readable. Code that relies on private names through reflection may break.
 
-Custom tags remain an explicit choice, rather than enumerating every possible
-combination. Architecture feature levels are also fixed for an export, not
-enumerated:
+Garble checks every combination of custom tags in the selected packages and
+their same-module dependencies. Each additional tag doubles the combinations
+to check. Garble groups equivalent builds and runs `go build` before publishing
+the output. If validation fails, the destination stays untouched.
 
-```sh
-garble -seed=o9WDTZ4CN4w export -tags=purego out ./...
-```
-
-Keep those custom tags when building the output. Discovery and validation use
-`CGO_ENABLED=0`. Original package constraints still determine platform support;
-targets with no active packages or platform-excluded dependencies are skipped.
-Other package-loading and representative-build failures abort the export.
-
-Clear `GOFLAGS` and pass tags explicitly. Assembly, cgo, local module replacements,
-workspace-only dependencies, nested internal packages and `//go:linkname`
-directives are not supported. Export does not support `-tiny`, `-debugdir` or
-experimental control-flow obfuscation.
-
-Use `-literals` before `export` to obfuscate ordinary source literals.
-Platform-dependent expressions such as `runtime.GOOS` and `unsafe.Sizeof` stay
-in the source so the consumer's toolchain evaluates them. String-to-slice
-conversions that depend on these constants keep their literal prefixes readable
-to preserve slice capacity. Byte literals in named arrays and type parameters
-can also remain readable when the array bound could vary by target.
-
-Embedded assets are copied unchanged, even with `-literals`. Export leaves
-dependencies outside the module and the Go runtime untouched. Renaming changes
-private reflection names. Obfuscation cannot prevent reverse engineering.
+Export uses `CGO_ENABLED=0` and fixed architecture feature levels. It skips
+files marked `//go:build ignore`. Assembly, cgo, local module replacements,
+workspace-only dependencies, nested internal packages, `//go:linkname`,
+`-tiny`, `-debugdir` and experimental control-flow obfuscation are unsupported.
 
 ### Word-list naming
 

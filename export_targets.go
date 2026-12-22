@@ -18,6 +18,18 @@ import (
 
 type exportTarget struct {
 	GOOS, GOARCH string
+	Tags         string
+}
+
+func (t exportTarget) buildFlags() []string {
+	if t.Tags == "" {
+		return nil
+	}
+	return []string{"-tags=" + t.Tags}
+}
+
+func (t exportTarget) String() string {
+	return strings.Join(append([]string{t.GOOS + "/" + t.GOARCH}, t.buildFlags()...), " ")
 }
 
 type exportBuild struct {
@@ -27,7 +39,7 @@ type exportBuild struct {
 
 // discoverExportBuilds lists metadata, not export data: cross-target discovery
 // must not invoke a compiler or require a cross-target standard library cache.
-func discoverExportBuilds(patterns, buildFlags []string) (*packages.Module, []exportBuild, error) {
+func discoverExportBuilds(patterns []string) (*packages.Module, []exportBuild, error) {
 	env := append(os.Environ(), "CGO_ENABLED=0", "GOWORK=off", "GOFLAGS=")
 	runGo := func(args ...string) ([]byte, error) {
 		cmd := exec.Command("go", args...)
@@ -38,11 +50,11 @@ func discoverExportBuilds(patterns, buildFlags []string) (*packages.Module, []ex
 		}
 		return out, nil
 	}
-	data, err := runGo("env", "-json", "GOOS", "GOARCH", "GOROOT")
+	data, err := runGo("env", "-json", "GOOS", "GOARCH", "GOROOT", "GOMOD")
 	if err != nil {
 		return nil, nil, err
 	}
-	var primary struct{ GOOS, GOARCH, GOROOT string }
+	var primary struct{ GOOS, GOARCH, GOROOT, GOMOD string }
 	if err := json.Unmarshal(data, &primary); err != nil {
 		return nil, nil, fmt.Errorf("export: decoding go env: %w", err)
 	}
@@ -57,41 +69,50 @@ func discoverExportBuilds(patterns, buildFlags []string) (*packages.Module, []ex
 	var builds []exportBuild
 	groups := make(map[string]int)
 	dirs := make(map[string]string)
-	for _, pair := range pairs {
-		goos, goarch, ok := strings.Cut(pair, "/")
-		if !ok || goos == "" || goarch == "" || strings.Contains(goarch, "/") {
-			return nil, nil, fmt.Errorf("export: invalid go tool dist target %q", pair)
-		}
-		target := exportTarget{GOOS: goos, GOARCH: goarch}
+	tags, err := newExportTags(pairs)
+	if err != nil {
+		return nil, nil, err
+	}
+	roots, err := exportPatternRoots(patterns, primary.GOMOD, env)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := tags.discover(roots); err != nil {
+		return nil, nil, err
+	}
+	for target := range tags.targets {
 		config := &packages.Config{
 			Mode: packages.NeedName | packages.NeedFiles | packages.NeedModule | packages.NeedImports | packages.NeedDeps | packages.NeedEmbedFiles,
-			Env:  target.env(), BuildFlags: buildFlags,
+			Env:  target.env(), BuildFlags: target.buildFlags(),
 		}
 		roots, err := packages.Load(config, patterns...)
 		if err != nil {
-			return nil, nil, fmt.Errorf("export: target %s metadata: %w", pair, err)
+			return nil, nil, fmt.Errorf("export: target %s metadata: %w", target, err)
+		}
+		if err := tags.discover(roots); err != nil {
+			return nil, nil, err
 		}
 		roots, unsupported, err := exportTargetPackages(roots)
 		if err != nil {
-			return nil, nil, fmt.Errorf("export: target %s: %w", pair, err)
+			return nil, nil, fmt.Errorf("export: target %s: %w", target, err)
 		}
 		if unsupported || len(roots) == 0 {
 			continue
 		}
 		for _, pkg := range roots {
 			if pkg.Module == nil {
-				return nil, nil, fmt.Errorf("export: target %s requires packages in a Go module: %s", pair, pkg.PkgPath)
+				return nil, nil, fmt.Errorf("export: target %s requires packages in a Go module: %s", target, pkg.PkgPath)
 			}
 			if module == nil {
 				module = pkg.Module
 			}
 			if pkg.Module.Path != module.Path || pkg.Module.Dir != module.Dir {
-				return nil, nil, fmt.Errorf("export: target %s requires packages from one module: %s", pair, pkg.PkgPath)
+				return nil, nil, fmt.Errorf("export: target %s requires packages from one module: %s", target, pkg.PkgPath)
 			}
 		}
 		signature, paths, err := exportTargetSignature(target, roots, module, primary.GOROOT)
 		if err != nil {
-			return nil, nil, fmt.Errorf("export: target %s: %w", pair, err)
+			return nil, nil, fmt.Errorf("export: target %s: %w", target, err)
 		}
 		var dirError error
 		packages.Visit(roots, func(pkg *packages.Package) bool {
@@ -109,7 +130,7 @@ func discoverExportBuilds(patterns, buildFlags []string) (*packages.Module, []ex
 			return true
 		}, nil)
 		if dirError != nil {
-			return nil, nil, fmt.Errorf("export: target %s: %w", pair, dirError)
+			return nil, nil, fmt.Errorf("export: target %s: %w", target, dirError)
 		}
 		index, ok := groups[signature]
 		if !ok {

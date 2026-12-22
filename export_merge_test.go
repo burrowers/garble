@@ -6,12 +6,14 @@ package main
 import (
 	"go/ast"
 	"go/build"
+	"go/build/constraint"
 	"go/doc"
 	"go/parser"
 	"go/token"
 	"go/types"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,12 +22,12 @@ import (
 
 func TestExportTargetsConstraint(t *testing.T) {
 	t.Parallel()
-	targets := map[exportTarget]bool{{"linux", "amd64"}: true, {"darwin", "arm64"}: true, {"solaris", "amd64"}: true}
+	targets := map[exportTarget]bool{{"linux", "amd64", ""}: true, {"darwin", "arm64", ""}: true, {"solaris", "amd64", ""}: true}
 	expr := exportTargetsConstraint(targets)
 	for _, target := range []exportTarget{
-		{"linux", "amd64"}, {"darwin", "arm64"}, {"solaris", "amd64"},
-		{"android", "amd64"}, {"ios", "arm64"}, {"illumos", "amd64"},
-		{"linux", "arm64"}, {"darwin", "amd64"},
+		{"linux", "amd64", ""}, {"darwin", "arm64", ""}, {"solaris", "amd64", ""},
+		{"android", "amd64", ""}, {"ios", "arm64", ""}, {"illumos", "amd64", ""},
+		{"linux", "arm64", ""}, {"darwin", "amd64", ""},
 	} {
 		aliases := map[string]string{"android": "linux", "ios": "darwin", "illumos": "solaris"}
 		got := expr.Eval(func(tag string) bool {
@@ -83,7 +85,7 @@ func TestExportMergedConstraints(t *testing.T) {
 				pkg := &packages.Package{PkgPath: module.Path, Name: "placement", Dir: root, Module: module, Fset: fset, Syntax: []*ast.File{file}, CompiledGoFiles: []string{name}, TypesInfo: &types.Info{}}
 				plan := &sourceExporter{module: module.Path, paths: map[string]string{module.Path: module.Path}}
 				stage := t.TempDir()
-				builds := []exportLoadedBuild{{exportBuild: exportBuild{targets: []exportTarget{{"linux", "amd64"}}}, packages: []*packages.Package{pkg}}}
+				builds := []exportLoadedBuild{{exportBuild: exportBuild{targets: []exportTarget{{"linux", "amd64", ""}}}, packages: []*packages.Package{pkg}}}
 				if err := writeExportBuilds(stage, module, builds, plan); err != nil {
 					t.Fatal(err)
 				}
@@ -145,7 +147,7 @@ func TestExportMergedFileOrder(t *testing.T) {
 			files, names = append(files, file), append(names, name)
 		}
 		pkg := &packages.Package{PkgPath: module.Path, Name: "order", Dir: sourceDir, Module: module, Fset: fset, Syntax: files, CompiledGoFiles: names, TypesInfo: &types.Info{}}
-		builds = append(builds, exportLoadedBuild{exportBuild: exportBuild{targets: []exportTarget{{goos, "amd64"}}}, packages: []*packages.Package{pkg}})
+		builds = append(builds, exportLoadedBuild{exportBuild: exportBuild{targets: []exportTarget{{goos, "amd64", ""}}}, packages: []*packages.Package{pkg}})
 	}
 	stage := t.TempDir()
 	plan := &sourceExporter{module: module.Path, paths: map[string]string{module.Path: module.Path}}
@@ -187,5 +189,41 @@ func TestExportMergedFileOrder(t *testing.T) {
 		if file.Doc == nil || file.Doc.Text() != "Package order keeps file initialization order.\n" {
 			t.Fatalf("%s: variant constraints changed package documentation: %#v", goos, file.Doc)
 		}
+	}
+}
+
+func TestExportVariantConstraint(t *testing.T) {
+	// On Linux the rewrite depends on alpha. On Windows it depends on beta.
+	// An unrelated tag should disappear from the generated build constraint.
+	targets := make(map[exportTarget]bool)
+	for _, tags := range []string{"alpha", "alpha,beta", "alpha,extra", "alpha,beta,extra"} {
+		targets[exportTarget{"linux", "amd64", tags}] = true
+	}
+	for _, tags := range []string{"beta", "alpha,beta", "beta,extra", "alpha,beta,extra"} {
+		targets[exportTarget{"windows", "amd64", tags}] = true
+	}
+	expr := exportVariantConstraint(targets, []string{"alpha", "beta", "extra"}, 2)
+	if strings.Contains(expr.String(), "extra") {
+		t.Fatalf("unnecessary constraint: %s", expr)
+	}
+	for _, goos := range []string{"linux", "windows"} {
+		for _, tags := range []string{"", "alpha", "beta", "alpha,beta"} {
+			got := expr.Eval(func(tag string) bool {
+				return tag == goos || tag == "amd64" || slices.Contains(strings.Split(tags, ","), tag)
+			})
+			if got != targets[exportTarget{goos, "amd64", tags}] {
+				t.Errorf("%s -tags=%s: %s selected=%v", goos, tags, expr, got)
+			}
+		}
+	}
+}
+
+func TestExportTaggedDependency(t *testing.T) {
+	// The package is only imported under outer, and this file also requires inner.
+	targets := map[exportTarget]bool{{"linux", "amd64", "outer,inner"}: true}
+	variant := exportVariantConstraint(targets, []string{"inner", "outer"}, 1)
+	expr := exportCombinedConstraint(&constraint.TagExpr{Tag: "inner"}, variant)
+	if got := expr.String(); got != "inner && outer" {
+		t.Fatalf("dependency constraint = %s", got)
 	}
 }
