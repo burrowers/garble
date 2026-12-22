@@ -3073,8 +3073,7 @@ func checkHiddenMethods() {
 }
 
 // An embedded field is named after the type it embeds, and that name is what
-// hides a promoted method. The field cannot take the method's spelling on its
-// own, so it is spelled as an alias of the embedded type named after the method.
+// hides a promoted method even when the embedded type has a different hash.
 type HiddenMethod struct{}
 
 type hidesThroughEmbedded struct {
@@ -3098,6 +3097,14 @@ type hidesOwnMethod struct {
 type SelfIface interface{ SelfIface() string }
 
 type hidesIfaceMethod struct{ SelfIface }
+
+type GenericHidden[T any] struct{ V T }
+
+func (GenericHidden[T]) GenericHidden() {}
+
+type genericOuter[T any] struct {
+	*GenericHidden[T] `json:"payload"`
+}
 
 func checkEmbeddedHiddenMethods() {
 	for _, check := range []struct {
@@ -3131,6 +3138,25 @@ func checkEmbeddedHiddenMethods() {
 	fmt.Println("embedded field name:", reflect.TypeOf(hidesThroughEmbedded{}).Field(1).Name)
 	fmt.Println("own method field name:", reflect.TypeOf(hidesOwnMethod{}).Field(0).Name)
 	fmt.Println("interface field name:", reflect.TypeOf(hidesIfaceMethod{}).Field(0).Name)
+
+	// A generic embedding must keep the outer type parameter in scope.
+	g := genericOuter[int]{GenericHidden: &GenericHidden[int]{V: 42}}
+	gt := reflect.TypeOf(g)
+	fmt.Println("generic hidden:", g.GenericHidden.V, gt.NumMethod(), gt.Field(0).Name, gt.Field(0).Tag.Get("json"))
+
+	// The package already embeds a different HiddenMethod above.
+	type HiddenMethod struct{ Value int }
+	type local struct {
+		hiddenInner
+		HiddenMethod
+	}
+	l := local{HiddenMethod: HiddenMethod{Value: 17}}
+	fmt.Println("local hidden:", l.HiddenMethod.Value, reflect.TypeOf(l).NumMethod())
+	type tagged struct {
+		hiddenInner "\x00garble:embed:unrelated\x00original"
+	}
+	f := reflect.TypeOf(tagged{}).Field(0)
+	fmt.Println("escaped tag:", f.Name, string(f.Tag) == "\x00garble:embed:unrelated\x00original")
 }
 
 -- embeddedrecord.go --
@@ -3380,6 +3406,9 @@ hides interface method assertion: false
 embedded field name: HiddenMethod
 own method field name: SelfNamed
 interface field name: SelfIface
+generic hidden: 42 0 GenericHidden payload
+local hidden: 17 0
+escaped tag: hiddenInner true
 embedded record embeddedNamedRecord: true "embeddedNamedRecord"
 embedded record embeddedAliasRecord: true "embeddedAliasRecord"
 embedded record embeddedGenericRecord: true "embeddedGenericRecord"

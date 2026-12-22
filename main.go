@@ -376,7 +376,7 @@ func mainErr(args []string) error {
 					return err
 				}
 			}
-			if sharedCache.RuntimePkgPathMap == "" && sharedCache.SymbolMap == "" && len(certificates) == 0 {
+			if sharedCache.RuntimePkgPathMap == "" && sharedCache.SymbolMap == "" && len(certificates) == 0 && !tf.hasEmbeddedNames {
 				break
 			}
 			patch, name := patcher.PatchCompiler, "compiler"

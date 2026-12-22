@@ -270,8 +270,8 @@ func hashWithListingIdentity(pkg *listedPackage, name string) string {
 // allows converting between struct types across packages.
 // Hashing struct field names differently between packages would break that.
 //
-// Struct fields are named through [obfuscatedFieldName], which keeps this hash
-// for every field except one which hides a promoted method.
+// [obfuscatedFieldName] uses this hash for ordinary named fields. Embedded
+// fields and fields that hide promoted methods follow their declarations.
 //
 // We hash field names with the "identity" struct type as a salt
 // so that the same field name used in different struct types is obfuscated differently.
