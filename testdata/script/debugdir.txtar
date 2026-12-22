@@ -8,6 +8,8 @@ exists 'debug1/garbled/test/main/imported/imported.go' 'debug1/garbled/test/main
 # it, which is the name the per-file source rules know the file by.
 exists 'debug1/source/test/main/extra.go' 'debug1/garbled/test/main/extra.go'
 ! exists 'debug1/source/test/main/ov_extra.txt' 'debug1/garbled/test/main/ov_extra.txt'
+[amd64] exists 'debug1/source/test/main/imported/overlay_amd64.s' 'debug1/garbled/test/main/imported/overlay_amd64.s'
+[amd64] ! exists 'debug1/source/test/main/imported/ov_asm.txt' 'debug1/garbled/test/main/imported/ov_asm.txt'
 exists 'debug1/garbled/runtime/error.go' 'debug1/garbled/runtime/funcdata.h' 'debug1/garbled/runtime/asm.s'
 [amd64] exists 'debug1/garbled/runtime/cpuflags_amd64.go' 'debug1/garbled/runtime/asm_amd64.s'
 [!amd64] ! exists 'debug1/garbled/runtime/cpuflags_amd64.go' 'debug1/garbled/runtime/asm_amd64.s'
@@ -208,7 +210,9 @@ TEXT ·TwoMarker(SB), NOSPLIT, $0-8
 // A local header which itself names a go_asm.h constant.
 #define OFFSET_OF_SOME_FIELD someStruct_someField
 -- overlay.json --
-{"Replace":{"extra.go":"ov_extra.txt"}}
+{"Replace":{"extra.go":"ov_extra.txt","imported/overlay_amd64.s":"ov_asm.txt"}}
+-- ov_asm.txt --
+// Overlaid assembly in an imported package.
 -- ov_extra.txt --
 package main
 

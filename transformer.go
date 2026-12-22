@@ -362,8 +362,7 @@ var transformMethods = map[string]func(*transformer, []string) ([]string, error)
 }
 
 func (tf *transformer) transformAsm(args []string) ([]string, error) {
-	flags, paths := splitFlagsFromFiles(args, ".s")
-	listed := compilerListedNames(tf.curPkg)
+	flags, paths, listed := splitFlagsFromFiles(args, ".s")
 
 	// When assembling, the import path can make its way into the output object file.
 	flags = flagSetValue(flags, "-p", tf.curPkg.obfuscatedImportPath())
@@ -1514,13 +1513,12 @@ func (tf *transformer) writeSourceFile(basename, obfuscated string, content []by
 }
 
 func (tf *transformer) transformCompile(args []string) ([]string, error) {
-	flags, paths := splitFlagsFromFiles(args, ".go")
+	flags, paths, listed := splitFlagsFromFiles(args, ".go")
 	flags, err := tf.transformCoverageConfig(flags)
 	if err != nil {
 		return nil, err
 	}
 	debugArtifacts := newDebugArtifacts()
-	listed := compilerListedNames(tf.curPkg)
 	if debugArtifacts != nil {
 		for _, path := range paths {
 			content, err := os.ReadFile(path)
