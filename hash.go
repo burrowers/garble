@@ -273,10 +273,8 @@ func hashWithListingIdentity(pkg *listedPackage, name string) string {
 // [obfuscatedFieldName] uses this hash for ordinary named fields. Embedded
 // fields and fields that hide promoted methods follow their declarations.
 //
-// We hash field names with the "identity" struct type as a salt
-// so that the same field name used in different struct types is obfuscated differently.
-// In practice this means omitting struct field tags and unaliasing field types,
-// given that those do not affect whether two types are identical.
+// We salt field names with the struct layout so the same name can be
+// obfuscated differently in structs with different fields.
 func hashWithStruct(strct *types.Struct, field *types.Var) string {
 	if isReflectHeaderDataField(strct, field) {
 		// cmd/compile treats a store into this field as an escape to the heap
@@ -293,23 +291,39 @@ func hashWithStruct(strct *types.Struct, field *types.Var) string {
 		// map, while a hashed field name has no entry to recover it.
 		return field.Name()
 	}
-	// Here we use a bundled and modified version of x/tools/go/types/typeutil.NewHasher.Hash
-	// which includes two crucial modifications:
-	//
-	//   * struct field tags are not hashed
-	//   * named types are hashed by name rather than by pointer
-	//
-	// TODO: rethink once the proposed go/types.Hash API in https://go.dev/issue/69420 is merged.
-	salt := strconv.AppendUint(nil, uint64(typeutil_hash(strct)), 32)
+	salt := strconv.AppendUint(nil, uint64(structFieldSalt(strct)), 32)
 
 	// If the user provided us with an obfuscation seed,
-	// we only use the identity struct type as a salt.
+	// we use the struct field layout as the entire salt.
 	// Otherwise, we add garble's own inputs to the salt as a fallback.
 	if !flagSeed.present() {
 		withGarbleHash := addGarbleToHash(salt)
 		salt = withGarbleHash[:]
 	}
 	return hashWithCustomSalt(salt, field.Name())
+}
+
+// structFieldSalt preserves the struct case of Garble's former type hasher.
+// Field types are omitted so a generic struct and its instantiations agree.
+// Tags are omitted so that conversions between differently tagged structs
+// keep working. Each name is weighted by its position.
+// Derived from golang.org/x/tools/go/types/typeutil.
+func structFieldSalt(strct *types.Struct) uint32 {
+	hash := uint32(9059)
+	for i := range strct.NumFields() {
+		field := strct.Field(i)
+		if field.Embedded() {
+			hash += 8861
+		}
+		var nameHash uint32
+		name := field.Name()
+		for j := 0; j < len(name); j++ {
+			nameHash ^= uint32(name[j])
+			nameHash *= 16777619
+		}
+		hash += (1 + uint32(i)) * nameHash
+	}
+	return hash
 }
 
 // isCPUFeatureGuardField reports whether field is one of the internal/cpu.X86
