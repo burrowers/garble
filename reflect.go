@@ -136,10 +136,6 @@ type reflectInspector struct {
 	// have no name to key a package-cache entry by and can only be called from
 	// the package that declares them.
 	localResultParams map[*ssa.Function][]reflectResultParam
-	// channelSends indexes the parameters a callee sends into a channel
-	// reached from another parameter or its receiver, keyed by the callee's
-	// name.
-	channelSends map[string][]reflectChannelSend
 	// containerStores indexes the parameters a callee writes into a container
 	// reached from another parameter or its receiver, keyed by the callee's
 	// name.
@@ -148,12 +144,11 @@ type reflectInspector struct {
 	callbacks map[string][]reflectCallback
 	// paramStoresDone guards the summary scan, which only has to run once.
 	paramStoresDone bool
-	// seenParamStores, seenResultParams, seenChannelSends and
+	// seenParamStores, seenResultParams and
 	// seenContainerStores deduplicate the summaries this package records for
 	// its own functions.
 	seenParamStores     map[reflectParamStore]bool
 	seenResultParams    map[reflectResultParam]bool
-	seenChannelSends    map[reflectChannelSend]bool
 	seenContainerStores map[reflectContainerStore]bool
 
 	result pkgCache
@@ -393,7 +388,6 @@ func (ri *reflectInspector) indexParamSummaries() {
 	ri.fieldParamStores = make(map[fieldPosition][]reflectParamStore)
 	ri.globalParamStores = make(map[string][]reflectParamStore)
 	ri.resultParams = make(map[string][]reflectResultParam)
-	ri.channelSends = make(map[string][]reflectChannelSend)
 	// These methods store values through internal fields or unsafe
 	// pointers. Seed their writes locally so forwarding uses the same
 	// path as for ordinary Go containers. Lookup and comparison arguments
@@ -419,9 +413,6 @@ func (ri *reflectInspector) indexParamSummaries() {
 	for _, result := range ri.result.ReflectResultParams {
 		ri.resultParams[result.Func] = append(ri.resultParams[result.Func], result)
 	}
-	for _, send := range ri.result.ReflectChannelSends {
-		ri.channelSends[send.Func] = append(ri.channelSends[send.Func], send)
-	}
 	for _, store := range ri.result.ReflectContainerStores {
 		ri.containerStores[store.Func] = append(ri.containerStores[store.Func], store)
 	}
@@ -439,7 +430,7 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 	}
 	ri.paramStoresDone = true
 	for first := true; ; first = false {
-		before := len(ri.result.ReflectChannelSends) + len(ri.result.ReflectContainerStores)
+		before := len(ri.result.ReflectContainerStores)
 		// The visitor sees a function's instructions together. Resolve its
 		// summary key once, even when it contains many stores.
 		var last *ssa.Function
@@ -546,8 +537,8 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 				chanParam, recv, ok := containerParamSource(fun, inst.Chan)
 				if ok {
 					for _, param := range params {
-						ri.addChannelSend(reflectChannelSend{
-							Func: name, Param: param, ChanParam: chanParam, Recv: recv,
+						ri.addContainerStore(reflectContainerStore{
+							Func: name, Param: param, Container: chanParam, Recv: recv, Channel: true,
 						})
 					}
 					return
@@ -568,34 +559,8 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 				if calleeName == "" {
 					return
 				}
-				sig := call.Signature()
-				if sig == nil {
-					return
-				}
-				for _, send := range ri.channelSends[calleeName] {
-					chanPos := containerArgPos(call, send.ChanParam, send.Recv)
-					if chanPos < 0 {
-						continue
-					}
-					chanParam, recv, ok := containerParamSource(fun, call.Args[chanPos])
-					if !ok {
-						continue
-					}
-					if send.Param < 0 || send.Param >= sig.Params().Len() {
-						continue
-					}
-					valPos := len(call.Args) - sig.Params().Len() + send.Param
-					if valPos < 0 || valPos >= len(call.Args) {
-						continue
-					}
-					for _, param := range ri.paramSources(fun, call.Args[valPos]) {
-						ri.addChannelSend(reflectChannelSend{
-							Func: name, Param: param, ChanParam: chanParam, Recv: recv,
-						})
-					}
-				}
 				for _, store := range ri.containerStores[calleeName] {
-					containerPos := containerArgPos(call, store.Container, store.Recv)
+					containerPos := callArgPos(call, store.Container, store.Recv)
 					if containerPos < 0 {
 						continue
 					}
@@ -603,39 +568,45 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 					if !ok {
 						continue
 					}
-					if store.Param < 0 || store.Param >= sig.Params().Len() {
-						continue
-					}
-					valPos := len(call.Args) - sig.Params().Len() + store.Param
-					if valPos < 0 || valPos >= len(call.Args) {
+					valPos := callArgPos(call, store.Param, false)
+					if valPos < 0 {
 						continue
 					}
 					for _, param := range ri.paramSources(fun, call.Args[valPos]) {
 						ri.addContainerStore(reflectContainerStore{
-							Func: name, Param: param, Container: container, Recv: recv,
+							Func: name, Param: param, Container: container, Recv: recv, Channel: store.Channel,
 						})
 					}
 				}
 			}
 		})
-		if len(ri.result.ReflectChannelSends)+len(ri.result.ReflectContainerStores) == before {
+		if len(ri.result.ReflectContainerStores) == before {
 			return
 		}
 	}
 }
 
-func (ri *reflectInspector) addParamStore(store reflectParamStore) {
-	if ri.seenParamStores == nil {
-		ri.seenParamStores = make(map[reflectParamStore]bool, len(ri.result.ReflectParamStores))
-		for _, existing := range ri.result.ReflectParamStores {
-			ri.seenParamStores[existing] = true
+// addSummary seeds seen from the merged dependencies on first use. Only new
+// facts need to be added to the indexes used by this package's callers.
+func addSummary[T comparable](seen *map[T]bool, facts *[]T, fact T) bool {
+	if *seen == nil {
+		*seen = make(map[T]bool, len(*facts))
+		for _, existing := range *facts {
+			(*seen)[existing] = true
 		}
 	}
-	if ri.seenParamStores[store] {
+	if (*seen)[fact] {
+		return false
+	}
+	(*seen)[fact] = true
+	*facts = append(*facts, fact)
+	return true
+}
+
+func (ri *reflectInspector) addParamStore(store reflectParamStore) {
+	if !addSummary(&ri.seenParamStores, &ri.result.ReflectParamStores, store) {
 		return
 	}
-	ri.seenParamStores[store] = true
-	ri.result.ReflectParamStores = append(ri.result.ReflectParamStores, store)
 	// The summary belongs to this package's own function, so the indexes built
 	// from the dependency caches do not contain it yet.
 	if store.Global != "" {
@@ -649,17 +620,9 @@ func (ri *reflectInspector) addParamStore(store reflectParamStore) {
 }
 
 func (ri *reflectInspector) addResultParam(result reflectResultParam) {
-	if ri.seenResultParams == nil {
-		ri.seenResultParams = make(map[reflectResultParam]bool, len(ri.result.ReflectResultParams))
-		for _, existing := range ri.result.ReflectResultParams {
-			ri.seenResultParams[existing] = true
-		}
-	}
-	if ri.seenResultParams[result] {
+	if !addSummary(&ri.seenResultParams, &ri.result.ReflectResultParams, result) {
 		return
 	}
-	ri.seenResultParams[result] = true
-	ri.result.ReflectResultParams = append(ri.result.ReflectResultParams, result)
 	// Same-package call sites resolve their callee by name, and this summary is
 	// not in the dependency-cache index the package started from.
 	if ri.resultParams != nil {
@@ -682,35 +645,10 @@ func (ri *reflectInspector) addLocalResultParam(fun *ssa.Function, result reflec
 	ri.localResultParams[fun] = append(ri.localResultParams[fun], result)
 }
 
-func (ri *reflectInspector) addChannelSend(send reflectChannelSend) {
-	if ri.seenChannelSends == nil {
-		ri.seenChannelSends = make(map[reflectChannelSend]bool, len(ri.result.ReflectChannelSends))
-		for _, existing := range ri.result.ReflectChannelSends {
-			ri.seenChannelSends[existing] = true
-		}
-	}
-	if ri.seenChannelSends[send] {
-		return
-	}
-	ri.seenChannelSends[send] = true
-	ri.result.ReflectChannelSends = append(ri.result.ReflectChannelSends, send)
-	if ri.channelSends != nil {
-		ri.channelSends[send.Func] = append(ri.channelSends[send.Func], send)
-	}
-}
-
 func (ri *reflectInspector) addContainerStore(store reflectContainerStore) {
-	if ri.seenContainerStores == nil {
-		ri.seenContainerStores = make(map[reflectContainerStore]bool, len(ri.result.ReflectContainerStores))
-		for _, existing := range ri.result.ReflectContainerStores {
-			ri.seenContainerStores[existing] = true
-		}
-	}
-	if ri.seenContainerStores[store] {
+	if !addSummary(&ri.seenContainerStores, &ri.result.ReflectContainerStores, store) {
 		return
 	}
-	ri.seenContainerStores[store] = true
-	ri.result.ReflectContainerStores = append(ri.result.ReflectContainerStores, store)
 	if ri.containerStores != nil {
 		ri.containerStores[store.Func] = append(ri.containerStores[store.Func], store)
 	}
@@ -951,12 +889,8 @@ func (ri *reflectInspector) paramSources(fun *ssa.Function, value ssa.Value) []i
 // markCallArgument marks the argument a call passes to one declared parameter
 // of its callee as reflected.
 func (ri *reflectInspector) markCallArgument(fun *ssa.Function, call *ssa.CallCommon, param int, visited map[ssa.Value]bool) {
-	sig := call.Signature()
-	if sig == nil || param < 0 || param >= sig.Params().Len() {
-		return
-	}
-	argPos := len(call.Args) - sig.Params().Len() + param
-	if argPos < 0 || argPos >= len(call.Args) {
+	argPos := callArgPos(call, param, false)
+	if argPos < 0 {
 		return
 	}
 	if reflected := ri.recordArgReflected(fun, call.Args[argPos], visited); reflected != nil {
@@ -1501,16 +1435,7 @@ func (ri *reflectInspector) recordForwardedCall(fun *ssa.Function, caller, calle
 			continue
 		}
 		edge := reflectCallEdge{Caller: caller, CallerParam: pos, Callee: callee, CalleeParam: i}
-		if ri.seenEdges == nil {
-			ri.seenEdges = make(map[reflectCallEdge]bool)
-			for _, existing := range ri.result.ReflectCallEdges {
-				ri.seenEdges[existing] = true
-			}
-		}
-		if !ri.seenEdges[edge] {
-			ri.seenEdges[edge] = true
-			ri.result.ReflectCallEdges = append(ri.result.ReflectCallEdges, edge)
-		}
+		addSummary(&ri.seenEdges, &ri.result.ReflectCallEdges, edge)
 	}
 }
 
@@ -2188,7 +2113,7 @@ func (ri *reflectInspector) recordChannelSends(fun *ssa.Function, ch ssa.Value, 
 					pkg = ssaFuncOrigin(callee).Pkg
 				}
 				if pkg == nil || pkg.Pkg != ri.pkg {
-					ri.markChannelSendArguments(fun, call, ch, visited)
+					ri.markContainerStoreArguments(fun, call, ch, true, visited)
 					continue
 				}
 				if callee.Blocks == nil {
@@ -2205,24 +2130,6 @@ func (ri *reflectInspector) recordChannelSends(fun *ssa.Function, ch ssa.Value, 
 	walk(fun, ch)
 }
 
-// markChannelSendArguments marks the arguments this package passes to a
-// callee's value parameters when the callee sends them into a channel reached
-// from one of its other parameters or its receiver, and the walked channel is
-// that parameter or its container at this call.
-func (ri *reflectInspector) markChannelSendArguments(fun *ssa.Function, call *ssa.CallCommon, ch ssa.Value, visited map[ssa.Value]bool) {
-	name := staticCallName(call)
-	if name == "" {
-		return
-	}
-	for _, send := range ri.channelSends[name] {
-		argPos := containerArgPos(call, send.ChanParam, send.Recv)
-		if argPos < 0 || call.Args[argPos] != ch {
-			continue
-		}
-		ri.markCallArgument(fun, call, send.Param, visited)
-	}
-}
-
 // recordContainerStoreCalls marks the arguments passed to a callee which
 // records that it writes one of them into a container the call receives. A
 // reflected container can be the receiver a method call reads from, while the
@@ -2237,7 +2144,7 @@ func (ri *reflectInspector) recordContainerStoreCalls(fun *ssa.Function, contain
 	}
 	for _, ref := range *refs {
 		if call, ok := ref.(ssa.CallInstruction); ok {
-			ri.markContainerStoreArguments(fun, call.Common(), container, visited)
+			ri.markContainerStoreArguments(fun, call.Common(), container, false, visited)
 		}
 	}
 }
@@ -2246,13 +2153,16 @@ func (ri *reflectInspector) recordContainerStoreCalls(fun *ssa.Function, contain
 // callee's value parameters when the callee stores them into a container
 // reached from one of its other parameters or its receiver, and the walked
 // value is that container at this call.
-func (ri *reflectInspector) markContainerStoreArguments(fun *ssa.Function, call *ssa.CallCommon, container ssa.Value, visited map[ssa.Value]bool) {
+func (ri *reflectInspector) markContainerStoreArguments(fun *ssa.Function, call *ssa.CallCommon, container ssa.Value, channel bool, visited map[ssa.Value]bool) {
 	name := staticCallName(call)
 	if name == "" {
 		return
 	}
 	for _, store := range ri.containerStores[name] {
-		argPos := containerArgPos(call, store.Container, store.Recv)
+		if store.Channel != channel {
+			continue
+		}
+		argPos := callArgPos(call, store.Container, store.Recv)
 		if argPos < 0 || call.Args[argPos] != container {
 			continue
 		}
@@ -2260,9 +2170,8 @@ func (ri *reflectInspector) markContainerStoreArguments(fun *ssa.Function, call 
 	}
 }
 
-// containerArgPos returns the argument for the receiver or declared
-// parameter that a container store or channel send reaches.
-func containerArgPos(call *ssa.CallCommon, param int, recv bool) int {
+// callArgPos returns the argument index for a receiver or declared parameter.
+func callArgPos(call *ssa.CallCommon, param int, recv bool) int {
 	sig := call.Signature()
 	if sig == nil {
 		return -1
@@ -2308,7 +2217,7 @@ func (ri *reflectInspector) recordReferrersReflected(fun *ssa.Function, val ssa.
 		case ssa.CallInstruction:
 			// A callee can write its parameters into the container this
 			// value is passed to, and its summary names which ones.
-			ri.markContainerStoreArguments(fun, ref.Common(), val, visited)
+			ri.markContainerStoreArguments(fun, ref.Common(), val, false, visited)
 		}
 	}
 }

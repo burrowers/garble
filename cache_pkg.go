@@ -21,6 +21,10 @@ import (
 // "maps binkeys" lets pkgCache.ReflectAPIs use its int-keyed inner map.
 //go:generate go tool msgp -file=$GOFILE -o=cache_pkg_gen.go -io=false -tests=false -unexported -d "maps binkeys"
 
+// The package cache key includes Garble's binary content ID, so readers and
+// writers agree on field order. Omit field names from each reflection fact.
+//msgp:tuple pkgCache reflectCallEdge reflectParamStore reflectResultParam reflectContainerStore reflectCallback
+
 // importerWithMap holds func fields and is never serialized.
 //msgp:ignore importerWithMap
 
@@ -63,10 +67,6 @@ type pkgCache struct {
 	// from one of its parameters, so a caller which reflects on the result
 	// reaches its own argument.
 	ReflectResultParams []reflectResultParam
-	// ReflectChannelSends record the channels this package's functions send
-	// their parameters into. A caller which reflects on such a channel has to
-	// reach the argument its own call site passes to the value parameter.
-	ReflectChannelSends []reflectChannelSend
 	// ReflectContainerStores record the containers this package's functions
 	// write their parameters into, when the container is another parameter or
 	// the receiver. A caller which reflects on such a container has to reach
@@ -114,17 +114,6 @@ type reflectResultParam struct {
 	Result int
 }
 
-// reflectChannelSend records that a function sends a value derived from one of
-// its parameters into a channel reached from another parameter or from its
-// receiver. The package which reflects on that channel is another process and
-// only sees its own call arguments, so the position has to travel here.
-type reflectChannelSend struct {
-	Func      string
-	Param     int
-	ChanParam int
-	Recv      bool
-}
-
 // reflectContainerStore records that a function writes a value derived from
 // one of its parameters into a container reached from another parameter or
 // from its receiver. The caller which reflects on that container is another
@@ -135,6 +124,7 @@ type reflectContainerStore struct {
 	Param     int
 	Container int
 	Recv      bool
+	Channel   bool // Only a reflected receive follows sends into the container.
 }
 
 // reflectCallback records a call to parameter Callback of Func, possibly
@@ -161,7 +151,6 @@ func (c *pkgCache) CopyFrom(c2 pkgCache) {
 	c.ReflectCallEdges = appendUnique(c.ReflectCallEdges, c2.ReflectCallEdges)
 	c.ReflectParamStores = appendUnique(c.ReflectParamStores, c2.ReflectParamStores)
 	c.ReflectResultParams = appendUnique(c.ReflectResultParams, c2.ReflectResultParams)
-	c.ReflectChannelSends = appendUnique(c.ReflectChannelSends, c2.ReflectChannelSends)
 	c.ReflectContainerStores = appendUnique(c.ReflectContainerStores, c2.ReflectContainerStores)
 	c.ReflectCallbacks = appendUnique(c.ReflectCallbacks, c2.ReflectCallbacks)
 }
