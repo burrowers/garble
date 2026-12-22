@@ -74,8 +74,7 @@ func init() { _s2a_init0++ }
 			continue
 		}
 		name := fn.Name.Name
-		// TODO: SSA init names are invalid until the naming pass runs.
-		if token.IsIdentifier(name) || seen[name] {
+		if !token.IsIdentifier(name) || seen[name] {
 			t.Fatalf("unexpected initializer name %q", name)
 		}
 		seen[name] = true
