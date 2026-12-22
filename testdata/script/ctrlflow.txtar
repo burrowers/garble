@@ -963,13 +963,12 @@ func main() {
 	println("promoted foreign", promotedForeign())
 }
 
-// TODO: enable maximal splitting once promoted selectors can cross blocks.
 // promotedForeign selects promoted fields and methods of foreign types whose
 // embedding path crosses an unexported embedded field. Go promotes those
 // selectors, while the selector of the embedding field itself is inaccessible
 // from the converting package.
 //
-//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=max trash_blocks=0
 func promotedForeign() int {
 	outer := other.NewPromotedOuter(7)
 	bound := outer.Add

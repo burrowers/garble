@@ -77,10 +77,11 @@ type funcConverter struct {
 	// same constant is not declared twice in the same scope.
 	constVars map[*ssa.Const]string
 	// hiddenFields maps a value that selects an embedded field the converted
-	// package cannot name to the expression of the enclosing struct value.
+	// package cannot name to its enclosing struct value.
 	// Go promotes exported fields and methods through such a field, so a
 	// later selector on one of them is written on the enclosing value.
-	hiddenFields map[ssa.Value]ast.Expr
+	hiddenFields         map[ssa.Value]ssa.Value
+	promotedAcrossBlocks map[ssa.Value]bool
 }
 
 func Convert(ssaFunc *ssa.Function, cfg *ConverterConfig) (*ast.FuncDecl, error) {
@@ -93,13 +94,14 @@ func Convert(ssaFunc *ssa.Function, cfg *ConverterConfig) (*ast.FuncDecl, error)
 
 func newFuncConverter(cfg *ConverterConfig) *funcConverter {
 	return &funcConverter{
-		importNameResolver:  cfg.ImportNameResolver,
-		tc:                  &TypeConverter{resolver: cfg.ImportNameResolver},
-		namePrefix:          cfg.NamePrefix,
-		valueNameMap:        make(map[ssa.Value]string),
-		hiddenFields:        make(map[ssa.Value]ast.Expr),
-		ssaValueRemap:       cfg.SsaValueRemap,
-		markerInstrCallback: cfg.MarkerInstrCallback,
+		importNameResolver:   cfg.ImportNameResolver,
+		tc:                   &TypeConverter{resolver: cfg.ImportNameResolver},
+		namePrefix:           cfg.NamePrefix,
+		valueNameMap:         make(map[ssa.Value]string),
+		hiddenFields:         make(map[ssa.Value]ssa.Value),
+		promotedAcrossBlocks: make(map[ssa.Value]bool),
+		ssaValueRemap:        cfg.SsaValueRemap,
+		markerInstrCallback:  cfg.MarkerInstrCallback,
 	}
 }
 
@@ -291,37 +293,74 @@ func getField(tp types.Type, index int) (*types.Var, error) {
 	return nil, fmt.Errorf("field %d not found in %v", index, tp)
 }
 
-// selectableField reports whether the converted package may write field as a
-// selector. An exported field is always selectable; an unexported field only
-// in the package that declares it.
-func (fc *funcConverter) selectableField(field *types.Var) bool {
-	if token.IsExported(field.Name()) {
-		return true
+// indexPromotedFields runs before emitting any block. Splitting can put
+// a selector before its receiver in block order, and the promoted selector
+// now uses the enclosing value in place of its immediate SSA operand.
+func (fc *funcConverter) indexPromotedFields(fn *ssa.Function) {
+	for _, block := range fn.Blocks {
+		for _, inst := range block.Instrs {
+			switch v := inst.(type) {
+			case *ssa.Field:
+				fc.indexEmbeddedField(v, v.X, v.Field)
+			case *ssa.FieldAddr:
+				fc.indexEmbeddedField(v, v.X, v.Field)
+			}
+		}
 	}
-	return field.Pkg() != nil && field.Pkg() == fc.pkg
+	// A temporary that was local to the block of an embedded field load
+	// may now be needed in the block of the final field or method access.
+	for v, base := range fc.hiddenFields {
+		if v.Parent() != fn {
+			continue
+		}
+		for fc.hiddenFields[base] != nil {
+			base = fc.hiddenFields[base]
+		}
+		fc.hiddenFields[v] = base
+		if def, ok := base.(ssa.Instruction); ok && v.Referrers() != nil {
+			for _, ref := range *v.Referrers() {
+				if ref.Block() != def.Block() {
+					fc.promotedAcrossBlocks[base] = true
+				}
+			}
+		}
+	}
 }
 
-// fieldBase returns the expression of the struct or pointer value whose field
-// is selected. A hidden embedded field path resolves to the enclosing value,
-// because Go promotes the next selector through all the hidden fields at once.
+func (fc *funcConverter) indexEmbeddedField(v, x ssa.Value, index int) {
+	field, err := getField(x.Type(), index)
+	if err != nil || !field.Embedded() || field.Exported() || field.Pkg() == fc.pkg {
+		return
+	}
+	fc.hideEmbeddedPath(v, x)
+}
+
+func (fc *funcConverter) hideEmbeddedPath(v, x ssa.Value) {
+	fc.hiddenFields[v] = x
+	// Loads and the implicit assertion for a bound interface method
+	// are intermediate steps of the same promoted selector.
+	if refs := v.Referrers(); refs != nil {
+		for _, ref := range *refs {
+			switch ref := ref.(type) {
+			case *ssa.UnOp:
+				if ref.Op == token.MUL {
+					fc.hideEmbeddedPath(ref, x)
+				}
+			case *ssa.TypeAssert:
+				if !ref.CommaOk && types.Identical(ref.AssertedType, v.Type()) {
+					fc.hideEmbeddedPath(ref, x)
+				}
+			}
+		}
+	}
+}
+
+// fieldBase skips inaccessible embedded fields in a promoted selector.
 func (fc *funcConverter) fieldBase(val ssa.Value) (ast.Expr, error) {
-	if base, ok := fc.hiddenFields[val]; ok {
-		return base, nil
+	if base := fc.hiddenFields[val]; base != nil {
+		val = base
 	}
 	return fc.convertSsaValue(val)
-}
-
-// selectExpr returns a selector on val, writing a promoted selector on the
-// enclosing value when val is a path through an inaccessible embedded field.
-func (fc *funcConverter) selectExpr(val ssa.Value, sel *ast.Ident) (ast.Expr, error) {
-	if base, ok := fc.hiddenFields[val]; ok {
-		return ah.SelectExpr(base, sel), nil
-	}
-	recvExpr, err := fc.convertSsaValue(val)
-	if err != nil {
-		return nil, err
-	}
-	return ah.SelectExpr(recvExpr, sel), nil
 }
 
 func (fc *funcConverter) castCallExpr(typ types.Type, valExpr ast.Expr) (*ast.CallExpr, error) {
@@ -387,10 +426,11 @@ func (fc *funcConverter) convertFunction(val *ssa.Function, call *ssa.CallCommon
 	argsOffset := 0
 	if val.Signature.Recv() != nil {
 		if call != nil {
-			funcExpr, err = fc.selectExpr(call.Args[0], name)
+			recvExpr, err := fc.fieldBase(call.Args[0])
 			if err != nil {
 				return nil, 0, err
 			}
+			funcExpr = ah.SelectExpr(recvExpr, name)
 			argsOffset = 1
 		}
 	} else if pkg := functionPackage(val); pkg != nil {
@@ -458,11 +498,11 @@ func (fc *funcConverter) convertCall(callCommon ssa.CallCommon) (*ast.CallExpr, 
 			callExpr.Fun = callFunExpr
 		}
 	} else {
-		var err error
-		callExpr.Fun, err = fc.selectExpr(callCommon.Value, ast.NewIdent(callCommon.Method.Name()))
+		recvExpr, err := fc.fieldBase(callCommon.Value)
 		if err != nil {
 			return nil, err
 		}
+		callExpr.Fun = ah.SelectExpr(recvExpr, ast.NewIdent(callCommon.Method.Name()))
 	}
 
 	convertArg := fc.convertAssignable
@@ -1142,7 +1182,7 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 			return ah.AssignStmt(ast.NewIdent("_"), expr)
 		}
 
-		localVar := true
+		localVar := !fc.promotedAcrossBlocks[r]
 		for _, refInstr := range *refs {
 			if _, ok := refInstr.(*ssa.Phi); ok || refInstr.Block() != ssaBlock {
 				localVar = false
@@ -1171,6 +1211,9 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 			continue
 		}
 
+		if v, ok := instr.(ssa.Value); ok && fc.hiddenFields[v] != nil {
+			continue
+		}
 		var stmt ast.Stmt
 		switch instr := instr.(type) {
 		case *ssa.Alloc:
@@ -1242,13 +1285,6 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 			if err != nil {
 				return err
 			}
-			if !fc.selectableField(field) {
-				// The selector is legal only inside the field's own package.
-				// Keep the enclosing value so a promoted selection through
-				// this embedded field is written on that value instead.
-				fc.hiddenFields[instr] = xExpr
-				continue
-			}
 			stmt = defineVar(instr, ah.SelectExpr(xExpr, ast.NewIdent(field.Name())))
 		case *ssa.FieldAddr:
 			field, err := getField(instr.X.Type(), instr.Field)
@@ -1272,11 +1308,6 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 			if err != nil {
 				return err
 			}
-			if !fc.selectableField(field) {
-				fc.hiddenFields[instr] = xExpr
-				continue
-			}
-
 			stmt = defineVar(instr, &ast.UnaryExpr{
 				Op: token.AND,
 				X:  ah.SelectExpr(xExpr, ast.NewIdent(field.Name())),
@@ -1544,12 +1575,6 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 			}
 			stmt = ah.AssignStmt(&ast.StarExpr{X: addrExpr}, valExpr)
 		case *ssa.TypeAssert:
-			if base, ok := fc.hiddenFields[instr.X]; ok && !instr.CommaOk && types.Identical(instr.AssertedType, instr.X.Type()) {
-				// The compiler asserts a promoted interface method value back
-				// to its own interface type before binding it.
-				fc.hiddenFields[instr] = base
-				continue
-			}
 			valExpr, err := fc.convertSsaValue(instr.X)
 			if err != nil {
 				return err
@@ -1567,14 +1592,6 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 				stmt = defineVar(instr, typeAssertExpr)
 			}
 		case *ssa.UnOp:
-			if instr.Op == token.MUL && !instr.CommaOk {
-				if base, ok := fc.hiddenFields[instr.X]; ok {
-					// Loading the value of a hidden embedded field stays part of
-					// the same promoted path.
-					fc.hiddenFields[instr] = base
-					continue
-				}
-			}
 			valExpr, err := fc.unOpOperand(instr)
 			if err != nil {
 				return err
@@ -1596,13 +1613,13 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 		case *ssa.MakeClosure:
 			anonFunc := instr.Fn.(*ssa.Function)
 			if strings.HasSuffix(anonFunc.Name(), "$bound") {
-				methodName := strings.TrimSuffix(anonFunc.Name(), "$bound")
-				methodName, _, _ = strings.Cut(methodName, "[")
-				selExpr, err := fc.selectExpr(instr.Bindings[0], ast.NewIdent(methodName))
+				recvExpr, err := fc.fieldBase(instr.Bindings[0])
 				if err != nil {
 					return err
 				}
-				stmt = defineVar(instr, selExpr)
+				methodName := strings.TrimSuffix(anonFunc.Name(), "$bound")
+				methodName, _, _ = strings.Cut(methodName, "[")
+				stmt = defineVar(instr, ah.SelectExpr(recvExpr, ast.NewIdent(methodName)))
 				break
 			}
 
@@ -1783,6 +1800,7 @@ func (fc *funcConverter) convertToStmts(ssaFunc *ssa.Function) ([]ast.Stmt, erro
 			fc.namedResultAllocs[resultAlloc] = name
 		}
 	}
+	fc.indexPromotedFields(ssaFunc)
 	stmts, err := fc.convertAnonFuncs(ssaFunc.AnonFuncs)
 	if err != nil {
 		return nil, err
