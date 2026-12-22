@@ -4,7 +4,6 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,11 +20,8 @@ func TestToolResponseFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file := filepath.Join(t.TempDir(), "arguments with spaces.json")
-	data, err := json.Marshal([]string{goTool, "version"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	file := filepath.Join(t.TempDir(), "arguments with spaces.rsp")
+	data := []byte(goTool + "\x00version\x00")
 	if err := os.WriteFile(file, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -42,21 +38,16 @@ func TestToolResponseFile(t *testing.T) {
 
 func TestReadToolArgs(t *testing.T) {
 	want := []string{"compile", "", `C:\directory with spaces\`, "quotes'\"$`", "line\nbreak", "日本語", "@literal", "non-utf8-\xff"}
-	data, err := json.Marshal(want)
-	if err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(t.TempDir(), "args.json")
+	data := []byte(strings.Join(want, "\x00") + "\x00")
+	file := filepath.Join(t.TempDir(), "args.rsp")
 	if err := os.WriteFile(file, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// TODO: JSON replaces invalid UTF-8 bytes in Unix arguments.
-	want[len(want)-1] = "non-utf8-\ufffd"
 	got, err := readToolArgs([]string{"@" + file})
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("arguments: %q, %v; want %q", got, err, want)
 	}
-	for _, invalid := range []string{`[]`, `null`, `[""]`, `{}`, `not json`} {
+	for _, invalid := range []string{"", "\x00", "\x00arg\x00", "compile\x00truncated"} {
 		if err := os.WriteFile(file, []byte(invalid), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -73,6 +64,8 @@ func TestReadToolArgs(t *testing.T) {
 }
 
 func TestOutgoingToolResponseFile(t *testing.T) {
+	restoreOnCleanup(t, &sharedTempDir)
+	sharedTempDir = t.TempDir()
 	out, err := exec.Command("go", "env", "GOTOOLDIR").Output()
 	if err != nil {
 		t.Fatal(err)

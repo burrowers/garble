@@ -1,0 +1,60 @@
+diff --git a/cmd/go/internal/work/exec.go b/cmd/go/internal/work/exec.go
+index a1647e5..0db53ae 100644
+--- a/cmd/go/internal/work/exec.go
++++ b/cmd/go/internal/work/exec.go
+@@ -3667,14 +3667,21 @@ func actualFiles(files []string) []string {
+ func passLongArgsInResponseFiles(cmd *exec.Cmd) (cleanup func()) {
+ 	cleanup = func() {} // no cleanup by default
+ 
++	prefix := len(cfg.BuildToolexec)
++	garbleWrapper := prefix > 0 && len(cmd.Args) > prefix &&
++		slices.Equal(cmd.Args[:prefix], cfg.BuildToolexec) && os.Getenv("GARBLE_SHARED") != ""
+ 	var argLen int
+ 	for _, arg := range cmd.Args {
+ 		argLen += len(arg)
++		if garbleWrapper {
++			// Include a conservative allowance for Windows quoting and spaces.
++			argLen += len(arg) + 3
++		}
+ 	}
+ 
+ 	// If we're not approaching 32KB of args, just pass args normally.
+ 	// (use 30KB instead to be conservative; not sure how accounting is done)
+-	if !useResponseFile(cmd.Path, argLen) {
++	if !useResponseFile(cmd.Path, argLen) && !(garbleWrapper && argLen > sys.ExecArgLengthLimit) {
+ 		return
+ 	}
+ 
+@@ -3684,8 +3691,17 @@ func passLongArgsInResponseFiles(cmd *exec.Cmd) (cleanup func()) {
+ 	}
+ 	cleanup = func() { os.Remove(tf.Name()) }
+ 	var buf bytes.Buffer
+-	for _, arg := range cmd.Args[1:] {
+-		fmt.Fprintf(&buf, "%s\n", encodeArg(arg))
++	if garbleWrapper {
++		// Keep the wrapper flags in argv. NUL terminates each argument
++		// without requiring filenames to be valid UTF-8.
++		for _, arg := range cmd.Args[prefix:] {
++			buf.WriteString(arg)
++			buf.WriteByte(0)
++		}
++	} else {
++		for _, arg := range cmd.Args[1:] {
++			fmt.Fprintf(&buf, "%s\n", encodeArg(arg))
++		}
+ 	}
+ 	if _, err := tf.Write(buf.Bytes()); err != nil {
+ 		tf.Close()
+@@ -3696,7 +3712,11 @@ func passLongArgsInResponseFiles(cmd *exec.Cmd) (cleanup func()) {
+ 		cleanup()
+ 		log.Fatalf("error writing long arguments to response file: %v", err)
+ 	}
+-	cmd.Args = []string{cmd.Args[0], "@" + tf.Name()}
++	if garbleWrapper {
++		cmd.Args = append(slices.Clip(cmd.Args[:prefix]), "@"+tf.Name())
++	} else {
++		cmd.Args = []string{cmd.Args[0], "@" + tf.Name()}
++	}
+ 	return cleanup
+ }
+ 

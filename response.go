@@ -4,7 +4,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,16 +11,19 @@ import (
 )
 
 // The patched Go driver preserves Garble's flags and "toolexec" command,
-// replacing only the tool and its arguments with a private JSON response file.
+// replacing only the tool and its arguments with a NUL-terminated argument list.
+// Unlike JSON strings, it preserves arbitrary bytes in Unix paths.
 func readToolArgs(args []string) ([]string, error) {
 	if len(args) == 1 && strings.HasPrefix(args[0], "@") {
 		data, err := os.ReadFile(args[0][1:])
 		if err != nil {
 			return nil, fmt.Errorf("cannot read tool arguments: %w", err)
 		}
-		if err := json.Unmarshal(data, &args); err != nil {
-			return nil, fmt.Errorf("cannot decode tool arguments: %w", err)
+		list, ok := strings.CutSuffix(string(data), "\x00")
+		if !ok {
+			return nil, fmt.Errorf("unterminated tool argument list")
 		}
+		args = strings.Split(list, "\x00")
 	}
 	if len(args) == 0 || args[0] == "" {
 		return nil, fmt.Errorf("missing toolexec tool")
