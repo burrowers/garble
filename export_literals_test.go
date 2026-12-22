@@ -103,9 +103,8 @@ func TestPortableExportNamedBytes(t *testing.T) {
 type Bytes []byte
 func data() Bytes { return Bytes{platformByte, 2, 3, 4, 5, 6, 7, 8} }`
 	output := obfuscatePortableLiteralSource(t, source, 8, "package main; const platformByte byte = 8")
-	// TODO: keep the reference so the target chooses its value.
-	if strings.Contains(output, "platformByte") {
-		t.Error("unexpectedly retained platformByte")
+	if !strings.Contains(output, "platformByte") {
+		t.Error("lost target-dependent byte value")
 	}
 }
 
@@ -113,7 +112,12 @@ func TestPortableExportCompositeConstants(t *testing.T) {
 	const source = `package main
 import "unsafe"
 import "strconv"
+type Bytes []uint8
+type Block [platformLen]byte
+func generic[T ~[]byte]() T { return T{platformByte, 2, 3, 4, 5, 6, 7, 8} }
 func main() {
+	_ = Bytes{byte(unsafe.Sizeof(uintptr(0))), 2, 3, 4, 5, 6, 7, 8}
+	_ = Block{1, 2, 3, 4, 5, 6, 7, 8}
 	_ = []byte{platformByte, 2, 3, 4, 5, 6, 7, 8}
 	_ = &[]byte{byte(unsafe.Sizeof(uintptr(0))), 2, 3, 4, 5, 6, 7, 8}
 	_ = []byte{strconv.IntSize, 2, 3, 4, 5, 6, 7, 8}
@@ -128,7 +132,7 @@ func main() {
 	for _, wordSize := range []int64{4, 8} {
 		extra := platformSource(wordSize)
 		output := obfuscatePortableLiteralSource(t, source, wordSize, extra)
-		for _, text := range []string{"platformByte", "unsafe.Sizeof(uintptr(0))", "strconv.IntSize", "[unsafe.Sizeof(uintptr(0)) * 2]byte", "[platformLen]byte", "platformString"} {
+		for _, text := range []string{"Bytes{byte(unsafe.Sizeof", "Block{1, 2,", "T{platformByte,", "unsafe.Sizeof(uintptr(0))", "strconv.IntSize", "[unsafe.Sizeof(uintptr(0)) * 2]byte", "[platformLen]byte", "platformString"} {
 			if !strings.Contains(output, text) {
 				t.Errorf("word size %d: target-dependent expression %q was baked", wordSize, text)
 			}
@@ -180,6 +184,8 @@ import "runtime"
 type Bytes []byte
 type Runes []rune
 type Named string
+type Element int32
+func generic[T ~[]rune]() T { return T("generic prefix/" + runtime.GOOS) }
 const named Named = "named platform text"
 func values() {
 	_ = []byte("portable prefix/" + runtime.GOOS)
@@ -187,6 +193,7 @@ func values() {
 	_ = Bytes("portable prefix/" + runtime.GOOS)
 	_ = Runes("portable prefix/" + runtime.GOOS)
 	_ = Bytes("dependent named prefix/" + named)
+	_ = []Element("element prefix/" + runtime.GOOS)
 	_ = Runes(string(len("unevaluated conversion secret")) + runtime.GOOS)
 	_ = Bytes("ordinary byte conversion secret")
 	_ = Runes("ordinary rune conversion αβγ secret")
@@ -199,6 +206,8 @@ func values() {
 			`Bytes("portable prefix/" + runtime.GOOS)`,
 			`Runes("portable prefix/" + runtime.GOOS)`,
 			`Bytes("dependent named prefix/" + named)`,
+			`[]Element("element prefix/" + runtime.GOOS)`,
+			`T("generic prefix/" + runtime.GOOS)`,
 			`Runes(string(len("unevaluated conversion secret")) + runtime.GOOS)`,
 		} {
 			if !strings.Contains(output, expr) {

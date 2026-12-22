@@ -119,15 +119,15 @@ directives are not supported. Export does not support `-tiny`, `-debugdir` or
 experimental control-flow obfuscation.
 
 Use `-literals` before `export` to obfuscate ordinary source literals.
-Platform-dependent constant references and expressions, such as `runtime.GOOS`
-and `unsafe.Sizeof`, remain expressions instead of being baked into decoders
-for the exporting machine. Constant-dependent string-to-slice conversions stay
-as constant expressions to preserve their capacity, leaving any literal prefixes
-readable too. Embedded assets are copied unchanged, even with `-literals`;
-export does not patch the `embed` package. Unlike binary builds,
-export does not transform dependencies outside the module or the Go runtime.
-Renaming still changes private reflection names; obfuscation is not encryption
-and does not prevent determined reverse engineering.
+Platform-dependent expressions such as `runtime.GOOS` and `unsafe.Sizeof` stay
+in the source so the consumer's toolchain evaluates them. String-to-slice
+conversions that depend on these constants keep their literal prefixes readable
+to preserve slice capacity. Byte literals in named arrays and type parameters
+can also remain readable when the array bound could vary by target.
+
+Embedded assets are copied unchanged, even with `-literals`. Export leaves
+dependencies outside the module and the Go runtime untouched. Renaming changes
+private reflection names. Obfuscation cannot prevent reverse engineering.
 
 ### Word-list naming
 
