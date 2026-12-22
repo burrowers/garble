@@ -702,7 +702,9 @@ func TestTranslatedNameCheckSymbols(t *testing.T) {
 // name before consulting cmd/link's blockedLinknames allowlist. Every entry in
 // that allowlist therefore needs a symbol-map declaration, or a reference from
 // a disallowed package misses the allowlist and the push allowance lets it
-// through.
+// through. The allowlist also names the packages allowed to refer to each
+// symbol, so every allowed referrer path needs a package-path-map entry or an
+// obfuscated referrer is rejected.
 func TestBlockedLinknameTableMatchesPinnedToolchain(t *testing.T) {
 	out, err := exec.Command("go", "env", "GOROOT").Output()
 	if err != nil {
@@ -714,6 +716,7 @@ func TestBlockedLinknameTableMatchesPinnedToolchain(t *testing.T) {
 		t.Fatal(err)
 	}
 	checked := 0
+	checkedReferrers := 0
 	for _, decl := range file.Decls {
 		gen, ok := decl.(*ast.GenDecl)
 		if !ok || gen.Tok != token.VAR {
@@ -732,6 +735,24 @@ func TestBlockedLinknameTableMatchesPinnedToolchain(t *testing.T) {
 				entry, ok := elt.(*ast.KeyValueExpr)
 				if !ok {
 					t.Fatal("blockedLinknames entry is not a key-value pair")
+				}
+				refs, ok := entry.Value.(*ast.CompositeLit)
+				if !ok {
+					t.Fatal("blockedLinknames referrer list is not a composite literal")
+				}
+				for _, refElt := range refs.Elts {
+					refLiteral, ok := refElt.(*ast.BasicLit)
+					if !ok || refLiteral.Kind != token.STRING {
+						t.Fatal("blockedLinknames referrer is not a string literal")
+					}
+					referrer, err := strconv.Unquote(refLiteral.Value)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !slices.Contains(blockedLinknameReferrers, referrer) {
+						t.Errorf("blockedLinknameReferrers is missing %s", referrer)
+					}
+					checkedReferrers++
 				}
 				literal, ok := entry.Key.(*ast.BasicLit)
 				if !ok || literal.Kind != token.STRING {
@@ -755,6 +776,9 @@ func TestBlockedLinknameTableMatchesPinnedToolchain(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("no blockedLinknames entries found in pinned toolchain")
+	}
+	if checkedReferrers == 0 {
+		t.Fatal("no blockedLinknames referrers found in pinned toolchain")
 	}
 }
 

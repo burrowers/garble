@@ -95,6 +95,16 @@ var blockedLinknameSymbols = map[string][]string{
 {{- template "sliceSet" .BlockedLinknameSymbols }}
 }
 
+// blockedLinknameReferrers lists every package path the linker's
+// blockedLinknames allowlist accepts as a referrer. The patched checkLinkname
+// compares the translated referrer package path with that table, so an
+// obfuscated referrer must map back to its original path like the targets do.
+var blockedLinknameReferrers = []string{
+{{- range $path := .BlockedLinknameReferrers }}
+	"{{ $path }}", // {{ goLang }}
+{{- end }}
+}
+
 var reflectSkipPkg = map[string]bool{
 	"fmt": true,
 }
@@ -117,14 +127,15 @@ var reflectSkipPkg = map[string]bool{
 `[1:]))
 
 type tmplData struct {
-	GoVersion              string
-	RuntimePkgPaths        []string
-	ObjabiSpecialPkgPaths  []string
-	RuntimeAndLinknamed    []string
-	CompilerIntrinsics     map[string][]string
-	CompilerNamedFunctions map[string][]string
-	BuiltinSymbols         map[string][]string
-	BlockedLinknameSymbols map[string][]string
+	GoVersion                string
+	RuntimePkgPaths          []string
+	ObjabiSpecialPkgPaths    []string
+	RuntimeAndLinknamed      []string
+	CompilerIntrinsics       map[string][]string
+	CompilerNamedFunctions   map[string][]string
+	BuiltinSymbols           map[string][]string
+	BlockedLinknameSymbols   map[string][]string
+	BlockedLinknameReferrers []string
 }
 
 func toolchainRoot() string {
@@ -567,12 +578,14 @@ func varValue(file *ast.File, name string) ast.Expr {
 	return nil
 }
 
-// blockedLinknameSymbols reads cmd/link's blockedLinknames allowlist and splits
-// every package-qualified entry into its package path and declaration name.
+// blockedLinknameTable reads cmd/link's blockedLinknames allowlist. It splits
+// every package-qualified symbol into its package path and declaration name,
+// and collects the package paths the allowlist accepts as referrers.
 // Pseudo-symbols such as "go:fipsinfo" name no package declaration and stay
 // out of the symbol map.
-func blockedLinknameSymbols(goroot string) map[string][]string {
+func blockedLinknameTable(goroot string) (map[string][]string, []string) {
 	symbols := make(map[string][]string)
+	var referrers []string
 	path := filepath.Join(goroot, "src", "cmd", "link", "internal", "loader", "loader.go")
 	file := parseToolFile(path, 0)
 	value := varValue(file, "blockedLinknames")
@@ -588,6 +601,17 @@ func blockedLinknameSymbols(goroot string) map[string][]string {
 		if !ok {
 			panic("blockedLinknames entry is not a key-value pair")
 		}
+		refs, ok := entry.Value.(*ast.CompositeLit)
+		if !ok {
+			panic("blockedLinknames referrer list is not a composite literal")
+		}
+		for _, refElt := range refs.Elts {
+			referrer, ok := stringLiteral(refElt)
+			if !ok {
+				panic("blockedLinknames referrer is not a string literal")
+			}
+			referrers = append(referrers, referrer)
+		}
 		fullName, ok := stringLiteral(entry.Key)
 		if !ok {
 			panic("blockedLinknames key is not a string literal")
@@ -598,7 +622,7 @@ func blockedLinknameSymbols(goroot string) map[string][]string {
 		}
 		symbols[fullName[:dot]] = append(symbols[fullName[:dot]], fullName[dot+1:])
 	}
-	return sortSymbols(symbols)
+	return sortSymbols(symbols), sortedUnique(referrers)
 }
 
 // pkgSpecialListPaths reads one package list from cmd/internal/objabi's
@@ -681,17 +705,19 @@ func main() {
 	addSimdIntrinsics(compilerIntrinsicsByPath, goroot)
 	compilerIntrinsics := sortSymbols(compilerIntrinsicsByPath)
 	builtinSymbols := generateBuiltinSymbols(goroot)
+	blockedSymbols, blockedReferrers := blockedLinknameTable(goroot)
 
 	var buf bytes.Buffer
 	if err := tmplTables.Execute(&buf, tmplData{
-		GoVersion:              goVersion,
-		RuntimePkgPaths:        runtimePkgPaths,
-		ObjabiSpecialPkgPaths:  objabiSpecialPkgPaths,
-		RuntimeAndLinknamed:    runtimeAndLinknamed,
-		CompilerIntrinsics:     compilerIntrinsics,
-		CompilerNamedFunctions: compilerNamedFunctions(goroot),
-		BuiltinSymbols:         builtinSymbols,
-		BlockedLinknameSymbols: blockedLinknameSymbols(goroot),
+		GoVersion:                goVersion,
+		RuntimePkgPaths:          runtimePkgPaths,
+		ObjabiSpecialPkgPaths:    objabiSpecialPkgPaths,
+		RuntimeAndLinknamed:      runtimeAndLinknamed,
+		CompilerIntrinsics:       compilerIntrinsics,
+		CompilerNamedFunctions:   compilerNamedFunctions(goroot),
+		BuiltinSymbols:           builtinSymbols,
+		BlockedLinknameSymbols:   blockedSymbols,
+		BlockedLinknameReferrers: blockedReferrers,
 	}); err != nil {
 		panic(err)
 	}

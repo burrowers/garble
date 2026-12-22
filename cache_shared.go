@@ -545,14 +545,15 @@ var specialPkgPaths = [...]string{
 // runtime packages for write barriers and related checks, packages without race
 // or sanitizer instrumentation, and packages whose assembly may use ABI
 // selectors. Linker-loaded packages and additional semantic identities such as
-// embed, host layout, and runtime linkname targets are included too.
+// embed, host layout, runtime linkname targets and blocked-linkname referrers
+// are included too.
 // This is passed to the patched compiler, assembler and linker so they keep
 // applying those properties to obfuscated paths; a missing entry silently drops
 // the property, such as race instrumentation leaking into sync internals.
 // Format: "obfuscated1=original1,obfuscated2=original2,..."
 func buildRuntimePkgPathMap() string {
 	pkgPaths := slices.Concat(objabiSpecialPkgPaths, linkerLoadedPkgPaths[:], specialPkgPaths[:],
-		slices.Sorted(maps.Keys(runtimeAndLinknamed)), slices.Sorted(maps.Keys(compilerNamedFunctions)))
+		blockedLinknameReferrers, slices.Sorted(maps.Keys(runtimeAndLinknamed)), slices.Sorted(maps.Keys(compilerNamedFunctions)))
 	var mappings []string
 	seen := make(map[string]bool, len(pkgPaths))
 	for _, pkgPath := range pkgPaths {

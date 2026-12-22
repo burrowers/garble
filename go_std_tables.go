@@ -3146,6 +3146,37 @@ var blockedLinknameSymbols = map[string][]string{
 	},
 }
 
+// blockedLinknameReferrers lists every package path the linker's
+// blockedLinknames allowlist accepts as a referrer. The patched checkLinkname
+// compares the translated referrer package path with that table, so an
+// obfuscated referrer must map back to its original path like the targets do.
+var blockedLinknameReferrers = []string{
+	"crypto/fips140",                // go1.27
+	"crypto/internal/fips140",       // go1.27
+	"crypto/internal/fips140/check", // go1.27
+	"crypto/internal/sysrand",       // go1.27
+	"crypto/rand",                   // go1.27
+	"crypto/subtle",                 // go1.27
+	"internal/cpu",                  // go1.27
+	"internal/runtime/cgroup",       // go1.27
+	"internal/runtime/maps",         // go1.27
+	"internal/sync",                 // go1.27
+	"internal/synctest",             // go1.27
+	"net",                           // go1.27
+	"reflect",                       // go1.27
+	"runtime",                       // go1.27
+	"runtime/pprof",                 // go1.27
+	"runtime/secret",                // go1.27
+	"runtime/trace",                 // go1.27
+	"sync",                          // go1.27
+	"sync_test",                     // go1.27
+	"syscall",                       // go1.27
+	"testing/cryptotest",            // go1.27
+	"testing/synctest",              // go1.27
+	"time",                          // go1.27
+	"unique",                        // go1.27
+}
+
 var reflectSkipPkg = map[string]bool{
 	"fmt": true,
 }
