@@ -176,7 +176,7 @@ stdout 'gathering baseline coverage:'
 -- go.mod --
 module test/bar
 
-go 1.23
+go 1.27
 -- bar.go --
 package bar
 
@@ -257,6 +257,21 @@ func TypeName(v any) string { return reflect.TypeOf(v).Name() }
 // MapKeyName reports the key type name of a map value, the sibling position of
 // a reflected type that is not a struct field.
 func MapKeyName[K comparable, V any](m map[K]V) string { return reflect.TypeOf(m).Key().Name() }
+
+-- cryptotest_test.go --
+package bar
+
+import (
+	"testing"
+	"testing/cryptotest"
+)
+
+// cmd/link's blockedLinknames allowlist names testing/cryptotest as the
+// allowed referrer for testing.checkParallel. The referrer's package path must
+// be translated back in obfuscated test binaries, or the link fails.
+func TestCryptotestLinknames(t *testing.T) {
+	cryptotest.SetGlobalRandom(t, 1)
+}
 
 -- reflect_error_test.go --
 package bar
