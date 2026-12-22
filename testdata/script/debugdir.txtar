@@ -1,9 +1,13 @@
-exec garble -debugdir=debug1 build
+exec garble -debugdir=debug1 build -overlay=overlay.json
 exists 'debug1/source/test/main/imported/imported.go' 'debug1/source/test/main/main.go' 'debug1/source/reflect/type.go'
 exists 'debug1/source/runtime/error.go' 'debug1/source/runtime/funcdata.h' 'debug1/source/runtime/asm.s'
 [amd64] exists 'debug1/source/runtime/cpuflags_amd64.go' 'debug1/source/runtime/asm_amd64.s'
 [!amd64] ! exists 'debug1/source/runtime/cpuflags_amd64.go' 'debug1/source/runtime/asm_amd64.s'
 exists 'debug1/garbled/test/main/imported/imported.go' 'debug1/garbled/test/main/main.go' 'debug1/garbled/reflect/type.go'
+# An overlay's backing file is archived under the name the listing gives for
+# it, which is the name the per-file source rules know the file by.
+exists 'debug1/source/test/main/extra.go' 'debug1/garbled/test/main/extra.go'
+! exists 'debug1/source/test/main/ov_extra.txt' 'debug1/garbled/test/main/ov_extra.txt'
 exists 'debug1/garbled/runtime/error.go' 'debug1/garbled/runtime/funcdata.h' 'debug1/garbled/runtime/asm.s'
 [amd64] exists 'debug1/garbled/runtime/cpuflags_amd64.go' 'debug1/garbled/runtime/asm_amd64.s'
 [!amd64] ! exists 'debug1/garbled/runtime/cpuflags_amd64.go' 'debug1/garbled/runtime/asm_amd64.s'
@@ -203,4 +207,9 @@ TEXT ·TwoMarker(SB), NOSPLIT, $0-8
 -- offsets.h --
 // A local header which itself names a go_asm.h constant.
 #define OFFSET_OF_SOME_FIELD someStruct_someField
+-- overlay.json --
+{"Replace":{"extra.go":"ov_extra.txt"}}
+-- ov_extra.txt --
+package main
 
+const overlayAdded = 42
