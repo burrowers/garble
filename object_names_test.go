@@ -211,3 +211,35 @@ const private = Exported + 1
 		}
 	}
 }
+
+func TestHiddenEmbeddedScope(t *testing.T) {
+	const source = `package fields
+type Item[T any] struct{ Value T }
+func (Item[T]) Item() {}
+type Box[T any] struct{ *Item[T] }
+func read(b Box[int]) int { return b.Item.Value }
+`
+	tf := objectNamesTransformer(t, "example/fields", source)
+	sharedCache.BinaryContentID = []byte("fields")
+	fs := token.NewFileSet()
+	file, err := parser.ParseFile(fs, "fields.go", source, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tf.info = &types.Info{
+		Types: make(map[ast.Expr]types.TypeAndValue),
+		Defs:  make(map[*ast.Ident]types.Object),
+		Uses:  make(map[*ast.Ident]types.Object),
+	}
+	tf.pkg, err = new(types.Config).Check(tf.curPkg.ImportPath, fs, []*ast.File{file}, tf.info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tf.fieldToStruct = computeFieldToStruct(tf.info)
+	before := len(file.Decls)
+	tf.transformGoFile(file)
+	// TODO: the new package-level alias refers to Box's type parameter T.
+	if got := len(file.Decls) - before; got != 1 {
+		t.Fatalf("generated %d package declarations, want 1", got)
+	}
+}
