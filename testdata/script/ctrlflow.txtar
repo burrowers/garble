@@ -963,6 +963,7 @@ func main() {
 	println("promoted foreign", promotedForeign())
 }
 
+// TODO: enable maximal splitting once promoted selectors can cross blocks.
 // promotedForeign selects promoted fields and methods of foreign types whose
 // embedding path crosses an unexported embedded field. Go promotes those
 // selectors, while the selector of the embedding field itself is inaccessible
