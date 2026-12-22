@@ -421,9 +421,11 @@ func TestSplitFlagsFromFiles(t *testing.T) {
 		for _, path := range []string{"./backing.txt", backing} {
 			flags := []string{"-p", "package.go", "-trimpath", backing + "=>original" + ext + ";unused=>", "-pack"}
 			args := append(slices.Clone(flags), "normal"+ext, path)
-			gotFlags, gotPaths := splitFlagsFromFiles(args, ext)
+			gotFlags, gotPaths, listed := splitFlagsFromFiles(args, ext)
 			qt.Assert(t, qt.DeepEquals(gotFlags, flags))
 			qt.Assert(t, qt.DeepEquals(gotPaths, []string{"normal" + ext, path}))
+			qt.Assert(t, qt.Equals(listedBasename(listed, path), "original"+ext))
+			qt.Assert(t, qt.Equals(listedBasename(listed, "normal"+ext), "normal"+ext))
 		}
 	}
 }

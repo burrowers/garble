@@ -43,46 +43,16 @@ func TestParseOverlayPaths(t *testing.T) {
 }
 
 func TestCompilerListedNames(t *testing.T) {
+	// A backing file may be shared by different packages. Only the
+	// current invocation's mapping should determine the listed name.
 	dir := t.TempDir()
-	// add.go exists only in the overlay, and q lists other.go for the same
-	// backing file that p lists lib.go for.
-	pkg := &listedPackage{
-		Dir:             dir,
-		ImportPath:      "p",
-		CompiledGoFiles: []string{"lib.go", "add.go"},
-		SFiles:          []string{"asm.s"},
-	}
-	otherPkg := &listedPackage{Dir: dir, ImportPath: "q", CompiledGoFiles: []string{"other.go"}}
-	restoreOnCleanup(t, &sourceOverlay)
-	sourceOverlay = func() map[string]string { return nil }
-	if names := compilerListedNames(pkg); names != nil {
-		t.Errorf("without an overlay: got %v, want nil", names)
-	}
-	if got := listedBasename(nil, filepath.Join(dir, "lib.go")); got != "lib.go" {
-		t.Errorf("without an overlay: got %s, want lib.go", got)
-	}
-
-	sourceOverlay = func() map[string]string {
-		return map[string]string{
-			filepath.Join(dir, "lib.go"):   filepath.Join(dir, "backing.txt"),
-			filepath.Join(dir, "add.go"):   filepath.Join(dir, "added.txt"),
-			filepath.Join(dir, "asm.s"):    filepath.Join(dir, "asm.txt"),
-			filepath.Join(dir, "other.go"): filepath.Join(dir, "backing.txt"),
+	backing := filepath.Join(dir, "backing.go")
+	for _, name := range []string{"lib.go", "other.go"} {
+		args := []string{"-trimpath", backing + "=>pkg/" + name + ";", "-trimpath", dir + "=>", backing}
+		_, _, listed := splitFlagsFromFiles(args, ".go")
+		if got := listedBasename(listed, backing); got != name {
+			t.Errorf("listed name = %q, want %q", got, name)
 		}
-	}
-	names := compilerListedNames(pkg)
-	for path, want := range map[string]string{
-		filepath.Join(dir, "backing.txt"):  "lib.go",
-		filepath.Join(dir, "added.txt"):    "add.go",
-		filepath.Join(dir, "asm.txt"):      "asm.s",
-		filepath.Join(dir, "unrelated.go"): "unrelated.go",
-	} {
-		if got := listedBasename(names, path); got != want {
-			t.Errorf("listedBasename(%s): got %s, want %s", path, got, want)
-		}
-	}
-	if got := listedBasename(compilerListedNames(otherPkg), filepath.Join(dir, "backing.txt")); got != "other.go" {
-		t.Errorf("shared backing file: got %s, want other.go", got)
 	}
 }
 
@@ -103,8 +73,7 @@ func TestAsmOverlayBasename(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// TODO: hash the listed name even if the overlay is unavailable.
-	want := hashWithPackage(pkg, "backing.txt") + ".s"
+	want := hashWithPackage(pkg, "original.s") + ".s"
 	if got := filepath.Base(args[len(args)-1]); got != want {
 		t.Fatalf("assembly file name = %q, want %q", got, want)
 	}

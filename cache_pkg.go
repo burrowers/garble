@@ -214,20 +214,17 @@ func patchedBasename(name string) string {
 	return name
 }
 
-// compilerListedNames maps each compiler input to the path the package listing
-// gives for it. cmd/go hands the compiler and assembler the overlay's backing
-// file, whose basename can differ from the listed file, so every rule and
-// archive keyed by a source file name needs the listed one.
-func compilerListedNames(lpkg *listedPackage) map[string]string {
+// parseFiles takes either the files named by go list (dir is lpkg.Dir)
+// or the actual compiler inputs (dir is empty). Both must use the listed
+// names for positions so that reverse can reproduce the file markers.
+func parseFiles(lpkg *listedPackage, dir string, paths []string) (files []*ast.File, err error) {
 	overlay := sourceOverlay()
-	if len(overlay) == 0 {
-		return nil
-	}
-	// A backing file may be shared by multiple packages. Only consider
-	// replacements for this package's files.
-	listedNames := make(map[string]string)
-	for _, names := range [][]string{lpkg.CompiledGoFiles, lpkg.SFiles} {
-		for _, name := range names {
+	var listedNames map[string]string
+	if dir == "" && len(overlay) > 0 {
+		// A backing file may be shared by multiple packages. Only consider
+		// replacements for this package's files.
+		listedNames = make(map[string]string)
+		for _, name := range lpkg.CompiledGoFiles {
 			if !filepath.IsAbs(name) {
 				name = filepath.Join(lpkg.Dir, name)
 			}
@@ -235,28 +232,6 @@ func compilerListedNames(lpkg *listedPackage) map[string]string {
 				listedNames[backing] = name
 			}
 		}
-	}
-	return listedNames
-}
-
-// listedBasename is the base name the package listing gives for a compiler
-// input, which is the name garble's per-file source rules and its debug
-// archive know the file by.
-func listedBasename(listedNames map[string]string, path string) string {
-	if listed := listedNames[path]; listed != "" {
-		path = listed
-	}
-	return filepath.Base(path)
-}
-
-// parseFiles takes either the files named by go list (dir is lpkg.Dir)
-// or the actual compiler inputs (dir is empty). Both must use the listed
-// names for positions so that reverse can reproduce the file markers.
-func parseFiles(lpkg *listedPackage, dir string, paths []string) (files []*ast.File, err error) {
-	overlay := sourceOverlay()
-	var listedNames map[string]string
-	if dir == "" {
-		listedNames = compilerListedNames(lpkg)
 	}
 	for _, path := range paths {
 		if !filepath.IsAbs(path) {

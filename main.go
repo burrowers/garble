@@ -1032,30 +1032,48 @@ func rejectUnknownBuildFlags(flags []string) error {
 // For now, since those confusing flags are always followed by more flags,
 // iterating in reverse order works around them entirely. Source overlays can
 // have arbitrary backing-file names; cmd/go identifies them in -trimpath.
-func splitFlagsFromFiles(all []string, ext string) (flags, paths []string) {
-	var overlayFiles map[string]bool
-	for rewrite := range strings.SplitSeq(flagValue(all, "-trimpath"), ";") {
+// Return its per-file rewrites too. In particular, cmd/go runs the assembler
+// from the package directory, where a relative -overlay path may not resolve.
+func splitFlagsFromFiles(all []string, ext string) (flags, paths []string, listed map[string]string) {
+	// cmd/go supplies the first -trimpath, before any user tool flags.
+	var trimpath string
+	for value := range flagValues(all, "-trimpath") {
+		trimpath = value
+		break
+	}
+	for rewrite := range strings.SplitSeq(trimpath, ";") {
 		from, to, ok := strings.Cut(rewrite, "=>")
 		if ok && strings.HasSuffix(to, ext) {
-			if overlayFiles == nil {
-				overlayFiles = make(map[string]bool)
+			if listed == nil {
+				listed = make(map[string]string)
 			}
-			overlayFiles[filepath.Clean(from)] = true
+			listed[filepath.Clean(from)] = filepath.Base(to)
 		}
 	}
 	for i := len(all) - 1; i >= 0; i-- {
 		arg := all[i]
 		isFile := strings.HasSuffix(arg, ext)
-		if !isFile && len(overlayFiles) > 0 {
+		if !isFile && len(listed) > 0 {
 			abs, err := filepath.Abs(arg)
-			isFile = err == nil && overlayFiles[abs]
+			isFile = err == nil && listed[abs] != ""
 		}
 		if strings.HasPrefix(arg, "-") || !isFile {
 			cutoff := i + 1 // arg is a flag, not a path
-			return all[:cutoff:cutoff], all[cutoff:]
+			return all[:cutoff:cutoff], all[cutoff:], listed
 		}
 	}
-	return nil, all
+	return nil, all, listed
+}
+
+// listedBasename keeps the source name used by go list, even when cmd/go
+// passes a differently named overlay backing file to the tool.
+func listedBasename(listed map[string]string, path string) string {
+	if len(listed) > 0 {
+		if abs, err := filepath.Abs(path); err == nil && listed[abs] != "" {
+			return listed[abs]
+		}
+	}
+	return filepath.Base(path)
 }
 
 // flagValue retrieves the value of a flag such as "-foo", from strings in the
