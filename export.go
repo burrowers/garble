@@ -31,10 +31,9 @@ import (
 func commandExport(args []string) error {
 	flags := flag.NewFlagSet("export", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
-	tags := flags.String("tags", "", "Build tags selecting the source to export")
 	flags.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: garble [garble flags] export [-tags=tags] directory packages")
-		fmt.Fprintln(os.Stderr, "\nExport a pure-Go module, including its platform-specific source variants.")
+		fmt.Fprintln(os.Stderr, "usage: garble [garble flags] export directory packages")
+		fmt.Fprintln(os.Stderr, "\nExport a pure-Go library for all supported platforms and custom build tags.")
 	}
 	if err := flags.Parse(args); err != nil {
 		return errJustExit(2)
@@ -47,7 +46,7 @@ func commandExport(args []string) error {
 		return fmt.Errorf("export does not support -tiny, -debugdir or experimental control flow")
 	}
 	if os.Getenv("GOFLAGS") != "" {
-		return fmt.Errorf("export requires an empty GOFLAGS; use export -tags to select build tags")
+		return fmt.Errorf("export requires an empty GOFLAGS")
 	}
 	out, err := filepath.Abs(flags.Arg(0))
 	if err != nil {
@@ -69,11 +68,7 @@ func commandExport(args []string) error {
 		}
 		sharedCache = &sharedCacheType{Words: words, WordCount: count}
 	}
-	buildFlags := []string{}
-	if *tags != "" {
-		buildFlags = append(buildFlags, "-tags="+*tags)
-	}
-	module, builds, plan, err := loadExportPlan(flags.Args()[1:], buildFlags)
+	module, builds, plan, err := loadExportPlan(flags.Args()[1:])
 	if err != nil {
 		return err
 	}
@@ -116,13 +111,13 @@ func commandExport(args []string) error {
 		return err
 	}
 	for _, build := range builds {
-		cmd := exec.Command("go", append(append([]string{"build"}, buildFlags...), "./...")...)
+		target := build.targets[0]
+		cmd := exec.Command("go", append(append([]string{"build"}, target.buildFlags()...), "./...")...)
 		cmd.Dir = moduleDir
-		cmd.Env = build.targets[0].env()
+		cmd.Env = target.env()
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		if err := cmd.Run(); err != nil {
-			target := build.targets[0]
-			return fmt.Errorf("building exported source for %s/%s: %w", target.GOOS, target.GOARCH, err)
+			return fmt.Errorf("building exported source for %s: %w", target, err)
 		}
 	}
 	// Never merge with or overwrite a tree created while the export was running.

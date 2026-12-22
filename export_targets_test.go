@@ -160,7 +160,7 @@ func TestDiscoverExportBuilds(t *testing.T) {
 	t.Chdir(dir)
 	t.Setenv("GOFLAGS", "-this-must-be-cleared")
 	t.Setenv("GOWORK", filepath.Join(dir, "nonexistent.work"))
-	module, builds, err := discoverExportBuilds([]string{"./..."}, []string{"-tags=exportfeature"})
+	module, builds, err := discoverExportBuilds([]string{"./..."})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,6 +174,9 @@ func TestDiscoverExportBuilds(t *testing.T) {
 		t.Fatal(err)
 	}
 	supported := strings.Fields(string(out))
+	for _, pair := range supported {
+		supported = append(supported, pair+" -tags=exportfeature")
+	}
 	slices.Sort(supported)
 	primaryCmd := exec.Command("go", "env", "GOOS", "GOARCH")
 	primaryCmd.Env = cmd.Env
@@ -187,12 +190,12 @@ func TestDiscoverExportBuilds(t *testing.T) {
 		if !slices.IsSorted(build.paths) {
 			t.Fatalf("unsorted paths %v", build.paths)
 		}
-		if !slices.Contains(build.paths, "example.com/m/feature") {
-			t.Fatalf("build flags lost: %v", build.paths)
-		}
 		for _, target := range build.targets {
 			pair := target.GOOS + "/" + target.GOARCH
-			covered = append(covered, pair)
+			covered = append(covered, target.String())
+			if slices.Contains(build.paths, "example.com/m/feature") != (target.Tags == "exportfeature") {
+				t.Fatalf("tag-only package selection for %s: %v", target, build.paths)
+			}
 			if pair == primary && build.targets[0] != target {
 				t.Fatalf("primary %s is not representative: %v", primary, build.targets)
 			}
@@ -228,12 +231,12 @@ func TestDiscoverExportBuildsExcludedRoot(t *testing.T) {
 	write("only_windows.go", "package only\nimport _ \"missing.invalid/pkg\"\n")
 	t.Chdir(dir)
 	t.Setenv("GOPROXY", "off")
-	_, _, err := discoverExportBuilds([]string{"."}, nil)
+	_, _, err := discoverExportBuilds([]string{"."})
 	if err == nil || !strings.Contains(err.Error(), "target windows/") || !strings.Contains(err.Error(), "missing.invalid/pkg") {
 		t.Fatalf("platform-specific missing import must be fatal with target diagnostics: %v", err)
 	}
 	write("only_windows.go", "package only\n")
-	module, builds, err := discoverExportBuilds([]string{"."}, nil)
+	module, builds, err := discoverExportBuilds([]string{"."})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,5 +274,42 @@ func TestExportTargetEnv(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(cmd.Env, "\n"), "EXPORT_TARGET_SENTINEL=kept") {
 		t.Fatal("lost inherited environment")
+	}
+}
+
+func TestExportTags(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, expr string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("//go:build "+expr+"\n\npackage p\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	module := &packages.Module{Dir: dir, Path: "example.com/m"}
+	root := &packages.Package{Module: module, IgnoredFiles: []string{
+		write("root.go", "alpha && !cgo && go1.27 && !race && (linux || unix)"),
+		write("ignored_test.go", "testonly"),
+		write("tool.go", "ignore || goexperiment.foo || amd64.v3 || gccgo || asan || msan"),
+	}}
+	dep := &packages.Package{Module: module, GoFiles: []string{write("dep.go", "!beta")}}
+	tags, err := newExportTags([]string{"linux/amd64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for target := range tags.targets {
+		got = append(got, target.Tags)
+		// The first tag exposes a dependency with its own build constraint.
+		if target.Tags == "alpha" {
+			root.Imports = map[string]*packages.Package{"example.com/m/dep": dep}
+		}
+		if err := tags.discover([]*packages.Package{root}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := []string{"", "alpha", "beta", "alpha,beta"}; !slices.Equal(got, want) {
+		t.Fatalf("tag combinations = %q, want %q", got, want)
 	}
 }

@@ -20,8 +20,8 @@ type exportLoadedBuild struct {
 	packages []*packages.Package
 }
 
-func loadExportPlan(patterns, buildFlags []string) (*packages.Module, []exportLoadedBuild, *sourceExporter, error) {
-	module, builds, err := discoverExportBuilds(patterns, buildFlags)
+func loadExportPlan(patterns []string) (*packages.Module, []exportLoadedBuild, *sourceExporter, error) {
+	module, builds, err := discoverExportBuilds(patterns)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -32,7 +32,7 @@ func loadExportPlan(patterns, buildFlags []string) (*packages.Module, []exportLo
 		config := &packages.Config{
 			Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles | packages.NeedModule |
 				packages.NeedTypes | packages.NeedTypesInfo | packages.NeedSyntax | packages.NeedImports | packages.NeedEmbedFiles,
-			BuildFlags: buildFlags,
+			BuildFlags: build.targets[0].buildFlags(),
 			Env:        build.targets[0].env(),
 			ParseFile: func(fset *token.FileSet, filename string, src []byte) (*ast.File, error) {
 				return parser.ParseFile(fset, filename, src, parser.ParseComments)
@@ -44,7 +44,7 @@ func loadExportPlan(patterns, buildFlags []string) (*packages.Module, []exportLo
 		}
 		if err != nil {
 			target := build.targets[0]
-			return nil, nil, nil, fmt.Errorf("export %s/%s: %w", target.GOOS, target.GOARCH, err)
+			return nil, nil, nil, fmt.Errorf("export %s: %w", target, err)
 		}
 		slices.SortFunc(pkgs, func(a, b *packages.Package) int { return strings.Compare(a.PkgPath, b.PkgPath) })
 		for _, pkg := range pkgs {

@@ -57,11 +57,11 @@ stderr 'garble \[garble flags\] reverse \[build flags\] \[-test\] package \[file
 ! stdout .
 
 ! exec garble export -h
-stderr 'garble \[garble flags\] export \[-tags=tags\] directory packages'
+stderr 'garble \[garble flags\] export directory packages'
 ! stdout .
 
 ! exec garble help export
-stderr 'garble \[garble flags\] export \[-tags=tags\] directory packages'
+stderr 'garble \[garble flags\] export directory packages'
 ! stdout .
 
 ! exec garble -badflag

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"go/build/constraint"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -115,6 +116,18 @@ func writeExportBuilds(stage string, module *packages.Module, builds []exportLoa
 			return err
 		}
 	}
+	platforms := make(map[exportTarget]bool)
+	tags := make(map[string]bool)
+	for target := range allTargets {
+		if target.Tags != "" {
+			for tag := range strings.SplitSeq(target.Tags, ",") {
+				tags[tag] = true
+			}
+		}
+		target.Tags = ""
+		platforms[target] = true
+	}
+	tagNames := slices.Sorted(maps.Keys(tags))
 	names := make([]string, 0, len(files))
 	splitPackages := make(map[string]bool)
 	for name, variants := range files {
@@ -134,12 +147,15 @@ func writeExportBuilds(stage string, module *packages.Module, builds []exportLoa
 		for i, variant := range variants {
 			expr := constraints[name]
 			if len(variant.targets) != len(allTargets) || splitPackages[dir] {
-				targetExpr := exportTargetsConstraint(variant.targets)
-				if expr == nil {
-					expr = targetExpr
-				} else {
-					expr = &constraint.AndExpr{X: expr, Y: targetExpr}
+				// Renumbering removes filename suffixes such as _windows.go.
+				// In that case keep the platform guard even when every
+				// successful build selected the same platform.
+				allPlatforms := len(platforms)
+				if splitPackages[dir] {
+					allPlatforms = 0
 				}
+				targetExpr := exportVariantConstraint(variant.targets, tagNames, allPlatforms)
+				expr = exportCombinedConstraint(expr, targetExpr)
 			}
 			outputName := name
 			if splitPackages[dir] {
@@ -254,6 +270,65 @@ func exportFileConstraint(source []byte) (constraint.Expr, error) {
 		}
 	}
 	return legacy, nil
+}
+
+func exportCombinedConstraint(original, variant constraint.Expr) constraint.Expr {
+	if variant == nil {
+		return original
+	}
+	if original == nil || exportHasConjunct(variant, original.String()) {
+		return variant
+	}
+	return &constraint.AndExpr{X: original, Y: variant}
+}
+
+// A tagged import may add a condition to a dependency's existing constraint.
+// Avoid emitting "inner && (inner && outer)" for a file guarded by inner.
+func exportHasConjunct(expr constraint.Expr, want string) bool {
+	if expr.String() == want {
+		return true
+	}
+	and, ok := expr.(*constraint.AndExpr)
+	return ok && (exportHasConjunct(and.X, want) || exportHasConjunct(and.Y, want))
+}
+
+// Two builds for the same platform may rewrite a shared file differently.
+// Factor out tags that select identical variants to keep constraints small.
+func exportVariantConstraint(targets map[exportTarget]bool, tags []string, platforms int) constraint.Expr {
+	if len(tags) == 0 {
+		if len(targets) == platforms {
+			return nil // No additional platform restriction.
+		}
+		return exportTargetsConstraint(targets)
+	}
+	with, without := make(map[exportTarget]bool), make(map[exportTarget]bool)
+	for target := range targets {
+		active := strings.Split(target.Tags, ",")
+		if i := slices.Index(active, tags[0]); i >= 0 {
+			target.Tags = strings.Join(slices.Delete(active, i, i+1), ",")
+			with[target] = true
+		} else {
+			without[target] = true
+		}
+	}
+	if maps.Equal(with, without) {
+		return exportVariantConstraint(with, tags[1:], platforms)
+	}
+	branch := func(test constraint.Expr, group map[exportTarget]bool) constraint.Expr {
+		if rest := exportVariantConstraint(group, tags[1:], platforms); rest != nil {
+			return &constraint.AndExpr{X: test, Y: rest}
+		}
+		return test
+	}
+	tag := &constraint.TagExpr{Tag: tags[0]}
+	if len(without) == 0 {
+		return branch(tag, with)
+	}
+	no := branch(&constraint.NotExpr{X: tag}, without)
+	if len(with) == 0 {
+		return no
+	}
+	return &constraint.OrExpr{X: branch(tag, with), Y: no}
 }
 
 func exportTargetsConstraint(targets map[exportTarget]bool) constraint.Expr {
