@@ -42,6 +42,50 @@ func TestParseOverlayPaths(t *testing.T) {
 	}
 }
 
+func TestCompilerListedNames(t *testing.T) {
+	dir := t.TempDir()
+	// add.go exists only in the overlay, and q lists other.go for the same
+	// backing file that p lists lib.go for.
+	pkg := &listedPackage{
+		Dir:             dir,
+		ImportPath:      "p",
+		CompiledGoFiles: []string{"lib.go", "add.go"},
+		SFiles:          []string{"asm.s"},
+	}
+	otherPkg := &listedPackage{Dir: dir, ImportPath: "q", CompiledGoFiles: []string{"other.go"}}
+	restoreOnCleanup(t, &sourceOverlay)
+	sourceOverlay = func() map[string]string { return nil }
+	if names := compilerListedNames(pkg); names != nil {
+		t.Errorf("without an overlay: got %v, want nil", names)
+	}
+	if got := listedBasename(nil, filepath.Join(dir, "lib.go")); got != "lib.go" {
+		t.Errorf("without an overlay: got %s, want lib.go", got)
+	}
+
+	sourceOverlay = func() map[string]string {
+		return map[string]string{
+			filepath.Join(dir, "lib.go"):   filepath.Join(dir, "backing.txt"),
+			filepath.Join(dir, "add.go"):   filepath.Join(dir, "added.txt"),
+			filepath.Join(dir, "asm.s"):    filepath.Join(dir, "asm.txt"),
+			filepath.Join(dir, "other.go"): filepath.Join(dir, "backing.txt"),
+		}
+	}
+	names := compilerListedNames(pkg)
+	for path, want := range map[string]string{
+		filepath.Join(dir, "backing.txt"):  "lib.go",
+		filepath.Join(dir, "added.txt"):    "add.go",
+		filepath.Join(dir, "asm.txt"):      "asm.s",
+		filepath.Join(dir, "unrelated.go"): "unrelated.go",
+	} {
+		if got := listedBasename(names, path); got != want {
+			t.Errorf("listedBasename(%s): got %s, want %s", path, got, want)
+		}
+	}
+	if got := listedBasename(compilerListedNames(otherPkg), filepath.Join(dir, "backing.txt")); got != "other.go" {
+		t.Errorf("shared backing file: got %s, want other.go", got)
+	}
+}
+
 // restoreOnCleanup restores *ptr when the test finishes.
 func restoreOnCleanup[T any](tb testing.TB, ptr *T) {
 	old := *ptr

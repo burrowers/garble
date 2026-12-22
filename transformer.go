@@ -363,6 +363,7 @@ var transformMethods = map[string]func(*transformer, []string) ([]string, error)
 
 func (tf *transformer) transformAsm(args []string) ([]string, error) {
 	flags, paths := splitFlagsFromFiles(args, ".s")
+	listed := compilerListedNames(tf.curPkg)
 
 	// When assembling, the import path can make its way into the output object file.
 	flags = flagSetValue(flags, "-p", tf.curPkg.obfuscatedImportPath())
@@ -436,7 +437,7 @@ func (tf *transformer) transformAsm(args []string) ([]string, error) {
 			}
 		}
 		for _, path := range paths {
-			basename := filepath.Base(path)
+			basename := listedBasename(listed, path)
 			name := hashWithPackage(tf.curPkg, basename) + ".s"
 			newPath := filepath.Join(pkgDir, name)
 			if len(nameMap) > 0 {
@@ -462,7 +463,7 @@ func (tf *transformer) transformAsm(args []string) ([]string, error) {
 		debugArtifacts: debugArtifacts,
 	}
 	for _, path := range paths {
-		basename := filepath.Base(path)
+		basename := listedBasename(listed, path)
 		src, err := os.ReadFile(path)
 		if err != nil {
 			return nil, err
@@ -1519,13 +1520,14 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 		return nil, err
 	}
 	debugArtifacts := newDebugArtifacts()
+	listed := compilerListedNames(tf.curPkg)
 	if debugArtifacts != nil {
 		for _, path := range paths {
 			content, err := os.ReadFile(path)
 			if err != nil {
 				return nil, err
 			}
-			if err := debugArtifacts.recordSource(tf.curPkg, filepath.Base(path), content); err != nil {
+			if err := debugArtifacts.recordSource(tf.curPkg, listedBasename(listed, path), content); err != nil {
 				return nil, err
 			}
 		}
@@ -1564,7 +1566,7 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 	if flagLiterals && tf.curPkg.baseImportPath() == "embed" {
 		var patched bool
 		for i, file := range files {
-			if patchedBasename(filepath.Base(paths[i])) == "embed.go" {
+			if patchedBasename(listedBasename(listed, paths[i])) == "embed.go" {
 				if err := patchEmbedPackage(file); err != nil {
 					return nil, err
 				}
@@ -1654,7 +1656,7 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 	runtimeStrippedByFile := make(map[string]map[string]bool)
 
 	for i, file := range files {
-		basename := filepath.Base(paths[i])
+		basename := listedBasename(listed, paths[i])
 		// The per-file patches below match the package's own file names, but a
 		// covered build compiles '<base>.cover.go' copies, so the rules have to
 		// see the name of the file cmd/cover rewrote.
