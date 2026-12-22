@@ -873,6 +873,23 @@ func (fc *funcConverter) indexOperand(indexed, index ssa.Value) (ast.Expr, error
 	return fc.convertAssignable(index)
 }
 
+// derefTypeParamPointer dereferences a pointer operand whose element type is a
+// type parameter before indexing or slicing it. Go allows p[i] and p[:] on a
+// concrete pointer-to-array type as shorthand for (*p)[i] and (*p)[:], but not
+// when the element type is a type parameter, even one with an array core type.
+// go/ssa represents an addressable array value of type parameter A as an
+// allocation of type *A, so the generated source has to spell the dereference.
+func derefTypeParamPointer(expr ast.Expr, typ types.Type) ast.Expr {
+	ptr, ok := typ.Underlying().(*types.Pointer)
+	if !ok {
+		return expr
+	}
+	if _, ok := types.Unalias(ptr.Elem()).(*types.TypeParam); !ok {
+		return expr
+	}
+	return &ast.ParenExpr{X: &ast.StarExpr{X: expr}}
+}
+
 // sliceOperand renders a slice bound, quoting a constant bound that the type
 // checker rejects.
 func (fc *funcConverter) sliceOperand(instr *ssa.Slice, bound ssa.Value) (ast.Expr, error) {
@@ -1225,6 +1242,7 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 			if err != nil {
 				return err
 			}
+			xExpr = derefTypeParamPointer(xExpr, (*args[0]).Type())
 			indexExpr, err := fc.indexOperand(*args[0], *args[1])
 			if err != nil {
 				return err
@@ -1429,6 +1447,7 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 			if err != nil {
 				return err
 			}
+			valExpr = derefTypeParamPointer(valExpr, instr.X.Type())
 			sliceExpr := &ast.SliceExpr{X: valExpr}
 			if instr.Low != nil {
 				sliceExpr.Low, err = fc.sliceOperand(instr, instr.Low)
