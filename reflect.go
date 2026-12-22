@@ -199,35 +199,13 @@ func (ri *reflectInspector) recordReflection(ssaPkg *ssa.Package) {
 // instruction list, and [ssa.Instruction.Parent] would dereference that nil
 // block.
 func scanPackageInstrs(ssaPkg *ssa.Package, visit func(*ssa.Function, ssa.Instruction)) {
-	var scan func(fn *ssa.Function)
-	scan = func(fn *ssa.Function) {
-		for _, anon := range fn.AnonFuncs {
-			scan(anon)
-		}
+	reflectAnalysisSteps(ssaPkg, func(fn *ssa.Function) {
 		for _, block := range fn.Blocks {
 			for _, inst := range block.Instrs {
 				visit(fn, inst)
 			}
 		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(ssaPkg.Members)) {
-		switch memb := ssaPkg.Members[name].(type) {
-		case *ssa.Function:
-			scan(memb)
-		case *ssa.Type:
-			for _, typ := range []types.Type{memb.Type(), types.NewPointer(memb.Type())} {
-				for method := range ssaPkg.Prog.MethodSets.MethodSet(typ).Methods() {
-					fn := ssaPkg.Prog.MethodValue(method)
-					if fn == nil {
-						fn = ssaPkg.Prog.FuncValue(method.Obj().(*types.Func))
-					}
-					if fn != nil {
-						scan(fn)
-					}
-				}
-			}
-		}
-	}
+	}, func(*types.Func) {})
 }
 
 // indexGlobalStores records the values written into package-level variables.
