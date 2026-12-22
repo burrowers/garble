@@ -3,7 +3,10 @@ exec ./main$exe
 cmp stdout main.stdout
 
 cd obfuscate
-exec garble -literals build -o app$exe
+# The compiler reads the overlay's backing file, so the embed package patch
+# has to match the file name the listing gives for it.
+exec go run ./genov
+exec garble -literals build -overlay=overlay.json -o app$exe
 exec ./app$exe
 cmp stdout want.stdout
 ! binsubstr app$exe 'GARBLE_EMBED_STRING_SECRET_194' 'GARBLE_EMBED_BYTES_SECRET_194' 'GARBLE_FS_SECRET_194' 'GARBLE_RAW_PATTERN_SECRET_194'
@@ -219,6 +222,41 @@ func main() {
 	fmt.Printf("dup: %s|%s|%s|%s|%s|%s", dupPattern, dupGlob, dupQuoted, dupLines, dupElem, dupFS)
 	fmt.Printf("ignored: %q %q\n", tabSeparated, nbspSeparated)
 	fmt.Printf("raw: %s", rawPattern)
+}
+-- obfuscate/genov/main.go --
+// Command genov copies the standard library's embed source to a differently
+// named backing file and writes an -overlay file replacing the listed source
+// with it.
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+)
+
+func main() {
+	src := filepath.Join(os.Getenv("GOROOT"), "src", "embed", "embed.go")
+	data, err := os.ReadFile(src)
+	if err != nil {
+		panic(err)
+	}
+	backing, err := filepath.Abs("embed_copy.txt")
+	if err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile(backing, data, 0o666); err != nil {
+		panic(err)
+	}
+	overlay, err := json.Marshal(struct{ Replace map[string]string }{
+		map[string]string{src: backing},
+	})
+	if err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile("overlay.json", overlay, 0o666); err != nil {
+		panic(err)
+	}
 }
 -- obfuscate/string.txt --
 GARBLE_EMBED_STRING_SECRET_194
