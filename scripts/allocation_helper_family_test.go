@@ -34,5 +34,5 @@ func TestAllocationHelperMissingDeclarationFailsClosed(t *testing.T) {
 			t.Errorf("missing generated helper must fail closed, got panic %v", recovered)
 		}
 	}()
-	runtimeSourceContracts(versionedString{String: root, GoVersionLang: "go1.27"})
+	runtimeSourceContracts(root)
 }
