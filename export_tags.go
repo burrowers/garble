@@ -6,6 +6,7 @@ package main
 import (
 	"fmt"
 	"go/build"
+	"go/build/constraint"
 	"go/version"
 	"maps"
 	"os"
@@ -58,14 +59,13 @@ func exportPatternRoots(patterns []string, goMod string, env []string) ([]*packa
 }
 
 // exportTags grows as tagged imports reveal more packages in the module.
-// Append new tags as higher bits so we also visit combinations with earlier
-// tags, without keeping a queue of every possible subset.
 type exportTags struct {
-	platforms []exportTarget
-	reserved  map[string]bool
-	arches    map[string]bool
-	seen      map[string]bool
-	names     []string
+	platforms        []exportTarget
+	reserved         map[string]bool
+	arches           map[string]bool
+	seen             map[string]bool
+	custom, external map[string]bool
+	guards           map[string]constraint.Expr
 }
 
 func newExportTags(pairs []string) (*exportTags, error) {
@@ -73,7 +73,11 @@ func newExportTags(pairs []string) (*exportTags, error) {
 		"ignore": true, "unix": true, "cgo": true, "gc": true, "gccgo": true,
 		"race": true, "msan": true, "asan": true, "boringcrypto": true,
 	}
-	tags := &exportTags{reserved: reserved, arches: make(map[string]bool), seen: make(map[string]bool)}
+	tags := &exportTags{
+		reserved: reserved, arches: make(map[string]bool), seen: make(map[string]bool),
+		custom: make(map[string]bool), external: make(map[string]bool),
+		guards: make(map[string]constraint.Expr),
+	}
 	for _, pair := range pairs {
 		goos, goarch, ok := strings.Cut(pair, "/")
 		if !ok || goos == "" || goarch == "" || strings.Contains(goarch, "/") {
@@ -93,81 +97,204 @@ func (tags *exportTags) discover(roots []*packages.Package) error {
 			modules[root.Module.Dir] = true
 		}
 	}
-	found := make(map[string]bool)
+
 	var scanErr error
 	packages.Visit(roots, func(pkg *packages.Package) bool {
-		if scanErr != nil || pkg.Module == nil || !modules[pkg.Module.Dir] {
+		if scanErr != nil {
 			return false
 		}
-		for _, name := range slices.Concat(pkg.GoFiles, pkg.IgnoredFiles) {
-			if tags.seen[name] || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+		local := pkg.Module != nil && modules[pkg.Module.Dir]
+		for _, name := range slices.Concat(pkg.GoFiles, pkg.IgnoredFiles, pkg.OtherFiles) {
+			if tags.seen[name] || strings.HasSuffix(name, "_test.go") || strings.HasSuffix(name, ".syso") {
 				continue
 			}
 			tags.seen[name] = true
-			if err := tags.scan(name, found); err != nil {
+			if err := tags.scan(name, local && strings.HasSuffix(name, ".go")); err != nil {
 				scanErr = fmt.Errorf("export: %s: %w", name, err)
 				return false
 			}
 		}
 		return true
 	}, nil)
-	for _, tag := range slices.Sorted(maps.Keys(found)) {
-		if !slices.Contains(tags.names, tag) {
-			tags.names = append(tags.names, tag)
+	// Another module can distinguish tags that are interchangeable here.
+	// Keep those tags independent without introducing dependency-only tags.
+	for tag := range tags.custom {
+		if tags.external[tag] {
+			tags.guards[tag] = &constraint.TagExpr{Tag: tag}
 		}
 	}
 	return scanErr
 }
 
-func (tags *exportTags) scan(name string, found map[string]bool) error {
+func (tags *exportTags) scan(name string, local bool) error {
 	data, err := os.ReadFile(name)
 	if err != nil {
 		return err
 	}
 	expr, err := exportFileConstraint(data)
+	if !local && err != nil {
+		return nil // Leave diagnostics for excluded dependencies to the Go command.
+	}
 	if err != nil || expr == nil {
 		return err
 	}
-	// Eval visits every tag, even on the short-circuited side of && and ||.
-	expr.Eval(func(tag string) bool {
-		base, _, _ := strings.Cut(tag, ".")
-		if !tags.reserved[tag] && !tags.arches[base] && !version.IsValid(tag) && base != "goexperiment" {
-			found[tag] = true
-		}
-		return false
-	})
+	if !local {
+		expr.Eval(func(tag string) bool {
+			tags.external[tag] = true
+			return false
+		})
+	} else if tags.customExpr(expr) {
+		tags.addGuard(expr)
+	}
 	return nil
 }
 
+// Extract maximal custom-only subexpressions, leaving platform and
+// toolchain decisions to go list. For linux && (a || b), keep a || b.
+func (tags *exportTags) customExpr(expr constraint.Expr) bool {
+	var left, right constraint.Expr
+	switch x := expr.(type) {
+	case *constraint.TagExpr:
+		base, _, _ := strings.Cut(x.Tag, ".")
+		if tags.reserved[x.Tag] || tags.arches[base] || version.IsValid(x.Tag) || base == "goexperiment" {
+			return false
+		}
+		tags.custom[x.Tag] = true
+		return true
+	case *constraint.NotExpr:
+		return tags.customExpr(x.X)
+	case *constraint.AndExpr:
+		left, right = x.X, x.Y
+	case *constraint.OrExpr:
+		left, right = x.X, x.Y
+	}
+	l, r := tags.customExpr(left), tags.customExpr(right)
+	if l && r {
+		return true
+	}
+	if l {
+		tags.addGuard(left)
+	}
+	if r {
+		tags.addGuard(right)
+	}
+	return false
+}
+
+func (tags *exportTags) addGuard(expr constraint.Expr) {
+	if neg, ok := expr.(*constraint.NotExpr); ok {
+		expr = neg.X
+	}
+	tags.guards[expr.String()] = expr
+}
+
+// exportTagDecision returns a constraint's value, or a tag still needed to
+// decide it. A known false operand settles an AND, a known true settles an OR.
+func exportTagDecision(expr constraint.Expr, values map[string]bool) (bool, string) {
+	switch x := expr.(type) {
+	case *constraint.TagExpr:
+		if v, ok := values[x.Tag]; ok {
+			return v, ""
+		}
+		return false, x.Tag
+	case *constraint.NotExpr:
+		v, next := exportTagDecision(x.X, values)
+		return !v, next
+	case *constraint.AndExpr:
+		return exportBinaryDecision(x.X, x.Y, false, values)
+	case *constraint.OrExpr:
+		return exportBinaryDecision(x.X, x.Y, true, values)
+	default:
+		panic("unknown build constraint")
+	}
+}
+
+func exportBinaryDecision(x, y constraint.Expr, decisive bool, values map[string]bool) (bool, string) {
+	left, next := exportTagDecision(x, values)
+	if next == "" && left == decisive {
+		return left, ""
+	}
+	right, other := exportTagDecision(y, values)
+	if next == "" || (other == "" && right == decisive) {
+		return right, other
+	}
+	return false, next
+}
+
+// Build expressions cannot contain commas, so the existing comma-separated
+// target key can also represent a set of satisfied expressions.
+func exportGuardKey(flags string, guards map[string]constraint.Expr) string {
+	active := strings.Split(flags, ",")
+	var keys []string
+	for key, expr := range guards {
+		if expr.Eval(func(tag string) bool { return slices.Contains(active, tag) }) {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	return strings.Join(keys, ",")
+}
+
+// Visit one representative for each distinct set of satisfied constraints.
+// For example, a || b || c needs only the default build and one tagged build.
 func (tags *exportTags) targets(yield func(exportTarget) bool) {
-	var enabled []bool
+	loaded := make(map[string]bool)
 	for {
-		var active []string
-		for i, on := range enabled {
-			if on {
-				active = append(active, tags.names[i])
+		keys := slices.Sorted(maps.Keys(tags.guards))
+		seen := make(map[string]bool)
+		for flags := range loaded {
+			seen[exportGuardKey(flags, tags.guards)] = true
+		}
+		values := make(map[string]bool)
+		stopped := false
+		var walk func() bool
+		walk = func() bool {
+			var satisfied []string
+			for _, key := range keys {
+				v, next := exportTagDecision(tags.guards[key], values)
+				if next != "" {
+					values[next] = false
+					if !walk() {
+						return false
+					}
+					values[next] = true
+					if !walk() {
+						return false
+					}
+					delete(values, next)
+					return true
+				}
+				if v {
+					satisfied = append(satisfied, key)
+				}
 			}
-		}
-		flags := strings.Join(active, ",")
-		for _, target := range tags.platforms {
-			target.Tags = flags
-			if !yield(target) {
-				return
+			key := strings.Join(satisfied, ",")
+			if seen[key] {
+				return true
 			}
+			seen[key] = true
+			var active []string
+			for name, on := range values {
+				if on {
+					active = append(active, name)
+				}
+			}
+			slices.Sort(active)
+			flags := strings.Join(active, ",")
+			loaded[flags] = true
+			for _, target := range tags.platforms {
+				target.Tags = flags
+				if !yield(target) {
+					stopped = true
+					return false
+				}
+			}
+			return len(keys) == len(tags.guards)
 		}
-		// Loading any of these targets may have extended tags.names.
-		i := 0
-		for i < len(enabled) && enabled[i] {
-			enabled[i] = false
-			i++
-		}
-		if i == len(tags.names) {
+		// Tagged imports can add new constraints. Refine the partition
+		// and reuse any representatives that were already loaded.
+		if walk() || stopped {
 			return
-		}
-		if i == len(enabled) {
-			enabled = append(enabled, true)
-		} else {
-			enabled[i] = true
 		}
 	}
 }

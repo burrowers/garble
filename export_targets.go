@@ -6,6 +6,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"go/build/constraint"
 	"go/types"
 	"os"
 	"os/exec"
@@ -35,6 +36,7 @@ func (t exportTarget) String() string {
 type exportBuild struct {
 	targets []exportTarget
 	paths   []string
+	guards  map[string]constraint.Expr
 }
 
 // discoverExportBuilds lists metadata, not export data: cross-target discovery
@@ -136,7 +138,7 @@ func discoverExportBuilds(patterns []string) (*packages.Module, []exportBuild, e
 		if !ok {
 			index = len(builds)
 			groups[signature] = index
-			builds = append(builds, exportBuild{paths: paths})
+			builds = append(builds, exportBuild{paths: paths, guards: tags.guards})
 		}
 		build := &builds[index]
 		if target.GOOS == primary.GOOS && target.GOARCH == primary.GOARCH {

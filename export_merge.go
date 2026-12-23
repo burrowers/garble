@@ -28,7 +28,12 @@ func writeExportBuilds(stage string, module *packages.Module, builds []exportLoa
 	constraints := make(map[string]constraint.Expr)
 	assets := make(map[string][]byte)
 	for _, build := range builds {
-		for _, target := range build.targets {
+		// A representative such as -tags=a can stand for a || b. Use
+		// the whole condition when guarding the emitted variants.
+		targets := slices.Clone(build.targets)
+		for i, target := range targets {
+			target.Tags = exportGuardKey(target.Tags, build.guards)
+			targets[i] = target
 			allTargets[target] = true
 		}
 		group, err := os.MkdirTemp(stage, ".variants-")
@@ -90,7 +95,7 @@ func writeExportBuilds(stage string, module *packages.Module, builds []exportLoa
 			variants := files[rel]
 			for i := range variants {
 				if bytes.Equal(variants[i].data, data) {
-					for _, target := range build.targets {
+					for _, target := range targets {
 						variants[i].targets[target] = true
 					}
 					files[rel] = variants
@@ -98,7 +103,7 @@ func writeExportBuilds(stage string, module *packages.Module, builds []exportLoa
 				}
 			}
 			variant := exportFileVariant{data: data, targets: make(map[exportTarget]bool)}
-			for _, target := range build.targets {
+			for _, target := range targets {
 				variant.targets[target] = true
 			}
 			files[rel] = append(variants, variant)
@@ -127,7 +132,10 @@ func writeExportBuilds(stage string, module *packages.Module, builds []exportLoa
 		target.Tags = ""
 		platforms[target] = true
 	}
-	tagNames := slices.Sorted(maps.Keys(tags))
+	var guards []constraint.Expr
+	for _, key := range slices.Sorted(maps.Keys(tags)) {
+		guards = append(guards, builds[0].guards[key])
+	}
 	names := make([]string, 0, len(files))
 	splitPackages := make(map[string]bool)
 	for name, variants := range files {
@@ -154,7 +162,7 @@ func writeExportBuilds(stage string, module *packages.Module, builds []exportLoa
 				if splitPackages[dir] {
 					allPlatforms = 0
 				}
-				targetExpr := exportVariantConstraint(variant.targets, tagNames, allPlatforms)
+				targetExpr := exportVariantConstraint(variant.targets, guards, allPlatforms)
 				expr = exportCombinedConstraint(expr, targetExpr)
 			}
 			outputName := name
@@ -294,7 +302,7 @@ func exportHasConjunct(expr constraint.Expr, want string) bool {
 
 // Two builds for the same platform may rewrite a shared file differently.
 // Factor out tags that select identical variants to keep constraints small.
-func exportVariantConstraint(targets map[exportTarget]bool, tags []string, platforms int) constraint.Expr {
+func exportVariantConstraint(targets map[exportTarget]bool, tags []constraint.Expr, platforms int) constraint.Expr {
 	if len(tags) == 0 {
 		if len(targets) == platforms {
 			return nil // No additional platform restriction.
@@ -304,7 +312,7 @@ func exportVariantConstraint(targets map[exportTarget]bool, tags []string, platf
 	with, without := make(map[exportTarget]bool), make(map[exportTarget]bool)
 	for target := range targets {
 		active := strings.Split(target.Tags, ",")
-		if i := slices.Index(active, tags[0]); i >= 0 {
+		if i := slices.Index(active, tags[0].String()); i >= 0 {
 			target.Tags = strings.Join(slices.Delete(active, i, i+1), ",")
 			with[target] = true
 		} else {
@@ -320,7 +328,7 @@ func exportVariantConstraint(targets map[exportTarget]bool, tags []string, platf
 		}
 		return test
 	}
-	tag := &constraint.TagExpr{Tag: tags[0]}
+	tag := tags[0]
 	if len(without) == 0 {
 		return branch(tag, with)
 	}

@@ -94,10 +94,11 @@ before `export` to obfuscate literals. Embedded assets, platform-dependent
 expressions and some literals needed for correct slice and array sizes stay
 readable. Code that relies on private names through reflection may break.
 
-Garble checks every combination of custom tags in the selected packages and
-their same-module dependencies. Each additional tag doubles the combinations
-to check. Garble groups equivalent builds and runs `go build` before publishing
-the output. If validation fails, the destination stays untouched.
+Garble groups tag combinations that select the same files. For example,
+`//go:build fast || debug` needs only two builds per platform if nothing else
+distinguishes the tags. Independent tags can still produce many combinations.
+Garble validates the exported module with `go build` before publishing it.
+If validation fails, the destination stays untouched.
 
 Export uses `CGO_ENABLED=0` and fixed architecture feature levels. It skips
 files marked `//go:build ignore`. Assembly, cgo, local module replacements,
