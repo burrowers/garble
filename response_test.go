@@ -22,9 +22,7 @@ func TestToolResponseFile(t *testing.T) {
 	}
 	file := filepath.Join(t.TempDir(), "arguments with spaces.rsp")
 	data := []byte(goTool + "\x00version\x00")
-	if err := os.WriteFile(file, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestFile(t, file, data, 0o600)
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -40,17 +38,13 @@ func TestReadToolArgs(t *testing.T) {
 	want := []string{"compile", "", `C:\directory with spaces\`, "quotes'\"$`", "line\nbreak", "日本語", "@literal", "non-utf8-\xff"}
 	data := []byte(strings.Join(want, "\x00") + "\x00")
 	file := filepath.Join(t.TempDir(), "args.rsp")
-	if err := os.WriteFile(file, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestFile(t, file, data, 0o600)
 	got, err := readToolArgs([]string{"@" + file})
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("arguments: %q, %v; want %q", got, err, want)
 	}
 	for _, invalid := range []string{"", "\x00", "\x00arg\x00", "compile\x00truncated"} {
-		if err := os.WriteFile(file, []byte(invalid), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeTestFile(t, file, []byte(invalid), 0o600)
 		if _, err := readToolArgs([]string{"@" + file}); err == nil {
 			t.Errorf("accepted invalid tool arguments %s", invalid)
 		}
@@ -112,20 +106,14 @@ func TestLongToolArguments(t *testing.T) {
 		t.Skip("builds a package with many source files")
 	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/manyfiles\n\ngo 1.27\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestFileIn(t, dir, "go.mod", "module example.com/manyfiles\n\ngo 1.27\n")
 	// Source arguments alone exceed Windows' command-line limit before Garble
 	// expands them into the shared temporary directory.
 	for i := range 400 {
 		name := filepath.Join(dir, strings.Repeat("source", 15)+strconv.Itoa(i)+".go")
-		if err := os.WriteFile(name, []byte("package main\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeTestFile(t, name, []byte("package main\n"), 0o600)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main() { println(\"many files work\") }\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestFileIn(t, dir, "main.go", "package main\nfunc main() { println(\"many files work\") }\n")
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

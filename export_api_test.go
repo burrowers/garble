@@ -79,19 +79,9 @@ const Limit = 1 << 100
 func TestExportAPIStaged(t *testing.T) {
 	const path = "example.com/lib"
 	dir := t.TempDir()
-	write := func(name, src string) {
-		t.Helper()
-		f := filepath.Join(dir, name)
-		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(f, []byte(src), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("go.mod", "module "+path+"\ngo 1.27\n")
-	write("internal/data/data.go", "package data; type Item struct { Field int }")
-	write("lib.go", "package lib; import \"example.com/lib/internal/data\"; var Entry data.Item")
+	writeTestFileIn(t, dir, "go.mod", "module "+path+"\ngo 1.27\n")
+	writeTestFileIn(t, dir, "internal/data/data.go", "package data; type Item struct { Field int }")
+	writeTestFileIn(t, dir, "lib.go", "package lib; import \"example.com/lib/internal/data\"; var Entry data.Item")
 	target := exportTarget{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Tags: "special"}
 	pkgs, err := packages.Load(&packages.Config{Dir: dir, Env: target.env(), Mode: packages.LoadSyntax}, "./...")
 	if err != nil {
@@ -111,17 +101,17 @@ func TestExportAPIStaged(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "internal/data/data.go")); err != nil {
 		t.Fatal(err)
 	}
-	write("internal/renamed/data.go", "package data; type "+item+" struct { Field int }")
-	write("lib.go", "package lib; import \"example.com/lib/internal/renamed\"; var Entry data."+item)
+	writeTestFileIn(t, dir, "internal/renamed/data.go", "package data; type "+item+" struct { Field int }")
+	writeTestFileIn(t, dir, "lib.go", "package lib; import \"example.com/lib/internal/renamed\"; var Entry data."+item)
 	if err := plan.checkAPI(dir, build); err != nil {
 		t.Fatal(err)
 	}
-	write("internal/renamed/data.go", "package data; type "+item+" struct { Field bool }")
+	writeTestFileIn(t, dir, "internal/renamed/data.go", "package data; type "+item+" struct { Field bool }")
 	if err := plan.checkAPI(dir, build); err == nil || !strings.Contains(err.Error(), path+".Entry") {
 		t.Fatalf("expected changed Entry, got %v", err)
 	}
-	write("internal/renamed/data.go", "package data; type "+item+" struct { Field int }")
-	write("special.go", "//go:build special\n\npackage lib; const Extra = true")
+	writeTestFileIn(t, dir, "internal/renamed/data.go", "package data; type "+item+" struct { Field int }")
+	writeTestFileIn(t, dir, "special.go", "//go:build special\n\npackage lib; const Extra = true")
 	if err := plan.checkAPI(dir, build); err == nil || !strings.Contains(err.Error(), path+".Extra") {
 		t.Fatalf("expected unexpected Extra, got %v", err)
 	}

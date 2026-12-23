@@ -92,3 +92,14 @@ func writeTestFile(t *testing.T, path string, data []byte, perm os.FileMode) {
 		t.Fatal(err)
 	}
 }
+
+// writeTestFileIn writes data to name under dir, creating parent directories.
+func writeTestFileIn(t *testing.T, dir, name, data string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, path, []byte(data), 0o644)
+	return path
+}

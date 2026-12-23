@@ -66,9 +66,7 @@ func TestExportLicenseCollision(t *testing.T) {
 		filepath.Join(from, "LICENSE"): "license document",
 		filepath.Join(to, "LICENSE"):   "existing asset",
 	} {
-		if err := os.WriteFile(name, []byte(content), 0o666); err != nil {
-			t.Fatal(err)
-		}
+		writeTestFile(t, name, []byte(content), 0o666)
 	}
 	if err := exportLicenses(from, to); err == nil || !strings.Contains(err.Error(), "license destination collision") {
 		t.Fatalf("expected license destination collision, got %v", err)
@@ -98,13 +96,7 @@ func TestExportReproducible(t *testing.T) {
 			"os_windows.go":           "package m\nconst Windows = true\n",
 			"v3.go":                   "//go:build amd64.v3\n\npackage m\nconst Advanced = true\n",
 		} {
-			path := filepath.Join(src, name)
-			if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(path, []byte(data), 0644); err != nil {
-				t.Fatal(err)
-			}
+			writeTestFileIn(t, src, name, data)
 		}
 		cmd := exec.Command(exe, "-seed=AAAAAAAAAAA", "-literals", "export", out, "./...")
 		cmd.Dir = src
