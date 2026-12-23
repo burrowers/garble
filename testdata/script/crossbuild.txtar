@@ -19,6 +19,9 @@ exec garble build -gcflags=math/bits=-d=ssa/intrinsics/debug=1
 # The compiler must recognize the Go identity and substitute Bswap32.
 stderr 'intrinsic substitution for [A-Za-z0-9_]+ with v[0-9]+ = Bswap32'
 
+# Keep one foreign build and the intrinsics check on 386 and race jobs.
+[short] stop
+
 # Also test building for MacOS if we're not already on it.
 # We already cover Windows and Linux above, and MacOS is the other major OS.
 # The way it is implemented in the standard library, in particular with syscalls,

@@ -39,24 +39,37 @@ jobs:
         os: [namespace-profile-linux, namespace-profile-macos, namespace-profile-windows]
     runs-on: ${{ matrix.os }}
     steps:
-    - uses: namespacelabs/nscloud-checkout-action@v9
-    - uses: actions/setup-go@v7
+    - &checkout
+      uses: namespacelabs/nscloud-checkout-action@v9
+      with:
+        fetch-depth: 2
+    # Keep every required check visible even on documentation-only PRs.
+    - &changes
+      id: changes
+      if: github.event_name == 'pull_request'
+      shell: bash
+      run: bash scripts/ci-docs.sh
+    - if: steps.changes.outputs.docs != 'true'
+      uses: actions/setup-go@v7
       with:
         go-version: ${{ matrix.go-version }}
         cache: false
-    - uses: namespacelabs/nscloud-cache-action@v1
+    - if: steps.changes.outputs.docs != 'true'
+      uses: namespacelabs/nscloud-cache-action@v1
       with:
         cache: |
           go
           ${{ matrix.os == 'namespace-profile-linux' && 'apt' || '' }}
     # The RISC-V deferreturn regression runs only when qemu-riscv64 is available.
     # Install it on the full Linux test job so the runtime assertion cannot be skipped.
-    - if: matrix.os == 'namespace-profile-linux'
+    - if: matrix.os == 'namespace-profile-linux' && steps.changes.outputs.docs != 'true'
       run: |
         sudo apt-get update
         sudo apt-get install -y qemu-user
         command -v qemu-riscv64
-    - run: go test -timeout=15m ./...
+    - if: steps.changes.outputs.docs != 'true'
+      shell: bash
+      run: bash scripts/ci-test.sh -timeout=15m
     - uses: actions/upload-artifact@v4
       if: failure()
       with:
@@ -74,13 +87,13 @@ jobs:
 
     # Static checks from this point forward. Only run on one Go version and on
     # linux, since it's the fastest platform, and the tools behave the same.
-    - if: matrix.os == 'namespace-profile-linux' && matrix.go-version == '1.27.x'
+    - if: matrix.os == 'namespace-profile-linux' && matrix.go-version == '1.27.x' && steps.changes.outputs.docs != 'true'
       run: ./scripts/crlf-test.sh
-    - if: matrix.os == 'namespace-profile-linux' && matrix.go-version == '1.27.x'
+    - if: matrix.os == 'namespace-profile-linux' && matrix.go-version == '1.27.x' && steps.changes.outputs.docs != 'true'
       run: diff <(echo -n) <(gofmt -d .)
-    - if: matrix.os == 'namespace-profile-linux' && matrix.go-version == '1.27.x'
+    - if: matrix.os == 'namespace-profile-linux' && matrix.go-version == '1.27.x' && steps.changes.outputs.docs != 'true'
       run: go vet ./...
-    - if: matrix.os == 'namespace-profile-linux' && matrix.go-version == '1.27.x'
+    - if: matrix.os == 'namespace-profile-linux' && matrix.go-version == '1.27.x' && steps.changes.outputs.docs != 'true'
       uses: dominikh/staticcheck-action@v1
       with:
         version: "2026.2.2"
@@ -95,15 +108,20 @@ jobs:
     env:
       GOARCH: 386
     steps:
-    - uses: namespacelabs/nscloud-checkout-action@v9
-    - uses: actions/setup-go@v7
+    - *checkout
+    - *changes
+    - if: steps.changes.outputs.docs != 'true'
+      uses: actions/setup-go@v7
       with:
         go-version: 1.27.x
         cache: false
-    - uses: namespacelabs/nscloud-cache-action@v1
+    - if: steps.changes.outputs.docs != 'true'
+      uses: namespacelabs/nscloud-cache-action@v1
       with:
         cache: go
-    - run: go test -short ./...
+    - if: steps.changes.outputs.docs != 'true'
+      shell: bash
+      run: bash scripts/ci-test.sh -short
 
   # Only run the short tests with -race, because otherwise the overhead is too much.
   # We only test on Linux, as races are unlikely to be OS-specific.
@@ -113,26 +131,39 @@ jobs:
     env:
       GOAMD64: v3
     steps:
-    - uses: namespacelabs/nscloud-checkout-action@v9
-    - uses: actions/setup-go@v7
+    - *checkout
+    - *changes
+    - if: steps.changes.outputs.docs != 'true'
+      uses: actions/setup-go@v7
       with:
         go-version: 1.27.x
         cache: false
-    - uses: namespacelabs/nscloud-cache-action@v1
+    - if: steps.changes.outputs.docs != 'true'
+      uses: namespacelabs/nscloud-cache-action@v1
       with:
         cache: go
-    - run: go test -short -race ./...
+    - if: steps.changes.outputs.docs != 'true'
+      shell: bash
+      run: bash scripts/ci-test.sh -short -race
 
   test-third-party:
     runs-on: namespace-profile-linux
     steps:
-    - uses: namespacelabs/nscloud-checkout-action@v9
-    - uses: actions/setup-go@v7
+    - *checkout
+    - *changes
+    - if: steps.changes.outputs.docs != 'true'
+      uses: actions/setup-go@v7
       with:
         go-version: 1.27.x
         cache: false
-    - uses: namespacelabs/nscloud-cache-action@v1
+    - if: steps.changes.outputs.docs != 'true'
+      uses: namespacelabs/nscloud-cache-action@v1
       with:
         cache: go
-    - run: go install
-    - run: ./scripts/check-third-party.sh
+    - if: steps.changes.outputs.docs != 'true'
+      run: go install
+    - if: steps.changes.outputs.docs != 'true'
+      run: ./scripts/check-third-party.sh
+      env:
+        THIRD_PARTY_JOBS: 2
+        GOMAXPROCS: 8

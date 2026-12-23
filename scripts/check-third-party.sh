@@ -50,9 +50,9 @@ BASE_GOFLAGS="$(go env GOFLAGS)"
 CACHED_MODFILES="${SCRIPT_DIR}/cached_modfiles"
 mkdir -p "${CACHED_MODFILES}"
 
-for ((i = 0; i < ${#modules[@]}; i += 2)); do
-	module="${modules[i]}"
-	version="${modules[i + 1]}"
+check_module() (
+	local module=$1 version=$2
+	exit_code=0
 
 	# Initialize an empty module, so we can run "go build",
 	# and add the module at the version that we want.
@@ -80,6 +80,26 @@ for ((i = 0; i < ${#modules[@]}; i += 2)); do
 
 	# Also with more options.
 	show garble -tiny build "${module}/..."
-done
+	exit "$exit_code"
+)
 
-exit ${exit_code}
+# Only CI opts into parallel builds. Keep each module's GOFLAGS and
+# failures isolated, and wait for every build even after a failure.
+jobs=${THIRD_PARTY_JOBS:-1}
+if ! [[ $jobs =~ ^[1-9][0-9]*$ ]]; then
+	echo "invalid THIRD_PARTY_JOBS: $jobs" >&2
+	exit 1
+fi
+pids=()
+for ((i = 0; i < ${#modules[@]}; i += 2)); do
+	check_module "${modules[i]}" "${modules[i + 1]}" &
+	pids+=("$!")
+	if (( ${#pids[@]} == jobs )); then
+		wait "${pids[0]}" || exit_code=1
+		pids=("${pids[@]:1}")
+	fi
+done
+for pid in "${pids[@]}"; do
+	wait "$pid" || exit_code=1
+done
+exit "$exit_code"
