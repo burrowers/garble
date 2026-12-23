@@ -4,6 +4,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"go/ast"
@@ -99,6 +100,12 @@ func TestScript(t *testing.T) {
 	hostCacheDir, err := os.UserCacheDir()
 	qt.Assert(t, qt.IsNil(err))
 
+	// All scripts use the same host Go environment.
+	out, err := exec.Command("go", "env", "-json", "GOMODCACHE", "CGO_ENABLED").Output()
+	qt.Assert(t, qt.IsNil(err))
+	var host struct{ GOMODCACHE, CGO_ENABLED string }
+	qt.Assert(t, qt.IsNil(json.Unmarshal(out, &host)))
+
 	p := testscript.Params{
 		Dir: filepath.Join("testdata", "script"),
 		Setup: func(env *testscript.Env) error {
@@ -106,11 +113,7 @@ func TestScript(t *testing.T) {
 			env.Setenv("GOPROXY", proxyURL)
 
 			// gotoolchain.txtar is one test which wants to reuse GOMODCACHE.
-			out, err := exec.Command("go", "env", "GOMODCACHE").Output()
-			if err != nil {
-				return err
-			}
-			env.Setenv("HOST_GOMODCACHE", strings.TrimSpace(string(out)))
+			env.Setenv("HOST_GOMODCACHE", host.GOMODCACHE)
 
 			// We use our own GOPROXY above, so avoid using sum.golang.org,
 			// as we would fail to update any go.sum file in the testscripts.
@@ -150,16 +153,11 @@ func TestScript(t *testing.T) {
 				_, err := exec.LookPath("qemu-riscv64")
 				return err == nil, nil
 			case "cgo":
-				out, err := exec.Command("go", "env", "CGO_ENABLED").Output()
-				if err != nil {
-					return false, err
-				}
-				result := strings.TrimSpace(string(out))
-				switch result {
+				switch host.CGO_ENABLED {
 				case "0", "1":
-					return result == "1", nil
+					return host.CGO_ENABLED == "1", nil
 				default:
-					return false, fmt.Errorf("unknown CGO_ENABLED: %q", result)
+					return false, fmt.Errorf("unknown CGO_ENABLED: %q", host.CGO_ENABLED)
 				}
 			}
 			return false, fmt.Errorf("unknown condition")
