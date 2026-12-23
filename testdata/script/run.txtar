@@ -1,13 +1,15 @@
 stdin input.txt
 exec garble run garble_main.go
 stdout '^stdin="hello"$'
-! stdout '^garble_main\.go 9$'
+! stdout 'garble_main\.go'
 stdout '\.go \d'
 
 # Program arguments belong to the executable, not the package listing.
 exec garble run garble_main.go hello
 stdout 'args=\["hello"\]'
 exec garble run . hello
+! stdout 'garble_main\.go'
+stdout '\.go \d'
 stdout 'args=\["hello"\]'
 exec garble run garble_main.go -value
 stdout 'args=\["-value"\]'
@@ -15,11 +17,6 @@ exec garble run garble_main.go extra.go hello
 stdout 'args=\["hello"\]'
 
 [short] stop # no need to verify this with -short
-
-# also with a package
-exec garble run .
-! stdout '^garble_main\.go 9$'
-stdout '\.go \d'
 
 go run garble_main.go
 stdout 'garble_main\.go 10$'

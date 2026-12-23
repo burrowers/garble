@@ -12,6 +12,8 @@ cmp stderr main.stderr
 # information unnecessarily, which is made worse by how we use part of said
 # buildid to obfuscate the main package.
 [!windows] [exec:readelf] ! stdout 'buildid'
+# The patched linker and runtime share a nonstandard pclntab header.
+! stock-pclntab main$exe
 go tool buildid main$exe
 ! stdout .
 
@@ -26,6 +28,8 @@ stdout 'unknown'
 ! binsubstr main$exe ${WORK} 'garble_main.go' 'globalVar' 'globalFunc' 'garble' $gofullversion
 
 # Both the main package and an imported package are obfuscated by default.
+# Explicit * and an empty GOGARBLE both enable all packages.
+env GOGARBLE=*
 exec garble build -o=app_binary$exe --trimpath -- ./importer
 ! binsubstr app_binary$exe 'test/mainfoo/dep' 'test/mainfoo/importer' 'dep.Message'
 exec ./app_binary$exe
@@ -36,20 +40,13 @@ stderr 'unique sentinel from main package for obfuscation'
 # dep/dep.go names a symbol in main: that directive only exists in what the
 # build compiles, so the scan which pins main's names has to read the
 # replacement rather than the file on disk.
+env GOGARBLE=
 exec garble build -overlay overlay.json -o=overlay_binary$exe ./importer
 exec ./overlay_binary$exe
 stderr 'overlaid sentinel from main package for obfuscation'
 stderr 'unique sentinel from imported package for obfuscation and an overlay linkname'
 ! binsubstr overlay_binary$exe 'dep.Message'
 
-# Explicit * and an empty value behave like an unset GOGARBLE.
-env GOGARBLE=*
-exec garble build -o=app_binary$exe ./importer
-env GOGARBLE=
-exec garble build -o=app_binary$exe ./importer
-exec ./app_binary$exe
-stderr 'unique sentinel from imported package for obfuscation'
-stderr 'unique sentinel from main package for obfuscation'
 # Partial selections fail with an explanation of the new behavior.
 env GOGARBLE=test/mainfoo/dep
 ! exec garble build -o=app_binary$exe ./importer
@@ -131,6 +128,7 @@ bincmp main$exe main_old$exe
 # Check that the program works as expected without garble. No need to verify
 # this when we run with -short.
 go build -o=main$exe garble_main.go
+stock-pclntab main$exe
 exec ./main
 cmp stderr main.stderr
 

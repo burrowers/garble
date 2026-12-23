@@ -4,6 +4,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -148,6 +149,9 @@ func TestScript(t *testing.T) {
 		},
 		// TODO: this condition should probably be supported by gotooltest
 		Condition: func(cond string) (bool, error) {
+			if target, ok := strings.CutPrefix(cond, "host:"); ok {
+				return target == runtime.GOOS+"/"+runtime.GOARCH, nil
+			}
 			switch cond {
 			case "qemu-riscv64":
 				_, err := exec.LookPath("qemu-riscv64")
@@ -165,6 +169,7 @@ func TestScript(t *testing.T) {
 		Cmds: map[string]func(ts *testscript.TestScript, neg bool, args []string){
 			"sleep":             sleep,
 			"cache-build":       cacheBuild,
+			"stock-pclntab":     stockPCLNTab,
 			"binsubstr":         binsubstr,
 			"bincmp":            bincmp,
 			"generate-literals": generateLiterals,
@@ -210,6 +215,30 @@ func sleep(ts *testscript.TestScript, neg bool, args []string) {
 		ts.Fatalf("%v", err)
 	}
 	time.Sleep(d)
+}
+
+// Look for the stock Go 1.20+ pcHeader without linking to runtime internals.
+// Include the padding, instruction quantum and pointer size to avoid matching
+// unrelated occurrences of the magic number.
+func stockPCLNTab(ts *testscript.TestScript, neg bool, args []string) {
+	if len(args) != 1 {
+		ts.Fatalf("usage: stock-pclntab file")
+	}
+	data := ts.ReadFile(args[0])
+	var header [8]byte
+	binary.NativeEndian.PutUint32(header[:], 0xfffffff1)
+	header[7] = strconv.IntSize / 8
+	found := false
+	for _, quantum := range []byte{1, 2, 4} {
+		header[6] = quantum
+		if strings.Contains(data, string(header[:])) {
+			found = true
+			break
+		}
+	}
+	if found == neg {
+		ts.Fatalf("stock pclntab header in %s: found %t", args[0], found)
+	}
 }
 
 func binsubstr(ts *testscript.TestScript, neg bool, args []string) {
