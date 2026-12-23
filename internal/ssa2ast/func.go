@@ -82,6 +82,13 @@ type funcConverter struct {
 	// later selector on one of them is written on the enclosing value.
 	hiddenFields         map[ssa.Value]ssa.Value
 	promotedAcrossBlocks map[ssa.Value]bool
+	// structParamAllocs maps an allocation of a struct-core type parameter
+	// to the struct type that stands for it in the generated source. Go
+	// rejects field selectors on a type parameter and on a pointer to one, so
+	// the allocation is written as the core struct instead and converted back
+	// to the type parameter at its loads and whole-value stores.
+	structParamAllocs map[*ssa.Alloc]*types.Struct
+	nextTemp          int
 }
 
 func Convert(ssaFunc *ssa.Function, cfg *ConverterConfig) (*ast.FuncDecl, error) {
@@ -100,6 +107,7 @@ func newFuncConverter(cfg *ConverterConfig) *funcConverter {
 		valueNameMap:         make(map[ssa.Value]string),
 		hiddenFields:         make(map[ssa.Value]ssa.Value),
 		promotedAcrossBlocks: make(map[ssa.Value]bool),
+		structParamAllocs:    make(map[*ssa.Alloc]*types.Struct),
 		ssaValueRemap:        cfg.SsaValueRemap,
 		markerInstrCallback:  cfg.MarkerInstrCallback,
 	}
@@ -287,10 +295,193 @@ func getField(tp types.Type, index int) (*types.Var, error) {
 	if named, ok := tp.(*types.Named); ok {
 		tp = named.Underlying()
 	}
+	if param, ok := tp.(*types.TypeParam); ok {
+		if core := structCoreType(param); core != nil {
+			tp = core
+		}
+	}
 	if stp, ok := tp.(*types.Struct); ok {
 		return stp.Field(index), nil
 	}
 	return nil, fmt.Errorf("field %d not found in %v", index, tp)
+}
+
+// structCoreType returns the struct type shared by every type in tp's type
+// set, or nil when the types have no single struct core. It walks embedded
+// interfaces like coreSliceType in internal/literals, because a shared
+// constraint can have exponentially many paths from the root.
+func structCoreType(tp *types.TypeParam) *types.Struct {
+	iface, ok := tp.Constraint().Underlying().(*types.Interface)
+	if !ok {
+		return nil
+	}
+	var core *types.Struct
+	consider := func(term types.Type) bool {
+		st, ok := term.Underlying().(*types.Struct)
+		if !ok || core != nil && !types.Identical(core, st) {
+			return false
+		}
+		core = st
+		return true
+	}
+	seen := make(map[*types.Interface]bool)
+	var walk func(*types.Interface) bool
+	walk = func(iface *types.Interface) bool {
+		if seen[iface] {
+			return true
+		}
+		seen[iface] = true
+		for i := 0; i < iface.NumEmbeddeds(); i++ {
+			switch embedded := iface.EmbeddedType(i).(type) {
+			case *types.Union:
+				for j := 0; j < embedded.Len(); j++ {
+					if !consider(embedded.Term(j).Type()) {
+						return false
+					}
+				}
+			default:
+				if embeddedIface, ok := embedded.Underlying().(*types.Interface); ok {
+					if !walk(embeddedIface) {
+						return false
+					}
+					continue
+				}
+				if !consider(embedded) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	if !walk(iface) {
+		return nil
+	}
+	return core
+}
+
+// structParamPointer reports whether typ is a pointer to a type parameter with
+// a struct core, returning the type parameter.
+func structParamPointer(typ types.Type) (*types.TypeParam, bool) {
+	ptr, ok := typ.Underlying().(*types.Pointer)
+	if !ok {
+		return nil, false
+	}
+	param, ok := types.Unalias(ptr.Elem()).(*types.TypeParam)
+	if !ok || structCoreType(param) == nil {
+		return nil, false
+	}
+	return param, true
+}
+
+func (fc *funcConverter) structParamAlloc(val ssa.Value) *types.Struct {
+	alloc, ok := val.(*ssa.Alloc)
+	if !ok {
+		return nil
+	}
+	return fc.structParamAllocs[alloc]
+}
+
+func (fc *funcConverter) isStructParamAlloc(val ssa.Value) bool {
+	return fc.structParamAlloc(val) != nil
+}
+
+// materializeStructParamPtr returns a *T pointer with the represented value.
+// A composite literal returned by address has no other observer of its
+// allocation, so copying the core struct into a fresh T preserves behavior.
+func (fc *funcConverter) materializeStructParamPtr(alloc *ssa.Alloc) (ast.Expr, []ast.Stmt, error) {
+	baseExpr, err := fc.convertSsaValue(alloc)
+	if err != nil {
+		return nil, nil, err
+	}
+	elemType := alloc.Type().Underlying().(*types.Pointer).Elem()
+	elemExpr, err := fc.tc.Convert(elemType)
+	if err != nil {
+		return nil, nil, err
+	}
+	castExpr, err := fc.castCallExpr(elemType, &ast.StarExpr{X: baseExpr})
+	if err != nil {
+		return nil, nil, err
+	}
+	name := fmt.Sprintf("%sptr%d", fc.namePrefix, fc.nextTemp)
+	fc.nextTemp++
+	stmts := []ast.Stmt{
+		&ast.AssignStmt{
+			Lhs: []ast.Expr{ast.NewIdent(name)},
+			Tok: token.DEFINE,
+			Rhs: []ast.Expr{ah.CallExprByName("new", elemExpr)},
+		},
+		ah.AssignStmt(&ast.StarExpr{X: ast.NewIdent(name)}, castExpr),
+	}
+	return ast.NewIdent(name), stmts, nil
+}
+
+func (fc *funcConverter) structParamAllocUses(alloc *ssa.Alloc) bool {
+	refs := alloc.Referrers()
+	if refs == nil {
+		return true
+	}
+	for _, ref := range *refs {
+		switch ref := ref.(type) {
+		case *ssa.DebugRef:
+		case *ssa.FieldAddr:
+			if ref.X != alloc {
+				return false
+			}
+		case *ssa.Field:
+			if ref.X != alloc {
+				return false
+			}
+		case *ssa.UnOp:
+			if ref.Op != token.MUL || ref.X != alloc {
+				return false
+			}
+		case *ssa.Return:
+		case *ssa.Store:
+			if ref.Addr != alloc {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func (fc *funcConverter) structParamCoreWritable(core *types.Struct) bool {
+	for i := range core.NumFields() {
+		field := core.Field(i)
+		if !field.Exported() && field.Pkg() != nil && field.Pkg() != fc.pkg {
+			return false
+		}
+	}
+	return fc.tc.writesExact(core)
+}
+
+// indexStructParamAllocs runs before emitting any block. An allocation of a
+// struct-core type parameter is represented as its core struct, which works
+// only while the allocation's uses are field accesses, loads, whole-value
+// stores and a returned pointer.
+func (fc *funcConverter) indexStructParamAllocs(fn *ssa.Function) {
+	for _, block := range fn.Blocks {
+		for _, instr := range block.Instrs {
+			alloc, ok := instr.(*ssa.Alloc)
+			if !ok {
+				continue
+			}
+			if _, namedResult := fc.namedResultAllocs[alloc]; namedResult {
+				continue
+			}
+			param, ok := structParamPointer(alloc.Type())
+			if !ok {
+				continue
+			}
+			core := structCoreType(param)
+			if !fc.structParamCoreWritable(core) || !fc.structParamAllocUses(alloc) {
+				continue
+			}
+			fc.structParamAllocs[alloc] = core
+		}
+	}
 }
 
 // indexPromotedFields runs before emitting any block. Splitting can put
@@ -328,6 +519,9 @@ func (fc *funcConverter) indexPromotedFields(fn *ssa.Function) {
 }
 
 func (fc *funcConverter) indexEmbeddedField(v, x ssa.Value, index int) {
+	if _, ok := structParamPointer(x.Type()); ok && fc.structParamAlloc(x) == nil {
+		return
+	}
 	field, err := getField(x.Type(), index)
 	if err != nil || !field.Embedded() || field.Exported() || field.Pkg() == fc.pkg {
 		return
@@ -1218,6 +1412,10 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 		switch instr := instr.(type) {
 		case *ssa.Alloc:
 			varType := instr.Type().Underlying().(*types.Pointer).Elem()
+			_, structParam := fc.structParamAllocs[instr]
+			if structParam {
+				varType = fc.structParamAllocs[instr]
+			}
 			// The allocation's element type is the type of the variable that
 			// stands for it, so it has to be written as itself. Convert would
 			// otherwise substitute the emulated interface of an unexported
@@ -1234,6 +1432,8 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 			if resultName, ok := fc.namedResultAllocs[instr]; ok {
 				// Deferred calls must update the named result before it reaches the caller.
 				stmt = defineVar(instr, &ast.UnaryExpr{Op: token.AND, X: ast.NewIdent(resultName)})
+			} else if structParam {
+				stmt = defineTypedVar(instr, types.NewPointer(varType), ah.CallExprByName("new", varExpr))
 			} else {
 				stmt = defineVar(instr, ah.CallExprByName("new", varExpr))
 			}
@@ -1277,6 +1477,9 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 			name := fc.tupleVarName(instr.Tuple, instr.Index)
 			stmt = defineVar(instr, ast.NewIdent(name))
 		case *ssa.Field:
+			if param, ok := structParamPointer(instr.X.Type()); ok && fc.structParamAlloc(instr.X) == nil {
+				return fmt.Errorf("field %d not found in %v", instr.Field, param)
+			}
 			field, err := getField(instr.X.Type(), instr.Field)
 			if err != nil {
 				return err
@@ -1287,6 +1490,9 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 			}
 			stmt = defineVar(instr, ah.SelectExpr(xExpr, ast.NewIdent(field.Name())))
 		case *ssa.FieldAddr:
+			if param, ok := structParamPointer(instr.X.Type()); ok && fc.structParamAlloc(instr.X) == nil {
+				return fmt.Errorf("field %d not found in %v", instr.Field, param)
+			}
 			field, err := getField(instr.X.Type(), instr.Field)
 			if err != nil {
 				return err
@@ -1576,6 +1782,13 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 			if err != nil {
 				return err
 			}
+			if core := fc.structParamAlloc(instr.Addr); core != nil {
+				castExpr, err := fc.castCallExpr(core, valExpr)
+				if err != nil {
+					return err
+				}
+				valExpr = castExpr
+			}
 			stmt = ah.AssignStmt(&ast.StarExpr{X: addrExpr}, valExpr)
 		case *ssa.TypeAssert:
 			valExpr, err := fc.convertSsaValue(instr.X)
@@ -1609,7 +1822,15 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 					X:  valExpr,
 				})
 			} else if instr.Op == token.MUL {
-				stmt = defineVar(instr, &ast.StarExpr{X: valExpr})
+				var expr ast.Expr = &ast.StarExpr{X: valExpr}
+				if fc.isStructParamAlloc(instr.X) {
+					castExpr, err := fc.castCallExpr(instr.Type(), expr)
+					if err != nil {
+						return err
+					}
+					expr = castExpr
+				}
+				stmt = defineVar(instr, expr)
 			} else {
 				stmt = defineVar(instr, &ast.UnaryExpr{Op: instr.Op, X: valExpr})
 			}
@@ -1688,6 +1909,15 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 	case *ssa.Return:
 		exitStmt := &ast.ReturnStmt{Return: exit.Pos()}
 		for _, result := range exit.Results {
+			if fc.structParamAlloc(result) != nil {
+				resultExpr, stmts, err := fc.materializeStructParamPtr(result.(*ssa.Alloc))
+				if err != nil {
+					return err
+				}
+				astBlock.Body = append(astBlock.Body, stmts...)
+				exitStmt.Results = append(exitStmt.Results, resultExpr)
+				continue
+			}
 			resultExpr, err := fc.convertSsaValue(result)
 			if err != nil {
 				return err
@@ -1803,6 +2033,7 @@ func (fc *funcConverter) convertToStmts(ssaFunc *ssa.Function) ([]ast.Stmt, erro
 			fc.namedResultAllocs[resultAlloc] = name
 		}
 	}
+	fc.indexStructParamAllocs(ssaFunc)
 	fc.indexPromotedFields(ssaFunc)
 	stmts, err := fc.convertAnonFuncs(ssaFunc.AnonFuncs)
 	if err != nil {
