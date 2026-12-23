@@ -6,11 +6,28 @@ package patcher
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestLinkerCacheUsesHostSuffix(t *testing.T) {
+	target, suffix := "windows", ""
+	if runtime.GOOS == "windows" {
+		target, suffix = "linux", ".exe"
+	}
+	t.Setenv("GOOS", target)
+	name := versionedToolName("link", "go1.27.0", "patch-a")
+	path, err := cachePathForTool(t.TempDir(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(path) != name+suffix {
+		t.Fatalf("unexpected host linker path %q for GOOS=%s", path, target)
+	}
+}
 
 func TestVersionedToolName(t *testing.T) {
 	t.Parallel()

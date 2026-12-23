@@ -20,19 +20,19 @@ exec gofmt $WORK/out/example.com/platforms/validation.go
 cd $WORK
 rm source
 cd consumer
+env CGO_ENABLED=0
 exec go run .
 
-# Compile the same source tree for another OS and a 32-bit architecture.
-env CGO_ENABLED=0
+# The native run already compiled one of these targets on matching hosts.
 env GOOS=windows
 env GOARCH=amd64
-exec go build -o $WORK/windows.exe .
+[!host:windows/amd64] exec go build -o $WORK/windows.exe .
 env GOOS=linux
 env GOARCH=386
-exec go build -o $WORK/linux386 .
+[!host:linux/386] exec go build -o $WORK/linux386 .
 env GOOS=darwin
 env GOARCH=arm64
-exec go build -o $WORK/darwin .
+[!host:darwin/arm64] exec go build -o $WORK/darwin .
 
 -- source/go.mod --
 module example.com/platforms
