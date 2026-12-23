@@ -57,19 +57,24 @@ type VarUses struct {
 	// interface, which the underlying type would change the dynamic type of.
 	MethodSet bool
 	// Concrete reports a use that needs the value's own or underlying type:
-	// len, cap, indexing, slicing, ranging, append, copy, field access, or
-	// passing the value where the underlying type is wanted.
+	// len, cap, indexing, slicing, ranging, append, copy, field access,
+	// comparisons, or passing the value where the underlying type is wanted.
 	Concrete bool
-	// Structural reports the subset of Concrete that cannot work on the
-	// emulated interface at all, because it reads the value's structure rather
-	// than only its methods. A group that needs both the structure and the
-	// method set has no writable declaration: the underlying type has no
-	// methods, and the interface has no length, elements or fields.
+	// Exact reports the subset of Concrete that cannot work on the emulated
+	// interface at all, because it needs the value's exact type or its
+	// structure rather than an operation an interface value also supports: a
+	// typed argument or assignment, an ordered comparison, arithmetic, a
+	// conversion, a boolean condition, a send, a return, or reading the
+	// value's length, elements, fields or the range it spans. A group that
+	// needs both the exact type and the method set has no writable
+	// declaration: the underlying type has no methods, and the interface has
+	// neither the exact type nor the structure.
 	//
-	// Structural is not set for uses that an interface value also supports, so
-	// a group whose only other use is a comparison keeps its interface and
+	// Exact is not set for uses that an interface value also supports, such as
+	// comparing the value with nil or with another value of its own type, so
+	// a group whose only other use is one of those keeps its interface and
 	// keeps building.
-	Structural bool
+	Exact bool
 	// GenericMethod reports a use that calls a method with type parameters of
 	// its own. An interface method cannot declare them, so the emulated
 	// interface cannot carry the call and the group fails closed.
@@ -132,19 +137,19 @@ func (tc *TypeConverter) varType(typ types.Type, uses VarUses) (types.Type, bool
 			// access and argument passing.
 			//
 			// A group whose values are used through the method set and also
-			// through their structure is the one shape neither substitute can
-			// serve: the interface has no length, elements or fields, and the
-			// underlying type has no method set. Emitting the interface anyway
-			// left a typecheck error in the generated source on a variable name
-			// the user never wrote, so this group fails closed with
-			// ErrUnwritableVarType like the other shapes the file cannot
-			// express.
+			// through their exact type or structure is the one shape neither
+			// substitute can serve: the interface has no exact type, length,
+			// elements or fields, and the underlying type has no method set.
+			// Emitting the interface anyway left a typecheck error in the
+			// generated source on a variable name the user never wrote, so
+			// this group fails closed with ErrUnwritableVarType like the
+			// other shapes the file cannot express.
 			if uses.GenericMethod {
 				return nil, false
 			}
 			iface := exportedMethodInterface(named)
 			if iface.NumMethods() > 0 {
-				if uses.MethodSet && uses.Structural {
+				if uses.MethodSet && uses.Exact {
 					return nil, false
 				}
 				if uses.MethodSet || !uses.Concrete {
