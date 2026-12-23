@@ -9,6 +9,8 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"maps"
+	"path"
 	"slices"
 	"strings"
 
@@ -27,7 +29,7 @@ func loadExportPlan(patterns []string) (*packages.Module, []exportLoadedBuild, *
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	plan := &sourceExporter{module: module.Path, paths: make(map[string]string), embedded: make(map[string]bool)}
+	plan := &sourceExporter{module: module.Path, embedded: make(map[string]bool)}
 	var loaded []exportLoadedBuild
 	selected := make(map[string]bool)
 	for _, build := range builds {
@@ -60,21 +62,51 @@ func loadExportPlan(patterns []string) (*packages.Module, []exportLoadedBuild, *
 		}
 		loaded = append(loaded, exportLoadedBuild{exportBuild: build, packages: pkgs})
 	}
-	paths := make([]string, 0, len(selected))
-	for pkgPath := range selected {
-		paths = append(paths, pkgPath)
-	}
-	slices.Sort(paths)
-	for i, pkgPath := range paths {
-		newPath := pkgPath
-		rel := strings.TrimPrefix(pkgPath, module.Path)
-		if before, _, internal := strings.Cut(rel, "/internal/"); internal {
-			// One sorted union keeps names and initialization order stable across targets.
-			newPath = fmt.Sprintf("%s%s/internal/p%06d_%s", module.Path, before, i, hashWithCustomSalt([]byte("export path"), pkgPath))
-		}
-		plan.paths[pkgPath] = newPath
-	}
+	plan.paths = exportPackagePaths(module.Path, selected)
 	return module, loaded, plan, nil
+}
+
+// Go checks an internal import against the parent of its last internal
+// directory. Rename each private directory once across all targets, including
+// ancestors without Go files, so importers and imported packages share it.
+func exportPackagePaths(module string, selected map[string]bool) map[string]string {
+	dirs := map[string]string{module: module}
+	for pkg := range selected {
+		for dir := pkg; strings.HasPrefix(dir, module+"/"); dir = path.Dir(dir) {
+			if _, ok := dirs[dir]; ok {
+				break
+			}
+			dirs[dir] = ""
+		}
+	}
+	for i, dir := range slices.Sorted(maps.Keys(dirs)) {
+		if dir == module {
+			continue
+		}
+		parent, name := path.Dir(dir), path.Base(dir)
+		if name == "internal" || !strings.Contains(strings.TrimPrefix(dir, module), "/internal/") {
+			dirs[dir] = dirs[parent] + "/" + name
+			continue
+		}
+		// Preserve lexical package initialization order, including siblings
+		// on either side of a literal internal directory.
+		prefix := dirs[parent] + "/p"
+		if name < "internal" {
+			prefix = dirs[parent] + "/a"
+		}
+		// Both '-' and '.' sort before '/': a, a-b, a.b, a/child.
+		// Keep such siblings between the parent package and its children.
+		for j := len(name) - 1; j > 0; j-- {
+			if name[j] == '-' || name[j] == '.' {
+				if sibling, ok := dirs[parent+"/"+name[:j]]; ok {
+					prefix = sibling + "-"
+					break
+				}
+			}
+		}
+		dirs[dir] = fmt.Sprintf("%s%06d_%s", prefix, i, hashWithCustomSalt([]byte("export path"), dir))
+	}
+	return dirs
 }
 
 func (e *sourceExporter) checkPackage(pkg *packages.Package) error {
@@ -83,15 +115,6 @@ func (e *sourceExporter) checkPackage(pkg *packages.Package) error {
 	}
 	if len(pkg.OtherFiles) > 0 || !slices.Equal(pkg.GoFiles, pkg.CompiledGoFiles) {
 		return fmt.Errorf("export: cgo and assembly are not supported in %s", pkg.PkgPath)
-	}
-	boundaries := 0
-	for _, part := range strings.Split(strings.TrimPrefix(pkg.PkgPath, e.module), "/") {
-		if part == "internal" {
-			boundaries++
-		}
-	}
-	if boundaries > 1 {
-		return fmt.Errorf("export does not support nested internal packages: %s", pkg.PkgPath)
 	}
 	for _, file := range pkg.Syntax {
 		for _, group := range file.Comments {
