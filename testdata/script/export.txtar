@@ -23,13 +23,8 @@ stderr 'export does not support go:linkname directives in example.com/exported/b
 ! exec garble export $WORK/rejected ./badstd
 stderr 'export does not support go:linknamestd directives in example.com/exported/badstd'
 ! exists $WORK/rejected
-! exec garble export $WORK/rejected ./internal/a/internal/nested
-stderr 'export does not support nested internal packages: example.com/exported/internal/a/internal/nested'
-! exists $WORK/rejected
-! exec garble export $WORK/rejected ./internal/internal/nested
-stderr 'export does not support nested internal packages: example.com/exported/internal/internal/nested'
-! exists $WORK/rejected
-rm broken badlink badstd internal/a/internal internal/internal
+rm broken badlink badstd
+cp LICENSE internal/a/LICENSE
 exec garble -seed=AAAAAAAAAAA export $WORK/out ./...
 
 # Public paths, source file ordering, module metadata and embedded assets survive.
@@ -52,9 +47,14 @@ exists $WORK/out/example.com/exported/notag.go
 # The internal boundary must stay in place even though its child is renamed.
 grepfiles $WORK/out/example.com/exported/internal '[\\/]internal[\\/][^\\/]+[\\/]helper\.go$'
 
+! exists $WORK/out/example.com/exported/internal/a
+grepfiles $WORK/out/example.com/exported/internal '[\\/]internal[\\/][^\\/]+[\\/]LICENSE$'
+grepfiles $WORK/out/example.com/exported/internal '[\\/]internal[\\/][^\\/]+[\\/]internal[\\/][^\\/]+[\\/]nested\.go$'
+grepfiles $WORK/out/example.com/exported/internal '[\\/]internal[\\/]internal[\\/][^\\/]+[\\/]nested\.go$'
+
 # Inspect every emitted Go file, including the renamed internal package.
 exec gofmt $WORK/out
-stdout -count=15 '^// DO NOT EDIT: code obfuscated by garble$'
+stdout -count=17 '^// DO NOT EDIT: code obfuscated by garble$'
 stdout 'Copyright 2026 Export Test Authors'
 stdout 'SPDX-License-Identifier: BSD-3-Clause'
 stdout 'Package library exercises source export\.'
@@ -380,22 +380,25 @@ func InternalAdjust(value InternalValue) int {
 -- source/internal/internal/nested/nested.go --
 package nested
 
-const Value = 1
+const Value = "a"
 
 -- source/internal/a/internal/nested/nested.go --
 package nested
 
-const Value = 1
+import "example.com/exported/internal/internal/nested"
+
+const Value = nested.Value
 
 -- source/internal/a/a.go --
 package a
 
 import (
+	"example.com/exported/internal/a/internal/nested"
 	_ "example.com/exported/internal/z"
 	"example.com/exported/support/state"
 )
 
-func init() { state.Order += "a" }
+func init() { state.Order += nested.Value }
 
 -- source/internal/b/b.go --
 package b

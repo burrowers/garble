@@ -89,7 +89,8 @@ no `-tags` flag.
 
 Garble keeps the public API, documentation, license notices, module files and
 embedded assets. It renames private identifiers and internal package paths
-and removes implementation comments and source positions. Add `-literals`
+and removes implementation comments and source positions. Nested `internal`
+directories retain their original import restrictions. Add `-literals`
 before `export` to obfuscate literals. Embedded assets, platform-dependent
 expressions and some literals needed for correct slice and array sizes stay
 readable. Code that relies on private names through reflection may break.
@@ -102,7 +103,7 @@ If validation fails, the destination stays untouched.
 
 Export uses `CGO_ENABLED=0` and fixed architecture feature levels. It skips
 files marked `//go:build ignore`. Assembly, cgo, local module replacements,
-workspace-only dependencies, nested internal packages, `//go:linkname`,
+workspace-only dependencies, `//go:linkname`,
 `-tiny`, `-debugdir` and experimental control-flow obfuscation are unsupported.
 
 ### Word-list naming

@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -62,7 +63,11 @@ func writeExportBuilds(stage string, module *packages.Module, builds []exportLoa
 				if err != nil || !filepath.IsLocal(rel) {
 					return fmt.Errorf("export: package outside module: %s", pkg.Dir)
 				}
-				if err := exportLicenses(dir, filepath.Join(group, filepath.FromSlash(module.Path), rel)); err != nil {
+				dest := path.Join(module.Path, filepath.ToSlash(rel))
+				if renamed, ok := plan.paths[dest]; ok {
+					dest = renamed
+				}
+				if err := exportLicenses(dir, filepath.Join(group, filepath.FromSlash(dest))); err != nil {
 					return err
 				}
 				if dir == module.Dir {
