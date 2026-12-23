@@ -563,6 +563,116 @@ func compositeArrayTypeParam[A ~[2]int](a, b int) A {
 	return A{b, a}
 }
 
+type structParamNamed struct {
+	A int
+	B string
+}
+
+type structParamString struct{ A int }
+
+func (s structParamString) String() string { return fmt.Sprint(s.A) }
+
+type structParamBox[T any] struct{ N int }
+
+// structCompositeParam returns composite literals of a type parameter with a
+// struct core type. go/ssa lowers the literal to an allocation of *T and field
+// address stores, and Go rejects selectors on a type parameter or a pointer to
+// one, so the generated source has to use the core struct and convert back.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func structCompositeParam[T ~struct {
+	A int
+	B string
+}](a int) T {
+	if a > 0 {
+		return T{A: a, B: "pos"}
+	}
+	return T{a, "neg"}
+}
+
+// structCompositeLocal assigns a composite literal of a struct-core type
+// parameter to a local variable in more than one branch.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func structCompositeLocal[T ~struct {
+	A int
+	B string
+}](a int) T {
+	v := T{A: a, B: "init"}
+	if a > 0 {
+		v = T{A: a + 2, B: "changed"}
+	}
+	return v
+}
+
+// structCompositePtr returns the address of a composite literal of a
+// struct-core type parameter.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func structCompositePtr[T ~struct{ A int }](a int) *T {
+	if a > 1 {
+		return &T{A: a}
+	}
+	return &T{A: 1}
+}
+
+// structCompositeEmbedded builds a composite literal with an embedded field.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func structCompositeEmbedded[T ~struct {
+	structParamNamed
+	C int
+}](a int) T {
+	if a > 0 {
+		return T{structParamNamed: structParamNamed{A: a, B: "emb"}, C: a + 1}
+	}
+	return T{}
+}
+
+// structCompositeMethod instantiates a constraint that also carries a method.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func structCompositeMethod[T interface {
+	~struct{ A int }
+	String() string
+}](a int) T {
+	if a > 0 {
+		return T{A: a}
+	}
+	return T{}
+}
+
+// structCompositeArray builds composite literals of a struct-core type
+// parameter as elements of a concrete array.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func structCompositeArray[T ~struct{ A int }](a int) [2]T {
+	if a > 0 {
+		return [2]T{{A: a}, {A: a + 1}}
+	}
+	return [2]T{}
+}
+
+// Make uses a generic method's own struct-core type parameter.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func (b structParamBox[T]) Make[A ~struct{ X int }]() A {
+	if b.N > 0 {
+		return A{X: b.N}
+	}
+	return A{}
+}
+
+type structParamRecv[T ~struct{ A int }] struct{ N int }
+
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func (r structParamRecv[T]) Make() T {
+	if r.N > 0 {
+		return T{A: r.N}
+	}
+	return T{}
+}
+
 // crossBlockForeignValue keeps values of unexported foreign named types across
 // a block boundary. The generated declaration has to name a type the value is
 // assignable to, and an empty emulated interface would keep nothing but method
@@ -809,6 +919,12 @@ func mapMutationRange() {
 	println("core map ranges", mapCoreRange(mapSum), mapCoreRange(namedCountMap{"abc": 4}), nestedMapCoreRange(mapSum), mapUnionCoreRange(mapSum), mapUnionCoreRange(namedCountMap{"x": 1}), mapGenericValueRange(map[string]namedString{"ab": "cde", "f": "g"}), coreMapBox[map[string]int]{m: mapSum}.total(), floatCoreMapRange(map[float64]int{math.NaN(): 7}))
 }
 
+func callStructParamMethods() (int, int) {
+	boxed := (structParamBox[int]{N: 6}).Make[struct{ X int }]()
+	recved := (structParamRecv[struct{ A int }]{N: 7}).Make()
+	return boxed.X, recved.A
+}
+
 //garble:controlflow flatten_passes=1 junk_jumps=10 block_splits=10 trash_blocks=32
 func main() {
 	if got := charSum("abcd"); got != 394 {
@@ -946,7 +1062,41 @@ func main() {
 	if got := compositeArrayTypeParam[arr2](1, 2); got != (arr2{2, 1}) {
 		panic("array type parameter composite literal changed")
 	}
+	if got := structCompositeParam[structParamNamed](3); got != (structParamNamed{A: 3, B: "pos"}) {
+		panic("struct type parameter composite changed")
+	}
+	if got := structCompositeParam[structParamNamed](-1); got.B != "neg" {
+		panic("struct type parameter positional composite changed")
+	}
+	if got := structCompositeLocal[structParamNamed](2); got != (structParamNamed{A: 4, B: "changed"}) {
+		panic("struct type parameter local composite changed")
+	}
+	if got := structCompositeLocal[structParamNamed](-1); got.B != "init" {
+		panic("struct type parameter local zero branch changed")
+	}
+	if got := structCompositePtr[struct{ A int }](5); got.A != 5 {
+		panic("struct type parameter pointer composite changed")
+	}
+	if got := structCompositePtr[struct{ A int }](0); got.A != 1 {
+		panic("struct type parameter pointer fallback changed")
+	}
+	if got := structCompositeEmbedded[struct {
+		structParamNamed
+		C int
+	}](6); got.A != 6 || got.B != "emb" || got.C != 7 {
+		panic("struct type parameter embedded composite changed")
+	}
+	if got := structCompositeMethod[structParamString](7); got.A != 7 || got.String() != "7" {
+		panic("struct type parameter method constraint changed")
+	}
+	if got := structCompositeArray[struct{ A int }](9); got[0].A != 9 || got[1].A != 10 {
+		panic("struct type parameter array composite changed")
+	}
+	if boxed, recved := callStructParamMethods(); boxed != 6 || recved != 7 {
+		panic("struct type parameter method changed")
+	}
 	println("type parameter arrays kept")
+	println("struct type parameter composites kept")
 	println("init order", fmt.Sprint(initOrder), fmt.Sprint(named.InitOrder), initValue, named.InitValue)
 }
 
@@ -1332,6 +1482,7 @@ core string ranges 5 2 5 2
 core map ranges 5 4 3 2 1 7 5 7
 flattened positions kept
 type parameter arrays kept
+struct type parameter composites kept
 init order [plain-1 flat-2 plain-2] [named-plain named-flat] 42 42
 -- unwritable/main.go --
 package main
