@@ -119,6 +119,9 @@ func commandExport(args []string) error {
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("building exported source for %s: %w", target, err)
 		}
+		if err := plan.checkAPI(moduleDir, build); err != nil {
+			return fmt.Errorf("checking exported API for %s: %w", target, err)
+		}
 	}
 	// Never merge with or overwrite a tree created while the export was running.
 	if _, err := os.Lstat(out); err == nil {
