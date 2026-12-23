@@ -192,12 +192,6 @@ func TestLiteralInitLargePackage(t *testing.T) {
 	source.WriteString("var MapLive = map[string]rune{\"live main map key\": 'x'}\nvar MapDead = map[string]rune{\"dead main map key\": 'y'}\n")
 	source.WriteString("const K1 attribute.Key = \"enum key number 1\"\nvar ConstructorLive = K1.String(\"enum value number 1\")\nvar ConstructorDead = K1.String(\"unused enum value number 1\")\n")
 	source.WriteString("func main() { if ConstructorLive.Value.Text != \"enum value number 1\" || imported.ConstructorLive.Value.Text != \"enum value number 1\" || AggregateLive[0] != \"live main aggregate string\" || imported.AggregateLive.Text != \"live imported aggregate string\" || MapLive[\"live main map key\"] != 'x' || imported.MapLive[\"live imported map key\"] != 'y' { panic(\"aggregate init removed\") }; println(Global000000); println(imported.Live) }\n")
-	if err := os.Mkdir(filepath.Join(dir, "imported"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(dir, "attribute"), 0700); err != nil {
-		t.Fatal(err)
-	}
 	for name, data := range map[string]string{
 		"go.mod":               "module example.com/large\n\ngo 1.27\n",
 		"main.go":              source.String(),
@@ -208,9 +202,7 @@ func TestLiteralInitLargePackage(t *testing.T) {
 		if name == "imported/imported.go" {
 			data = strings.Replace(data, "package imported\n", "package imported\nimport \"example.com/large/attribute\"\n", 1) + "const K1 attribute.Key = \"enum key number 1\"\nvar ConstructorLive = K1.String(\"enum value number 1\")\nvar ConstructorDead = K1.String(\"unused enum value number 1\")\n"
 		}
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
-			t.Fatal(err)
-		}
+		writeTestFileIn(t, dir, name, data)
 	}
 	self, err := os.Executable()
 	qt.Assert(t, qt.IsNil(err))
@@ -248,9 +240,7 @@ func TestLiteralInitManifestCompiler(t *testing.T) {
 	compiler, err := patcher.PatchCompiler("", strings.TrimSpace(string(goroot)), strings.TrimSpace(string(version)), filepath.Join(cache, "garble"), dir)
 	qt.Assert(t, qt.IsNil(err))
 	source := filepath.Join(dir, "case.go")
-	if err := os.WriteFile(source, []byte("package p\nvar value = factory()\n//go:noinline\nfunc factory() string { return \"value\" }\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestFile(t, source, []byte("package p\nvar value = factory()\n//go:noinline\nfunc factory() string { return \"value\" }\n"), 0600)
 	t.Run("inactive-stock-parity", func(t *testing.T) {
 		toolDir, err := exec.Command("go", "env", "GOTOOLDIR").Output()
 		qt.Assert(t, qt.IsNil(err))
@@ -320,9 +310,7 @@ func TestLiteralInitManifestCompiler(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(dir, tc.name+".json")
 			if !strings.HasPrefix(tc.name, "unreadable") {
-				if err := os.WriteFile(path, []byte(tc.data), 0600); err != nil {
-					t.Fatal(err)
-				}
+				writeTestFile(t, path, []byte(tc.data), 0600)
 			}
 			text := "package p\nvar value = factory()\n//go:noinline\nfunc factory() string { return \"value\" }\n"
 			if strings.HasPrefix(tc.name, "aggregate-") {
@@ -354,9 +342,7 @@ func TestLiteralInitManifestCompiler(t *testing.T) {
 			if strings.HasSuffix(tc.name, "-noinit") {
 				text = "package p\n"
 			}
-			if err := os.WriteFile(source, []byte(text), 0600); err != nil {
-				t.Fatal(err)
-			}
+			writeTestFile(t, source, []byte(text), 0600)
 			args := []string{"-S", "-p", "p", "-o", filepath.Join(dir, tc.name+".o")}
 			if strings.HasSuffix(tc.name, "-shared") || tc.name == "darwin-arm64-pic" {
 				args = append(args, "-shared")

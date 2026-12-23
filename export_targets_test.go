@@ -138,25 +138,15 @@ func TestExportTargetPackages(t *testing.T) {
 
 func TestDiscoverExportBuilds(t *testing.T) {
 	dir := t.TempDir()
-	write := func(name, source string) {
-		t.Helper()
-		name = filepath.Join(dir, name)
-		if err := os.MkdirAll(filepath.Dir(name), 0755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(name, []byte(source), 0644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("go.mod", "module example.com/m\n\ngo 1.27\nrequire example.com/dep v0.0.0\nreplace example.com/dep => ./dependency\n")
-	write("root.go", "package m\nimport (_ \"runtime\"; _ \"example.com/dep\")\nvar MustNotCompile nonexistent\n")
-	write("root_linux.go", "package m\nimport _ \"example.com/m/internal/linuxonly\"\n")
-	write("internal/linuxonly/only_linux.go", "package linuxonly\n")
-	write("publicwin/only_windows.go", "package publicwin\n")
-	write("feature/feature.go", "//go:build alternate || exportfeature\n\npackage feature\n")
-	write("dependency/go.mod", "module example.com/dep\n\ngo 1.27\n")
-	write("dependency/dep.go", "package dep\n")
-	write("dependency/dep_solaris.go", "package dep\nconst Variant = true\n")
+	writeTestFileIn(t, dir, "go.mod", "module example.com/m\n\ngo 1.27\nrequire example.com/dep v0.0.0\nreplace example.com/dep => ./dependency\n")
+	writeTestFileIn(t, dir, "root.go", "package m\nimport (_ \"runtime\"; _ \"example.com/dep\")\nvar MustNotCompile nonexistent\n")
+	writeTestFileIn(t, dir, "root_linux.go", "package m\nimport _ \"example.com/m/internal/linuxonly\"\n")
+	writeTestFileIn(t, dir, "internal/linuxonly/only_linux.go", "package linuxonly\n")
+	writeTestFileIn(t, dir, "publicwin/only_windows.go", "package publicwin\n")
+	writeTestFileIn(t, dir, "feature/feature.go", "//go:build alternate || exportfeature\n\npackage feature\n")
+	writeTestFileIn(t, dir, "dependency/go.mod", "module example.com/dep\n\ngo 1.27\n")
+	writeTestFileIn(t, dir, "dependency/dep.go", "package dep\n")
+	writeTestFileIn(t, dir, "dependency/dep_solaris.go", "package dep\nconst Variant = true\n")
 	t.Chdir(dir)
 	t.Setenv("GOFLAGS", "-this-must-be-cleared")
 	t.Setenv("GOWORK", filepath.Join(dir, "nonexistent.work"))
@@ -218,21 +208,15 @@ func TestDiscoverExportBuildsExcludedRoot(t *testing.T) {
 	exportPlatformsForTest = []string{"linux/amd64", "windows/amd64"}
 
 	dir := t.TempDir()
-	write := func(name, source string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("go.mod", "module example.com/only\n\ngo 1.27\n")
-	write("only_windows.go", "package only\nimport _ \"missing.invalid/pkg\"\n")
+	writeTestFileIn(t, dir, "go.mod", "module example.com/only\n\ngo 1.27\n")
+	writeTestFileIn(t, dir, "only_windows.go", "package only\nimport _ \"missing.invalid/pkg\"\n")
 	t.Chdir(dir)
 	t.Setenv("GOPROXY", "off")
 	_, _, err := discoverExportBuilds([]string{"."})
 	if err == nil || !strings.Contains(err.Error(), "target windows/") || !strings.Contains(err.Error(), "missing.invalid/pkg") {
 		t.Fatalf("platform-specific missing import must be fatal with target diagnostics: %v", err)
 	}
-	write("only_windows.go", "package only\n")
+	writeTestFileIn(t, dir, "only_windows.go", "package only\n")
 	module, builds, err := discoverExportBuilds([]string{"."})
 	if err != nil {
 		t.Fatal(err)
@@ -276,21 +260,13 @@ func TestExportTargetEnv(t *testing.T) {
 
 func TestExportTags(t *testing.T) {
 	dir := t.TempDir()
-	write := func(name, expr string) string {
-		t.Helper()
-		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte("//go:build "+expr+"\n\npackage p\n"), 0644); err != nil {
-			t.Fatal(err)
-		}
-		return path
-	}
 	module := &packages.Module{Dir: dir, Path: "example.com/m"}
 	root := &packages.Package{Module: module, IgnoredFiles: []string{
-		write("root.go", "alpha && !cgo && go1.27 && !race && (linux || unix)"),
-		write("ignored_test.go", "testonly"),
-		write("tool.go", "ignore || goexperiment.foo || amd64.v3 || gccgo || asan || msan"),
+		writeTestFileIn(t, dir, "root.go", "//go:build alpha && !cgo && go1.27 && !race && (linux || unix)\n\npackage p\n"),
+		writeTestFileIn(t, dir, "ignored_test.go", "//go:build testonly\n\npackage p\n"),
+		writeTestFileIn(t, dir, "tool.go", "//go:build ignore || goexperiment.foo || amd64.v3 || gccgo || asan || msan\n\npackage p\n"),
 	}}
-	dep := &packages.Package{Module: module, GoFiles: []string{write("dep.go", "!beta")}}
+	dep := &packages.Package{Module: module, GoFiles: []string{writeTestFileIn(t, dir, "dep.go", "//go:build !beta\n\npackage p\n")}}
 	tags, err := newExportTags([]string{"linux/amd64"})
 	if err != nil {
 		t.Fatal(err)
@@ -313,18 +289,10 @@ func TestExportTags(t *testing.T) {
 
 func TestExportTagGroups(t *testing.T) {
 	dir := t.TempDir()
-	write := func(name, expr string) string {
-		t.Helper()
-		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte("//go:build "+expr+"\n\npackage p\n"), 0644); err != nil {
-			t.Fatal(err)
-		}
-		return path
-	}
 	const alternatives = "a || b || c || d || e || f || g || h || i || j"
 	root := &packages.Package{Module: &packages.Module{Dir: dir}, IgnoredFiles: []string{
-		write("fast.go", "linux && ("+alternatives+")"),
-		write("slow.go", "!("+alternatives+")"),
+		writeTestFileIn(t, dir, "fast.go", "//go:build linux && ("+alternatives+")\n\npackage p\n"),
+		writeTestFileIn(t, dir, "slow.go", "//go:build !("+alternatives+")\n\npackage p\n"),
 	}}
 	tags, err := newExportTags([]string{"linux/amd64"})
 	if err != nil {
@@ -344,7 +312,7 @@ func TestExportTagGroups(t *testing.T) {
 	}
 	// A dependency can distinguish a from the other nine tags. Its own
 	// unrelated tags must not expand the exported module's matrix.
-	root.Imports = map[string]*packages.Package{"dep": {IgnoredFiles: []string{write("dep.go", "a || unrelated")}}}
+	root.Imports = map[string]*packages.Package{"dep": {IgnoredFiles: []string{writeTestFileIn(t, dir, "dep.go", "//go:build a || unrelated\n\npackage p\n")}}}
 	if err := tags.discover([]*packages.Package{root}); err != nil {
 		t.Fatal(err)
 	}

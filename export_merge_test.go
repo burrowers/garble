@@ -70,9 +70,7 @@ func TestExportMergedConstraints(t *testing.T) {
 				module := &packages.Module{Path: "example.com/placement", Dir: root}
 				name := filepath.Join(root, "placement.go")
 				source := test.header + packageDoc.text + "package placement\nfunc Public() {}\n"
-				if err := os.WriteFile(name, []byte(source), 0o666); err != nil {
-					t.Fatal(err)
-				}
+				writeTestFile(t, name, []byte(source), 0o666)
 				fset := token.NewFileSet()
 				file, err := parser.ParseFile(fset, name, source, parser.ParseComments)
 				if err != nil {
@@ -137,9 +135,7 @@ func TestExportMergedFileOrder(t *testing.T) {
 		for _, item := range []struct{ name, value string }{{"a.go", goos}, {"a0.go", "second"}} {
 			name := filepath.Join(sourceDir, item.name)
 			source := "// Package order keeps file initialization order.\npackage order\nfunc init() { _ = \"" + item.value + "\" }\n"
-			if err := os.WriteFile(name, []byte(source), 0o666); err != nil {
-				t.Fatal(err)
-			}
+			writeTestFile(t, name, []byte(source), 0o666)
 			file, err := parser.ParseFile(fset, name, source, parser.ParseComments)
 			if err != nil {
 				t.Fatal(err)
