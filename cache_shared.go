@@ -477,6 +477,11 @@ func (p *listedPackage) obfuscatedSourceDir() string {
 	return hashWithListingIdentity(p, p.ImportPath)
 }
 
+func (p *listedPackage) isPluginMain() bool {
+	return p.Name == "main" && p.ForTest == "" &&
+		flagValue(effectiveBuildFlags(sharedCache.GoEnv.GOFLAGS, sharedCache.ForwardBuildFlags), "-buildmode") == "plugin"
+}
+
 // obfuscatedImportPath returns a package's obfuscated import path,
 // which may be unchanged in some cases where we cannot obfuscate it.
 // Note that package main always has the unchanged import path "main" as part of a build,
@@ -521,6 +526,7 @@ func isRuntimePkgPath(path string) bool {
 // Obscuring their paths only works while the obfuscated path is mapped back to
 // the original, otherwise loadinternal silently finds no matching package.
 var linkerLoadedPkgPaths = [...]string{
+	"plugin", // cmd/link checks LibraryByPkg to enable plugin support
 	"runtime/cgo",
 	"runtime/race",
 	"runtime/msan",

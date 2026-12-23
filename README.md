@@ -250,7 +250,13 @@ to document the current shortcomings of this tool.
   and otherwise they are initialized in the lexical order of their import paths.
   Since garble obfuscates import paths, this lexical order may change arbitrarily.
 
-* Go plugins are not currently supported; see [#87](https://github.com/burrowers/garble/issues/87).
+* Go plugins have experimental support on Linux/amd64 with cgo.
+  Build both the host and the plugin with the same Go and garble versions,
+  identical shared dependencies, and the same explicit `-seed` and garble flags.
+  Without a fixed seed, `-buildmode=plugin` can change the names of shared packages.
+  The plugin path and names of exported functions and variables in its main
+  package remain visible so that `plugin.Lookup` works. Mixing garbled and
+  ordinary Go builds is unsupported.
 
 * Garble requires `git` to patch the linker. That can be avoided once go-gitdiff
   supports [non-strict patches](https://github.com/bluekeyes/go-gitdiff/issues/30).
