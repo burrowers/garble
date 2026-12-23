@@ -1,0 +1,24 @@
+[!amd64] skip 'checks amd64 call instructions'
+
+# Compile a library so the probe needs no libFuzzer runtime at link time.
+# With no stack split, the only calls are the comparison hook and EqualFold.
+exec go build '-gcflags=example.org/probe=-d=libfuzzer -S' .
+stderr 'CALL\s+runtime\.libfuzzerHookEqualFold'
+stderr -count=2 '\sCALL\s'
+exec garble build '-gcflags=example.org/probe=-d=libfuzzer -S' .
+# TODO(#1422): recover the hook when strings.EqualFold is obfuscated.
+stderr -count=1 '\sCALL\s'
+
+-- go.mod --
+module example.org/probe
+
+go 1.27
+-- probe.go --
+package probe
+
+import "strings"
+
+//go:nosplit
+func Matches(a, b string) bool {
+	return strings.EqualFold(a, b)
+}
