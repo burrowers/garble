@@ -1,0 +1,35 @@
+[short] skip 'builds the runtime for two C library modes'
+[!linux] skip 'requires a Linux host'
+[!amd64] [!arm64] skip 'requires a target supporting both C library modes'
+[!cgo] skip 'requires cgo'
+[!exec:cc] skip 'requires a C compiler'
+
+# Link a C caller against each library using its generated header.
+exec garble build -buildmode=c-shared -o libadd.so
+exec cc -o shared caller/main.c -I. ./libadd.so -pthread
+exec ./shared
+
+rm libadd.h
+exec garble build -buildmode=c-archive -o libadd.a
+exec cc -o archive caller/main.c -I. ./libadd.a -pthread
+exec ./archive
+
+-- go.mod --
+module test/add
+
+go 1.23
+-- main.go --
+package main
+
+import "C"
+
+//export Add
+func Add(a, b C.int) C.int { return a + b }
+
+func main() {}
+-- caller/main.c --
+#include "libadd.h"
+
+int main(void) {
+    return Add(19, 23) != 42;
+}
