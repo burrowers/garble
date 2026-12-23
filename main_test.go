@@ -49,7 +49,12 @@ func TestMain(m *testing.M) {
 		return
 	}
 	testscript.Main(garbleMain{m}, map[string]func(){
-		"garble":      main,
+		"garble": func() {
+			if os.Getenv("GARBLE_TEST_EXPORT_HOST_ONLY") == "1" {
+				exportPlatformsForTest = []string{runtime.GOOS + "/" + runtime.GOARCH}
+			}
+			main()
+		},
 		"fipscorrupt": corruptFIPSChecksum,
 		"buildid": func() {
 			if len(os.Args) != 2 {

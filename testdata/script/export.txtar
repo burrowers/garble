@@ -1,4 +1,6 @@
 # Export source, not a binary: a separate module must build it with stock Go.
+# Only custom tags vary here. export_platforms.txtar covers all platforms.
+env GARBLE_TEST_EXPORT_HOST_ONLY=1
 cd source
 exec go mod download example.com/exporttagdep
 cp LICENSE LICENSE-MIT.md

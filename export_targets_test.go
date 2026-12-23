@@ -220,6 +220,10 @@ func TestDiscoverExportBuilds(t *testing.T) {
 }
 
 func TestDiscoverExportBuildsExcludedRoot(t *testing.T) {
+	// Exercise one excluded platform before the matching one.
+	restoreOnCleanup(t, &exportPlatformsForTest)
+	exportPlatformsForTest = []string{"linux/amd64", "windows/amd64"}
+
 	dir := t.TempDir()
 	write := func(name, source string) {
 		t.Helper()

@@ -39,6 +39,9 @@ type exportBuild struct {
 	guards  map[string]constraint.Expr
 }
 
+// Tests that don't need the full platform matrix can narrow discovery.
+var exportPlatformsForTest []string
+
 // discoverExportBuilds lists metadata, not export data: cross-target discovery
 // must not invoke a compiler or require a cross-target standard library cache.
 func discoverExportBuilds(patterns []string) (*packages.Module, []exportBuild, error) {
@@ -65,6 +68,9 @@ func discoverExportBuilds(patterns []string) (*packages.Module, []exportBuild, e
 		return nil, nil, err
 	}
 	pairs := strings.Fields(string(data))
+	if exportPlatformsForTest != nil {
+		pairs = slices.Clone(exportPlatformsForTest)
+	}
 	slices.Sort(pairs)
 	pairs = slices.Compact(pairs)
 	var module *packages.Module
