@@ -421,7 +421,7 @@ diff --git a/cmd/link/internal/ld/lib.go b/cmd/link/internal/ld/lib.go
 index 51b1584..031fbde 100644
 --- a/cmd/link/internal/ld/lib.go
 +++ b/cmd/link/internal/ld/lib.go
-@@ -588,7 +588,7 @@ func (ctxt *Link) loadlib() {
+@@ -588,9 +588,9 @@ func (ctxt *Link) loadlib() {
  	// added to the symbol table (only defined package symbols are). Looking
  	// up symbol by name may not get expected result.
  
@@ -430,6 +430,9 @@ index 51b1584..031fbde 100644
  
  	// Plugins a require cgo support to function. Similarly, plugins may require additional
  	// internal linker support on some platforms which may not be implemented.
+-	ctxt.canUsePlugins = ctxt.LibraryByPkg["plugin"] != nil && iscgo &&
++	ctxt.canUsePlugins = ctxt.LibraryByPkg[objabi.ObfuscatedPackagePath("plugin")] != nil && iscgo &&
+ 		platform.BuildModeSupported("gc", "plugin", buildcfg.GOOS, buildcfg.GOARCH)
 @@ -1210,9 +1210,11 @@ var internalpkg = []string{
  }
  

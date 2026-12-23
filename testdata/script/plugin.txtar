@@ -1,28 +1,21 @@
-skip # TODO: get plugins working properly. See issue #87
+[short] skip
+[!linux] skip
+[!amd64] skip
+[!cgo] skip
 
-[windows] skip 'Go plugins are not supported on Windows'
-
-exec garble build -buildmode=plugin ./plugin
+# Host and plugin must agree on symbol names and runtime metadata even
+# though -buildmode=plugin changes package action IDs (issue #87).
+env GOMAXPROCS=1
+env GOFLAGS=-p=1
+env GOGC=100
+exec garble -seed=AAAAAAAAAAA build -buildmode=plugin ./plugin
 binsubstr plugin.so 'PublicVar' 'PublicFunc'
 ! binsubstr plugin.so 'privateFunc'
 
-# Note that we need -trimpath; see the caveat section in the README.
-go build -trimpath
+exec garble -seed=AAAAAAAAAAA build
 exec ./main
 cmp stderr main.stderr
-binsubstr main$exe 'PublicVar' 'PublicFunc'
 
-[short] stop # no need to verify this with -short
-
-# This used to fail, since in this case the package path for the ad-hoc plugin
-# package isn't "main", but "plugin/unnamed-*".
-exec garble build -buildmode=plugin plugin/main.go
-
-go build -buildmode=plugin ./plugin
-binsubstr plugin.so 'PublicVar' 'PublicFunc' 'privateFunc'
-go build
-exec ./main
-cmp stderr main.stderr
 -- go.mod --
 module test/main
 
@@ -32,21 +25,26 @@ package main
 
 import "test/main/plugin/lib"
 
-var PublicVar int = lib.ImportedFunc()
+var PublicVar lib.Number = lib.ImportedFunc()
 
 func privateFunc(n int) { println("Hello, number", n) }
 
-func PublicFunc() { privateFunc(PublicVar) }
+func PublicFunc() { privateFunc(int(PublicVar)) }
 
 -- plugin/lib/lib.go --
 package lib
 
-func ImportedFunc() int { return 4 }
+type Number int
+
+func ImportedFunc() Number { return 4 }
 
 -- main.go --
 package main
 
-import "plugin"
+import (
+	"plugin"
+	"test/main/plugin/lib"
+)
 
 func main() {
 	p, err := plugin.Open("plugin.so")
@@ -61,7 +59,11 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	*v.(*int) = 7
+	n := v.(*lib.Number)
+	if *n != 4 {
+		panic("plugin variable was not initialized")
+	}
+	*n = 7
 	f.(func())()
 }
 

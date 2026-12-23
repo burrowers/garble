@@ -378,7 +378,9 @@ func (tf *transformer) transformAsm(args []string) ([]string, error) {
 	flags, paths, listed := splitFlagsFromFiles(args, ".s")
 
 	// When assembling, the import path can make its way into the output object file.
-	flags = flagSetValue(flags, "-p", tf.curPkg.obfuscatedImportPath())
+	if !tf.curPkg.isPluginMain() {
+		flags = flagSetValue(flags, "-p", tf.curPkg.obfuscatedImportPath())
+	}
 
 	flags = alterTrimpath(flags)
 
@@ -1650,8 +1652,11 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 		return nil, err
 	}
 
-	// Note that the main package always uses `-p main`, even though it's not an import path.
-	flags = flagSetValue(flags, "-p", tf.curPkg.obfuscatedImportPath())
+	// Keep cmd/go's plugin path in sync with the linker's -pluginpath,
+	// including the synthetic path it computes for named source files.
+	if !tf.curPkg.isPluginMain() {
+		flags = flagSetValue(flags, "-p", tf.curPkg.obfuscatedImportPath())
+	}
 
 	newPaths := make([]string, 0, len(files))
 	runtimeStrippedByFile := make(map[string]map[string]bool)
@@ -2266,6 +2271,13 @@ func (tf *transformer) objectName(obj types.Object, forSource bool) (string, boo
 	}
 	if isToolchainNameDependency(path, name) {
 		return "", false
+	}
+	// plugin.Lookup resolves exported functions and variables by name.
+	if obj.Exported() && obj.Parent() == pkg.Scope() && lpkg.isPluginMain() {
+		switch obj.(type) {
+		case *types.Func, *types.Var:
+			return "", false
+		}
 	}
 	debugName := "variable"
 
