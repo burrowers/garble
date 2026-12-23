@@ -1,0 +1,19 @@
+Subject: [PATCH] compile: look up libFuzzer hooks by the original callee
+
+The hook table is keyed by source package and declaration name. Recover
+both for instrumentation while leaving the emitted call obfuscated.
+
+Refs burrowers/garble#1422
+
+diff --git a/cmd/compile/internal/walk/expr.go b/cmd/compile/internal/walk/expr.go
+--- a/cmd/compile/internal/walk/expr.go
++++ b/cmd/compile/internal/walk/expr.go
+@@ -677,6 +677,7 @@
+ 	funSym := n.Fun.Sym()
+ 	if base.Debug.Libfuzzer != 0 && funSym != nil {
+-		if hook, found := hooks[funSym.Pkg.Path+"."+funSym.Name]; found {
++		path, name := objabi.OriginalPackageSymbol(funSym.Pkg.Path, funSym.Name)
++		if hook, found := hooks[path+"."+name]; found {
+ 			if len(args) != hook.argsNum {
+ 				panic(fmt.Sprintf("%s.%s expects %d arguments, but received %d", funSym.Pkg.Path, funSym.Name, hook.argsNum, len(args)))
+ 			}
