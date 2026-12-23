@@ -94,6 +94,7 @@ func TestExportReproducible(t *testing.T) {
 			"api.go":                  "package m\nimport \"example.com/m/internal/helper\"\nfunc Value() string { return helper.Text() }\n",
 			"internal/helper/text.go": "package helper\nfunc Text() string { return \"private literal payload\" }\n",
 			"feature.go":              "//go:build feature\n\npackage m\nconst Feature = true\n",
+			"os_windows.go":           "package m\nconst Windows = true\n",
 			"v3.go":                   "//go:build amd64.v3\n\npackage m\nconst Advanced = true\n",
 		} {
 			path := filepath.Join(src, name)
@@ -126,14 +127,14 @@ func TestExportReproducible(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		for _, name := range []string{"api.go", "feature.go", "os_windows.go", "LICENSE", "go.mod"} {
+			if _, ok := files["example.com/m/"+name]; !ok {
+				t.Fatalf("missing exported file %s", name)
+			}
+		}
 		return files
 	}
 	a := export("linux", "amd64", "v1")
 	b := export("windows", "386", "v3")
-	// TODO: CPU tuning on the exporting machine should not select extra files.
-	if _, ok := b["example.com/m/v3.go"]; !ok {
-		t.Fatal("expected v3.go with GOAMD64=v3")
-	}
-	delete(b, "example.com/m/v3.go")
 	qt.Assert(t, qt.DeepEquals(a, b))
 }

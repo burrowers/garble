@@ -178,13 +178,6 @@ func TestDiscoverExportBuilds(t *testing.T) {
 		supported = append(supported, pair+" -tags=exportfeature")
 	}
 	slices.Sort(supported)
-	primaryCmd := exec.Command("go", "env", "GOOS", "GOARCH")
-	primaryCmd.Env = cmd.Env
-	out, err = primaryCmd.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	primary := strings.Join(strings.Fields(string(out)), "/")
 	var covered []string
 	for _, build := range builds {
 		if !slices.IsSorted(build.paths) {
@@ -196,8 +189,8 @@ func TestDiscoverExportBuilds(t *testing.T) {
 			if slices.Contains(build.paths, "example.com/m/feature") != (target.Tags == "exportfeature") {
 				t.Fatalf("tag-only package selection for %s: %v", target, build.paths)
 			}
-			if pair == primary && build.targets[0] != target {
-				t.Fatalf("primary %s is not representative: %v", primary, build.targets)
+			if target.String() < build.targets[0].String() {
+				t.Fatalf("representative should be the first sorted platform: %v", build.targets)
 			}
 			if slices.Contains(build.paths, "example.com/m/publicwin") != (target.GOOS == "windows") {
 				t.Fatalf("windows-only pattern expansion lost for %s: %v", pair, build.paths)

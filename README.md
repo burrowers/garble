@@ -101,6 +101,11 @@ distinguishes the tags. Independent tags can still produce many combinations.
 Garble validates the exported module with `go build` before publishing it.
 If validation fails, the destination stays untouched.
 
+To reproduce an export, use the same source files, dependencies, Garble
+version, Go toolchain and experiment settings, and flags including a fixed
+seed. Moving the source tree or changing the host platform or CPU feature
+levels leaves the exported paths and file contents unchanged.
+
 Export uses `CGO_ENABLED=0` and fixed architecture feature levels. It skips
 files marked `//go:build ignore`. Assembly, cgo, local module replacements,
 workspace-only dependencies, `//go:linkname`,
