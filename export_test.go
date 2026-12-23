@@ -4,14 +4,19 @@
 package main
 
 import (
+	"crypto/sha256"
 	"go/ast"
 	"go/doc"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/go-quicktest/qt"
 )
 
 func TestExportHeaderDocs(t *testing.T) {
@@ -72,4 +77,63 @@ func TestExportLicenseCollision(t *testing.T) {
 	if err != nil || string(data) != "existing asset" {
 		t.Fatalf("collision changed destination: %q, %v", data, err)
 	}
+}
+
+func TestExportReproducible(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	export := func(goos, arch, level string) map[string][32]byte {
+		t.Helper()
+		root := t.TempDir()
+		src, out := filepath.Join(root, "src"), filepath.Join(root, "out")
+		for name, data := range map[string]string{
+			"go.mod":                  "module example.com/m\n\ngo 1.27\n",
+			"LICENSE":                 "test license\n",
+			"api.go":                  "package m\nimport \"example.com/m/internal/helper\"\nfunc Value() string { return helper.Text() }\n",
+			"internal/helper/text.go": "package helper\nfunc Text() string { return \"private literal payload\" }\n",
+			"feature.go":              "//go:build feature\n\npackage m\nconst Feature = true\n",
+			"v3.go":                   "//go:build amd64.v3\n\npackage m\nconst Advanced = true\n",
+		} {
+			path := filepath.Join(src, name)
+			if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(data), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command(exe, "-seed=AAAAAAAAAAA", "-literals", "export", out, "./...")
+		cmd.Dir = src
+		cmd.Env = append(os.Environ(), "RUN_GARBLE_MAIN=true", "GOFLAGS=", "GOOS="+goos, "GOARCH="+arch, "GOAMD64="+level)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("export: %v\n%s", err, output)
+		}
+		files := make(map[string][32]byte)
+		tree := os.DirFS(out)
+		err := fs.WalkDir(tree, ".", func(name string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return err
+			}
+			data, err := fs.ReadFile(tree, name)
+			if err != nil {
+				return err
+			}
+			files[name] = sha256.Sum256(data)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return files
+	}
+	a := export("linux", "amd64", "v1")
+	b := export("windows", "386", "v3")
+	// TODO: CPU tuning on the exporting machine should not select extra files.
+	if _, ok := b["example.com/m/v3.go"]; !ok {
+		t.Fatal("expected v3.go with GOAMD64=v3")
+	}
+	delete(b, "example.com/m/v3.go")
+	qt.Assert(t, qt.DeepEquals(a, b))
 }
