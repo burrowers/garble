@@ -42,7 +42,8 @@ type exportBuild struct {
 // discoverExportBuilds lists metadata, not export data: cross-target discovery
 // must not invoke a compiler or require a cross-target standard library cache.
 func discoverExportBuilds(patterns []string) (*packages.Module, []exportBuild, error) {
-	env := append(os.Environ(), "CGO_ENABLED=0", "GOWORK=off", "GOFLAGS=")
+	// Use a fixed target even for the initial wildcard and module queries.
+	env := exportTarget{GOOS: "linux", GOARCH: "amd64"}.env()
 	runGo := func(args ...string) ([]byte, error) {
 		cmd := exec.Command("go", args...)
 		cmd.Env = env
@@ -52,12 +53,12 @@ func discoverExportBuilds(patterns []string) (*packages.Module, []exportBuild, e
 		}
 		return out, nil
 	}
-	data, err := runGo("env", "-json", "GOOS", "GOARCH", "GOROOT", "GOMOD")
+	data, err := runGo("env", "-json", "GOROOT", "GOMOD")
 	if err != nil {
 		return nil, nil, err
 	}
-	var primary struct{ GOOS, GOARCH, GOROOT, GOMOD string }
-	if err := json.Unmarshal(data, &primary); err != nil {
+	var goEnv struct{ GOROOT, GOMOD string }
+	if err := json.Unmarshal(data, &goEnv); err != nil {
 		return nil, nil, fmt.Errorf("export: decoding go env: %w", err)
 	}
 	data, err = runGo("tool", "dist", "list")
@@ -75,7 +76,7 @@ func discoverExportBuilds(patterns []string) (*packages.Module, []exportBuild, e
 	if err != nil {
 		return nil, nil, err
 	}
-	roots, err := exportPatternRoots(patterns, primary.GOMOD, env)
+	roots, err := exportPatternRoots(patterns, goEnv.GOMOD, env)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -112,7 +113,7 @@ func discoverExportBuilds(patterns []string) (*packages.Module, []exportBuild, e
 				return nil, nil, fmt.Errorf("export: target %s requires packages from one module: %s", target, pkg.PkgPath)
 			}
 		}
-		signature, paths, err := exportTargetSignature(target, roots, module, primary.GOROOT)
+		signature, paths, err := exportTargetSignature(target, roots, module, goEnv.GOROOT)
 		if err != nil {
 			return nil, nil, fmt.Errorf("export: target %s: %w", target, err)
 		}
@@ -141,11 +142,9 @@ func discoverExportBuilds(patterns []string) (*packages.Module, []exportBuild, e
 			builds = append(builds, exportBuild{paths: paths, guards: tags.guards})
 		}
 		build := &builds[index]
-		if target.GOOS == primary.GOOS && target.GOARCH == primary.GOARCH {
-			build.targets = append([]exportTarget{target}, build.targets...)
-		} else {
-			build.targets = append(build.targets, target)
-		}
+		// Keep the first target in deterministic discovery order. The
+		// representative supplies standard library types for the whole group.
+		build.targets = append(build.targets, target)
 	}
 	if len(builds) == 0 {
 		return nil, nil, fmt.Errorf("export: no packages matched any supported target")
@@ -244,5 +243,10 @@ func exportTargetPackages(roots []*packages.Package) ([]*packages.Package, bool,
 
 func (t exportTarget) env() []string {
 	return append(os.Environ(), "GOOS="+t.GOOS, "GOARCH="+t.GOARCH,
-		"CGO_ENABLED=0", "GOWORK=off", "GOFLAGS=")
+		"CGO_ENABLED=0", "GOWORK=off", "GOFLAGS=",
+		// Pin architecture tags throughout discovery, type checking and
+		// validation, including overrides persisted with go env -w.
+		"GO386=sse2", "GOAMD64=v1", "GOARM=7", "GOARM64=v8.0",
+		"GOMIPS=hardfloat", "GOMIPS64=hardfloat", "GOPPC64=power8",
+		"GORISCV64=rva20u64")
 }
