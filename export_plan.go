@@ -125,7 +125,14 @@ func (e *sourceExporter) checkPackage(pkg *packages.Package) error {
 			}
 		}
 		for node := range ast.Preorder(file) {
-			if field, ok := node.(*ast.Field); ok && len(field.Names) == 0 {
+			structType, ok := node.(*ast.StructType)
+			if !ok {
+				continue
+			}
+			for _, field := range structType.Fields.List {
+				if len(field.Names) != 0 {
+					continue
+				}
 				if named := namedType(pkg.TypesInfo.TypeOf(field.Type)); named != nil && named.Exported() {
 					e.embedded[exportTypeIdentity(named)] = true
 				}
