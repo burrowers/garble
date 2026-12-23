@@ -20,5 +20,5 @@ fi
 		print $4, $3
 	}' "$log" | sort -rn | sed -n '1,20p'
 	echo '~~~'
-} >> "$GITHUB_STEP_SUMMARY"
+} | tee -a "$GITHUB_STEP_SUMMARY"
 exit "$status"

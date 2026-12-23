@@ -80,6 +80,7 @@ func TestExportLicenseCollision(t *testing.T) {
 }
 
 func TestExportReproducible(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +108,11 @@ func TestExportReproducible(t *testing.T) {
 		}
 		cmd := exec.Command(exe, "-seed=AAAAAAAAAAA", "-literals", "export", out, "./...")
 		cmd.Dir = src
-		cmd.Env = append(os.Environ(), "RUN_GARBLE_MAIN=true", "GOFLAGS=", "GOOS="+goos, "GOARCH="+arch, "GOAMD64="+level)
+		// Cross both host settings so each OS sees both word sizes.
+		// TestDiscoverExportBuilds checks the full platform list.
+		cmd.Env = append(os.Environ(), "RUN_GARBLE_MAIN=true", "GOFLAGS=",
+			"GARBLE_TEST_EXPORT_PLATFORMS=linux/amd64 linux/386 windows/amd64 windows/386",
+			"GOOS="+goos, "GOARCH="+arch, "GOAMD64="+level)
 		if output, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("export: %v\n%s", err, output)
 		}
