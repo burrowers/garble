@@ -98,7 +98,8 @@ readable. Code that relies on private names through reflection may break.
 Garble groups tag combinations that select the same files. For example,
 `//go:build fast || debug` needs only two builds per platform if nothing else
 distinguishes the tags. Independent tags can still produce many combinations.
-Garble validates the exported module with `go build` before publishing it.
+Before publishing, Garble builds the exported module and compares its public
+Go API with the original for each representative build.
 If validation fails, the destination stays untouched.
 
 To reproduce an export, use the same source files, dependencies, Garble
