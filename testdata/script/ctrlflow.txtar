@@ -87,6 +87,7 @@ stderr 'type test/main/allocfield/other\.purse: type cannot be written from anot
 exec garble build -o=writable-bin$exe ./writable
 exec ./writable-bin$exe
 stderr '^2 kept also kept 2 -2$'
+stderr 'alias signature 4 16 21'
 
 # The trash generator synthesizes arguments for dependency functions it picks.
 # It must skip a function whose parameter type the generated file cannot write:
@@ -1381,6 +1382,44 @@ func main() {
 		r = other.MakeRank(5)
 	}
 	println(int(r*2), collisionMarker, secondCollisionMarker, collideDelta(1), collideDelta(-1))
+	println("alias signature", aliasParam(other.MakeBlob(1)), aliasVariadic(other.MakeBlob(2), other.MakeBlob(3)), aliasNested(other.MakeBlob(4)))
+}
+
+// An exported alias of another package's unexported named type is a name the
+// converted file can write, so the flattened signatures and bodies keep its
+// length and method set instead of spelling the emulated interface.
+//
+//garble:controlflow flatten_passes=1
+func aliasParam(b other.Blob) int {
+	_ = b.Size()
+	return len(b)
+}
+
+//garble:controlflow flatten_passes=1
+func aliasVariadic(bs ...other.Blob) int {
+	total := 0
+	for _, b := range bs {
+		total += len(b) + b.Size()
+	}
+	return total
+}
+
+//garble:controlflow flatten_passes=1
+func aliasNested(blob other.Blob) int {
+	slice := []other.Blob{blob}
+	table := map[string]other.Blob{"k": blob}
+	holder := other.Holder{Data: blob}
+	fn := func(b other.Blob) other.Blob { return b }
+	total := len(slice) + len(slice[0]) + len(table["k"]) + len(holder.Data) + len(fn(blob))
+	return total + aliasResult(true).Size()
+}
+
+//garble:controlflow flatten_passes=1
+func aliasResult(cond bool) other.Blob {
+	if cond {
+		return other.MakeBlob(5)
+	}
+	return nil
 }
 -- writable/GARBLE_controlflow.go --
 package main
@@ -1410,6 +1449,19 @@ package other
 type Rank int
 
 func MakeRank(n int) Rank { return Rank(n) }
+
+type blob []byte
+
+func (b blob) Size() int { return len(b) }
+
+func MakeBlob(n int) blob { return blob{byte(n), 2, 3, 4} }
+
+// Blob is an exported alias of the unexported named type blob.
+type Blob = blob
+
+type Holder struct {
+	Data Blob
+}
 -- mixed/main.go --
 package main
 
