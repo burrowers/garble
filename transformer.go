@@ -731,6 +731,8 @@ var mappedToolchainSymbols = map[string][]string{
 	// spelling for obfuscated builds.
 	"os":      {"Exit"},
 	"runtime": {"getg"},
+	// The compiler instruments calls to strings.EqualFold for libFuzzer.
+	"strings": {"EqualFold"},
 	// The compiler's b.Loop keep-alive pass recognizes testing.(*B).Loop by
 	// its package path and receiver-qualified method symbol, so both halves
 	// need their original spelling back.

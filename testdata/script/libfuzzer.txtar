@@ -6,8 +6,9 @@ exec go build '-gcflags=example.org/probe=-d=libfuzzer -S' .
 stderr 'CALL\s+runtime\.libfuzzerHookEqualFold'
 stderr -count=2 '\sCALL\s'
 exec garble build '-gcflags=example.org/probe=-d=libfuzzer -S' .
-# TODO(#1422): recover the hook when strings.EqualFold is obfuscated.
-stderr -count=1 '\sCALL\s'
+stderr 'CALL\s+runtime\.libfuzzerHookEqualFold'
+! stderr 'CALL\s+strings\.EqualFold'
+stderr -count=2 '\sCALL\s'
 
 -- go.mod --
 module example.org/probe
