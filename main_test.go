@@ -46,17 +46,18 @@ func TestMain(m *testing.M) {
 	if os.Getenv("GORACE") == "" {
 		os.Setenv("GORACE", "atexit_sleep_ms=10")
 	}
-	if os.Getenv("RUN_GARBLE_MAIN") == "true" {
+	runGarble := func() {
+		if pairs := os.Getenv("GARBLE_TEST_EXPORT_PLATFORMS"); pairs != "" {
+			exportPlatformsForTest = strings.Fields(pairs)
+		}
 		main()
+	}
+	if os.Getenv("RUN_GARBLE_MAIN") == "true" {
+		runGarble()
 		return
 	}
 	testscript.Main(garbleMain{m}, map[string]func(){
-		"garble": func() {
-			if os.Getenv("GARBLE_TEST_EXPORT_HOST_ONLY") == "1" {
-				exportPlatformsForTest = []string{runtime.GOOS + "/" + runtime.GOARCH}
-			}
-			main()
-		},
+		"garble":      runGarble,
 		"fipscorrupt": corruptFIPSChecksum,
 		"buildid": func() {
 			if len(os.Args) != 2 {

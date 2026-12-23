@@ -84,7 +84,7 @@ exit 2
 		t.Fatalf("lost test failure: %v\n%s", err, out)
 	}
 	data, err := os.ReadFile(summary)
-	if err != nil || !strings.Contains(string(data), "12.50s TestScript/slow\n0.25s TestFast") {
+	if err != nil || !strings.Contains(string(out), string(data)) || !strings.Contains(string(data), "12.50s TestScript/slow\n0.25s TestFast") {
 		t.Fatalf("unexpected timing summary: %v\n%s", err, data)
 	}
 }
