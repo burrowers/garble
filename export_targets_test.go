@@ -153,7 +153,7 @@ func TestDiscoverExportBuilds(t *testing.T) {
 	write("root_linux.go", "package m\nimport _ \"example.com/m/internal/linuxonly\"\n")
 	write("internal/linuxonly/only_linux.go", "package linuxonly\n")
 	write("publicwin/only_windows.go", "package publicwin\n")
-	write("feature/feature.go", "//go:build exportfeature\n\npackage feature\n")
+	write("feature/feature.go", "//go:build alternate || exportfeature\n\npackage feature\n")
 	write("dependency/go.mod", "module example.com/dep\n\ngo 1.27\n")
 	write("dependency/dep.go", "package dep\n")
 	write("dependency/dep_solaris.go", "package dep\nconst Variant = true\n")
@@ -311,5 +311,47 @@ func TestExportTags(t *testing.T) {
 	}
 	if want := []string{"", "alpha", "beta", "alpha,beta"}; !slices.Equal(got, want) {
 		t.Fatalf("tag combinations = %q, want %q", got, want)
+	}
+}
+
+func TestExportTagGroups(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, expr string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("//go:build "+expr+"\n\npackage p\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	const alternatives = "a || b || c || d || e || f || g || h || i || j"
+	root := &packages.Package{Module: &packages.Module{Dir: dir}, IgnoredFiles: []string{
+		write("fast.go", "linux && ("+alternatives+")"),
+		write("slow.go", "!("+alternatives+")"),
+	}}
+	tags, err := newExportTags([]string{"linux/amd64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tags.discover([]*packages.Package{root}); err != nil {
+		t.Fatal(err)
+	}
+	got := slices.Collect(tags.targets)
+	if len(got) != 2 {
+		t.Fatalf("expected two selections, got %d", len(got))
+	}
+	for _, flags := range []string{"a", "j", "a,b", "c,e,f"} {
+		if key := exportGuardKey(flags, tags.guards); key != alternatives {
+			t.Errorf("%s selected %q", flags, key)
+		}
+	}
+	// A dependency can distinguish a from the other nine tags. Its own
+	// unrelated tags must not expand the exported module's matrix.
+	root.Imports = map[string]*packages.Package{"dep": {IgnoredFiles: []string{write("dep.go", "a || unrelated")}}}
+	if err := tags.discover([]*packages.Package{root}); err != nil {
+		t.Fatal(err)
+	}
+	if got := slices.Collect(tags.targets); len(got) != 3 {
+		t.Fatalf("expected three selections, got %v", got)
 	}
 }

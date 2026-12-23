@@ -202,7 +202,7 @@ func TestExportVariantConstraint(t *testing.T) {
 	for _, tags := range []string{"beta", "alpha,beta", "beta,extra", "alpha,beta,extra"} {
 		targets[exportTarget{"windows", "amd64", tags}] = true
 	}
-	expr := exportVariantConstraint(targets, []string{"alpha", "beta", "extra"}, 2)
+	expr := exportVariantConstraint(targets, []constraint.Expr{&constraint.TagExpr{Tag: "alpha"}, &constraint.TagExpr{Tag: "beta"}, &constraint.TagExpr{Tag: "extra"}}, 2)
 	if strings.Contains(expr.String(), "extra") {
 		t.Fatalf("unnecessary constraint: %s", expr)
 	}
@@ -221,9 +221,30 @@ func TestExportVariantConstraint(t *testing.T) {
 func TestExportTaggedDependency(t *testing.T) {
 	// The package is only imported under outer, and this file also requires inner.
 	targets := map[exportTarget]bool{{"linux", "amd64", "outer,inner"}: true}
-	variant := exportVariantConstraint(targets, []string{"inner", "outer"}, 1)
+	variant := exportVariantConstraint(targets, []constraint.Expr{&constraint.TagExpr{Tag: "inner"}, &constraint.TagExpr{Tag: "outer"}}, 1)
 	expr := exportCombinedConstraint(&constraint.TagExpr{Tag: "inner"}, variant)
 	if got := expr.String(); got != "inner && outer" {
 		t.Fatalf("dependency constraint = %s", got)
+	}
+}
+
+func TestExportGroupedTagConstraint(t *testing.T) {
+	guard, err := constraint.Parse("//go:build (a || b) && !c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guards := map[string]constraint.Expr{guard.String(): guard}
+	// The emitted variants must also work for tags that were never loaded.
+	for _, representative := range []string{"", "b"} {
+		key := exportGuardKey(representative, guards)
+		targets := map[exportTarget]bool{{"linux", "amd64", key}: true}
+		expr := exportVariantConstraint(targets, []constraint.Expr{guard}, 1)
+		for _, flags := range []string{"", "a", "b", "a,b", "c", "a,c", "b,c", "a,b,c"} {
+			active := strings.Split(flags, ",")
+			match := func(tag string) bool { return slices.Contains(active, tag) }
+			if expr.Eval(match) != (guard.Eval(match) == (representative != "")) {
+				t.Errorf("representative %q generated %s, wrong selection for %q", representative, expr, flags)
+			}
+		}
 	}
 }
