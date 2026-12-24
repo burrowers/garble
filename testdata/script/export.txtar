@@ -70,7 +70,7 @@ stdout 'Permission is hereby granted, free of charge'
 stdout 'THE SOFTWARE IS PROVIDED WITHOUT WARRANTY'
 stdout '//go:embed data/message.txt'
 stdout '//go:linkname\tinertTab example\.com/exported\.Target'
-! stdout '\b(privateOffset|privateOrder|privatePayload|privateEmbedded|privateField|privateMethod|privateResult|privateResultField|privateIdentity|selectedValue|InternalValue|InternalAdjust|PlainResult)\b'
+! stdout '\b(privateOffset|privateOrder|privatePayload|privateEmbedded|privateField|privateMethod|privateResult|privateResultField|privateIdentity|selectedValue|InternalValue|InternalAdjust|PlainResult|PrivateEmbed)\b'
 stdout 'InternalEmbed'
 ! stdout 'IMPLEMENTATION_COMMENT_MUST_DISAPPEAR|PRIVATE_DECLARATION_COMMENT_MUST_DISAPPEAR|INTERNAL_IMPLEMENTATION_SECRET_COMMENT|privateLicenseInternal'
 stdout '^//go:build exporttag$'
@@ -177,6 +177,16 @@ type Box[T ~int] struct {
 // InternalEmbedding keeps the embedded internal type's selector.
 type InternalEmbedding struct {
 	arithmetic.InternalEmbed
+}
+
+type privateEmbedding struct {
+	arithmetic.PrivateEmbed
+}
+
+var hiddenPrivateEmbedding privateEmbedding
+
+func usePrivateEmbedding() string {
+	return hiddenPrivateEmbedding.PrivateEmbed.Note
 }
 
 // MakePlain returns an internal type without naming it.
@@ -391,6 +401,10 @@ func InternalAdjust(value InternalValue) int {
 }
 
 type InternalEmbed struct {
+	Note string
+}
+
+type PrivateEmbed struct {
 	Note string
 }
 
