@@ -1266,8 +1266,8 @@ const (
 	// length, elements, fields or the range it spans.
 	useExact
 	// useConcrete needs the value's own or underlying type in an operation an
-	// interface value also supports, such as comparing it with nil or with a
-	// value of its own type.
+	// interface value also supports, such as comparing it with a value of its
+	// own type or with nil when its type is an interface.
 	useConcrete
 )
 
@@ -1306,15 +1306,26 @@ func classifyVarUse(ref ssa.Instruction, val ssa.Value) varUseKind {
 	case *ssa.BinOp:
 		// Equality an interface value supports compares the dynamic type and
 		// value, which an emulated interface holding the original value does
-		// too. A constant operand other than nil is converted to the operand's
-		// named type, which the emulated interface cannot convert to.
+		// too, so equality with another value of the same type stays concrete.
+		// Comparing a nil-able non-interface value with nil needs the value's
+		// exact type: an interface holding a typed nil is not nil, so the
+		// emulated interface would silently change the result. A constant
+		// operand other than nil is converted to the operand's named type,
+		// which the emulated interface cannot convert to.
 		if ref.Op == token.EQL || ref.Op == token.NEQ {
 			other := ref.X
 			if other == val {
 				other = ref.Y
 			}
-			if c, ok := other.(*ssa.Const); !ok || c.IsNil() {
+			c, isConst := other.(*ssa.Const)
+			if !isConst {
 				return useConcrete
+			}
+			if c.IsNil() {
+				if _, isIface := val.Type().Underlying().(*types.Interface); isIface {
+					return useConcrete
+				}
+				return useExact
 			}
 		}
 		return useExact
