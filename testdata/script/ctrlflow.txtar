@@ -71,6 +71,15 @@ stderr 'type test/main/mixed/other\.blob: type cannot be written from another pa
 stderr 'controlflow directive on test/main/typedarg\.work: variable _s2a_[0-9]+'
 stderr 'type test/main/typedarg/other\.blob: type cannot be written from another package, and no unnamed equivalent is assignable'
 
+# A cross-block value used both through its method set and by comparison with
+# nil has no writable declaration either: the emulated interface keeps the
+# method, but an interface holding a typed nil slice is not nil, and the
+# underlying type has no method set. It must fail closed with the documented
+# diagnostic instead of silently changing the comparison result.
+! exec garble build -o=nilcmp-bin$exe ./nilcmp
+stderr 'controlflow directive on test/main/nilcmp\.work: variable _s2a_[0-9]+'
+stderr 'type test/main/nilcmp/other\.blob: type cannot be written from another package, and no unnamed equivalent is assignable'
+
 # An allocation of a slice literal whose element type is an unexported type of
 # another package has no writable declaration either: the generated file would
 # allocate an array of the emulated interface and then convert it back to the
@@ -728,6 +737,20 @@ func crossBlockMethodSetValue(pick bool) int {
 	return sized.Size()
 }
 
+// crossBlockNilComparisonValue also keeps a value of an unexported foreign
+// named type across a block boundary, but compares it only with nil. No method
+// call crosses the boundary, so the underlying slice type is the declaration
+// that keeps the comparison and builds.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func crossBlockNilComparisonValue(pick bool) bool {
+	sized := named.MakeSized(9)
+	if pick {
+		sized = named.MakeSized(4)
+	}
+	return sized == nil
+}
+
 // crossBlockEqualityValue also keeps a value of an unexported foreign named
 // type across a block boundary, but uses it both through its method and by
 // equality with another value of its own type. An interface value compares its
@@ -1016,6 +1039,9 @@ func main() {
 	}
 	if got := crossBlockMethodSetValue(false); got != 2 {
 		panic("cross-block foreign method-set value changed")
+	}
+	if crossBlockNilComparisonValue(true) || crossBlockNilComparisonValue(false) {
+		panic("cross-block foreign nil comparison changed")
 	}
 	if got := crossBlockEqualityValue(true); got != 14 {
 		panic("cross-block foreign equality value changed")
@@ -1900,4 +1926,39 @@ func Sum(b blob) int {
 		s += int(v)
 	}
 	return s
+}
+
+-- nilcmp/main.go --
+package main
+
+import "test/main/nilcmp/other"
+
+// b crosses a block boundary and is used both through its method set, Size,
+// and by comparison with nil. The emulated interface keeps Size but compares
+// the interface value with nil, which is not nil for a typed nil slice, and
+// the underlying type has no method set.
+//
+//garble:controlflow flatten_passes=1
+func work(cond bool) (int, bool, bool) {
+	b := other.MakeBlob(cond)
+	if !cond {
+		b = other.MakeBlob(false)
+	}
+	return b.Size(), b == nil, b != nil
+}
+
+func main() { println(work(true)); println(work(false)) }
+
+-- nilcmp/other/other.go --
+package other
+
+type blob []byte
+
+func (b blob) Size() int { return len(b) }
+
+func MakeBlob(empty bool) blob {
+	if empty {
+		return nil
+	}
+	return blob{1, 2, 3}
 }
