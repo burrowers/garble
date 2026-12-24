@@ -671,15 +671,12 @@ func localChannel(ch ssa.Value) bool {
 				return false
 			}
 		case *ssa.Select:
-			used := false
+			// A channel used by one case may also escape as another
+			// case's payload. Inspect all cases before treating it as local.
 			for _, state := range use.States {
-				if state.Chan == c {
-					used = true
-					break
+				if state.Send == c {
+					return false
 				}
-			}
-			if !used {
-				return false
 			}
 		case *ssa.UnOp:
 			if use.Op != token.ARROW {

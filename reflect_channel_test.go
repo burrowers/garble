@@ -19,8 +19,8 @@ func send(out chan chan any) {
 	for _, block := range pkg.Func("send").Blocks {
 		for _, instr := range block.Instrs {
 			if c, ok := instr.(*ssa.MakeChan); ok {
-				if !localChannel(c) { // TODO: a send case lets the channel escape.
-					t.Fatal("expected current local classification")
+				if localChannel(c) {
+					t.Fatal("channel sent to caller classified as local")
 				}
 				return
 			}
