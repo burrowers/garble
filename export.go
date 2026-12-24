@@ -185,7 +185,10 @@ func (e *sourceExporter) name(obj types.Object) string {
 	}
 	rel := strings.TrimPrefix(pkgPath, e.module)
 	internal := strings.Contains(rel+"/", "/internal/")
-	if obj.Exported() && !internal {
+	// A capitalized spelling is part of the public API only for package-level
+	// objects; exported fields and methods returned above. Capitalized
+	// parameters, results, locals, labels and type parameters are private.
+	if obj.Exported() && !internal && obj.Parent() == obj.Pkg().Scope() {
 		return ""
 	}
 	return hashWithCustomSalt([]byte("export object "+pkgPath+"|"), name)

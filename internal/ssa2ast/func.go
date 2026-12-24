@@ -1028,9 +1028,9 @@ func (fc *funcConverter) crossBlockVarUses() map[string]VarUses {
 				valUses.MethodSet = true
 				valUses.GenericMethod = true
 				classified = true
-			case useStructural:
+			case useExact:
 				valUses.Concrete = true
-				valUses.Structural = true
+				valUses.Exact = true
 				classified = true
 			case useConcrete:
 				valUses.Concrete = true
@@ -1046,7 +1046,7 @@ func (fc *funcConverter) crossBlockVarUses() map[string]VarUses {
 		uses[name] = VarUses{
 			MethodSet:     prev.MethodSet || valUses.MethodSet,
 			Concrete:      prev.Concrete || valUses.Concrete,
-			Structural:    prev.Structural || valUses.Structural,
+			Exact:         prev.Exact || valUses.Exact,
 			GenericMethod: prev.GenericMethod || valUses.GenericMethod,
 		}
 	}
@@ -1066,11 +1066,14 @@ const (
 	// useGenericMethod calls a method with type parameters of its own, which no
 	// interface method can declare.
 	useGenericMethod
-	// useStructural needs the value's structure, which the emulated interface
-	// replaces: its length, elements, fields, or the range it spans.
-	useStructural
-	// useConcrete needs the value's own or underlying type, which the
-	// emulated interface replaces.
+	// useExact needs the value's exact type or structure, which the emulated
+	// interface replaces: a typed argument or assignment, an ordered
+	// comparison, arithmetic, a conversion, a condition, a send, a return, its
+	// length, elements, fields or the range it spans.
+	useExact
+	// useConcrete needs the value's own or underlying type in an operation an
+	// interface value also supports, such as comparing it with nil or with a
+	// value of its own type.
 	useConcrete
 )
 
@@ -1106,13 +1109,31 @@ func classifyVarUse(ref ssa.Instruction, val ssa.Value) varUseKind {
 			}
 		}
 		return useMethodSet
+	case *ssa.BinOp:
+		// Equality an interface value supports compares the dynamic type and
+		// value, which an emulated interface holding the original value does
+		// too. A constant operand other than nil is converted to the operand's
+		// named type, which the emulated interface cannot convert to.
+		if ref.Op == token.EQL || ref.Op == token.NEQ {
+			other := ref.X
+			if other == val {
+				other = ref.Y
+			}
+			if c, ok := other.(*ssa.Const); !ok || c.IsNil() {
+				return useConcrete
+			}
+		}
+		return useExact
 	case *ssa.Index, *ssa.IndexAddr, *ssa.Slice, *ssa.Range, *ssa.Lookup,
 		*ssa.Field, *ssa.FieldAddr:
 		// Reading an element, a field or a sub-slice, or ranging over the
 		// value, needs its structure; an interface value has none.
-		return useStructural
+		return useExact
 	}
-	return useConcrete
+	// Typed arguments, assignments, conversions, arithmetic, conditions,
+	// sends and returns all need the value's exact type, which the emulated
+	// interface replaces.
+	return useExact
 }
 
 // classifyCallUse reports whether a call, defer or go instruction uses val as
@@ -1120,31 +1141,22 @@ func classifyVarUse(ref ssa.Instruction, val ssa.Value) varUseKind {
 // CallCommon.Method; a call of a concrete method is a call of the method's
 // *ssa.Function, which is recognisable by its receiver.
 func classifyCallUse(call *ssa.CallCommon, val ssa.Value) varUseKind {
-	if builtin, ok := call.Value.(*ssa.Builtin); ok {
-		// These builtins read the value's structure in any argument position,
-		// and the emulated interface has none of it.
-		switch builtin.Name() {
-		case "len", "cap", "append", "copy", "delete", "clear":
-			for _, arg := range call.Args {
-				if arg == val {
-					return useStructural
-				}
+	if len(call.Args) > 0 && call.Args[0] == val {
+		if call.Method != nil {
+			return useMethodSet
+		}
+		if fn, ok := call.Value.(*ssa.Function); ok && fn.Signature.Recv() != nil {
+			if method, ok := fn.Object().(*types.Func); ok && isGenericMethod(method) {
+				return useGenericMethod
 			}
+			return useMethodSet
 		}
 	}
-	if len(call.Args) == 0 || call.Args[0] != val {
-		return useConcrete
-	}
-	if call.Method != nil {
-		return useMethodSet
-	}
-	if fn, ok := call.Value.(*ssa.Function); ok && fn.Signature.Recv() != nil {
-		if method, ok := fn.Object().(*types.Func); ok && isGenericMethod(method) {
-			return useGenericMethod
-		}
-		return useMethodSet
-	}
-	return useConcrete
+	// Passing the value as an argument, or to any builtin, needs its exact
+	// type. The builtins that read the value's structure, like len and clear,
+	// need it too, and the others do not accept the emulated interface or
+	// print it differently from the original concrete value.
+	return useExact
 }
 
 func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock, astBlock *AstBlock) error {
@@ -1853,7 +1865,7 @@ func (fc *funcConverter) convertToStmts(ssaFunc *ssa.Function) ([]ast.Stmt, erro
 			anyKnown = true
 			uses.MethodSet = uses.MethodSet || groupUses.MethodSet
 			uses.Concrete = uses.Concrete || groupUses.Concrete
-			uses.Structural = uses.Structural || groupUses.Structural
+			uses.Exact = uses.Exact || groupUses.Exact
 			uses.GenericMethod = uses.GenericMethod || groupUses.GenericMethod
 		}
 		if !anyKnown {

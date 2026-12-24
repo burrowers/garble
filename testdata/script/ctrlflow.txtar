@@ -62,6 +62,15 @@ stderr 'type test/main/unwritable/other\.rank: type cannot be written from anoth
 stderr 'controlflow directive on test/main/mixed\.main: variable _s2a_[0-9]+'
 stderr 'type test/main/mixed/other\.blob: type cannot be written from another package, and no unnamed equivalent is assignable'
 
+# A cross-block value used both through its method set and as a typed
+# argument needs its exact type: the emulated interface has the method, but it
+# cannot be passed to a parameter of the named type, and the underlying type
+# has no method set. It must fail closed with the documented diagnostic instead
+# of emitting source whose own typecheck reports an unrelated type assertion.
+! exec garble build -o=typedarg-bin$exe ./typedarg
+stderr 'controlflow directive on test/main/typedarg\.work: variable _s2a_[0-9]+'
+stderr 'type test/main/typedarg/other\.blob: type cannot be written from another package, and no unnamed equivalent is assignable'
+
 # An allocation of a slice literal whose element type is an unexported type of
 # another package has no writable declaration either: the generated file would
 # allocate an array of the emulated interface and then convert it back to the
@@ -87,6 +96,7 @@ stderr 'type test/main/allocfield/other\.purse: type cannot be written from anot
 exec garble build -o=writable-bin$exe ./writable
 exec ./writable-bin$exe
 stderr '^2 kept also kept 2 -2$'
+stderr 'alias signature 4 16 21'
 
 # The trash generator synthesizes arguments for dependency functions it picks.
 # It must skip a function whose parameter type the generated file cannot write:
@@ -608,6 +618,25 @@ func crossBlockMethodSetValue(pick bool) int {
 	return sized.Size()
 }
 
+// crossBlockEqualityValue also keeps a value of an unexported foreign named
+// type across a block boundary, but uses it both through its method and by
+// equality with another value of its own type. An interface value compares its
+// dynamic type and value, so the emulated interface still keeps this group
+// building.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func crossBlockEqualityValue(pick bool) int {
+	badge := named.MakeBadge(1)
+	other := named.MakeBadge(2)
+	if pick {
+		badge = named.MakeBadge(2)
+	}
+	if badge == other {
+		return badge.Val() + other.Val() + 10
+	}
+	return badge.Val() + other.Val()
+}
+
 // crossBlockPointerReceiverValue keeps a value of an unexported foreign named
 // type whose only method has a pointer receiver. The interface that emulates the
 // type does not accept the value, so the declaration has to fall back to the
@@ -872,6 +901,12 @@ func main() {
 	if got := crossBlockMethodSetValue(false); got != 2 {
 		panic("cross-block foreign method-set value changed")
 	}
+	if got := crossBlockEqualityValue(true); got != 14 {
+		panic("cross-block foreign equality value changed")
+	}
+	if got := crossBlockEqualityValue(false); got != 3 {
+		panic("cross-block foreign equality value changed")
+	}
 	if n, first := crossBlockPointerReceiverValue(true); n != 2 || first != 8 {
 		panic("cross-block pointer-receiver value changed")
 	}
@@ -1024,6 +1059,14 @@ type sized []byte
 func (s sized) Size() int { return len(s) }
 
 func MakeSized(first byte) sized { return sized{first, 7} }
+
+// badge is an unexported named basic type with an exported value-receiver
+// method, so a value of it is comparable and implements the emulated interface.
+type badge int
+
+func (b badge) Val() int { return int(b) }
+
+func MakeBadge(n int) badge { return badge(n) }
 
 // pointed is an unexported named slice type whose only method has a pointer
 // receiver, so a value of it does not implement the interface that emulates the
@@ -1381,6 +1424,44 @@ func main() {
 		r = other.MakeRank(5)
 	}
 	println(int(r*2), collisionMarker, secondCollisionMarker, collideDelta(1), collideDelta(-1))
+	println("alias signature", aliasParam(other.MakeBlob(1)), aliasVariadic(other.MakeBlob(2), other.MakeBlob(3)), aliasNested(other.MakeBlob(4)))
+}
+
+// An exported alias of another package's unexported named type is a name the
+// converted file can write, so the flattened signatures and bodies keep its
+// length and method set instead of spelling the emulated interface.
+//
+//garble:controlflow flatten_passes=1
+func aliasParam(b other.Blob) int {
+	_ = b.Size()
+	return len(b)
+}
+
+//garble:controlflow flatten_passes=1
+func aliasVariadic(bs ...other.Blob) int {
+	total := 0
+	for _, b := range bs {
+		total += len(b) + b.Size()
+	}
+	return total
+}
+
+//garble:controlflow flatten_passes=1
+func aliasNested(blob other.Blob) int {
+	slice := []other.Blob{blob}
+	table := map[string]other.Blob{"k": blob}
+	holder := other.Holder{Data: blob}
+	fn := func(b other.Blob) other.Blob { return b }
+	total := len(slice) + len(slice[0]) + len(table["k"]) + len(holder.Data) + len(fn(blob))
+	return total + aliasResult(true).Size()
+}
+
+//garble:controlflow flatten_passes=1
+func aliasResult(cond bool) other.Blob {
+	if cond {
+		return other.MakeBlob(5)
+	}
+	return nil
 }
 -- writable/GARBLE_controlflow.go --
 package main
@@ -1410,6 +1491,19 @@ package other
 type Rank int
 
 func MakeRank(n int) Rank { return Rank(n) }
+
+type blob []byte
+
+func (b blob) Size() int { return len(b) }
+
+func MakeBlob(n int) blob { return blob{byte(n), 2, 3, 4} }
+
+// Blob is an exported alias of the unexported named type blob.
+type Blob = blob
+
+type Holder struct {
+	Data Blob
+}
 -- mixed/main.go --
 package main
 
@@ -1620,3 +1714,39 @@ func Make(n int) hidden { return hidden{n: n} }
 func (h hidden) Value() int { return h.n }
 
 func (h hidden) Echo[T any](v T) T { return v }
+-- typedarg/main.go --
+package main
+
+import "test/main/typedarg/other"
+
+// b crosses a block boundary and is used both through its method set, Size,
+// and as an argument to a function whose parameter is the unexported named
+// type. The emulated interface keeps Size but cannot be passed to Sum, and the
+// underlying type keeps Sum but has no method set.
+//
+//garble:controlflow flatten_passes=1
+func work(cond bool) int {
+	b := other.MakeBlob(1)
+	if cond {
+		b = other.MakeBlob(2)
+	}
+	return b.Size() + other.Sum(b)
+}
+
+func main() { println(work(true), work(false)) }
+-- typedarg/other/other.go --
+package other
+
+type blob []byte
+
+func (b blob) Size() int { return len(b) }
+
+func MakeBlob(n int) blob { return blob{byte(n), 2, 3, 4} }
+
+func Sum(b blob) int {
+	s := 0
+	for _, v := range b {
+		s += int(v)
+	}
+	return s
+}
