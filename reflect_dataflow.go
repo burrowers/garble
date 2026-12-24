@@ -196,11 +196,13 @@ func (ri *reflectInspector) extractReflectFunction(fun *ssa.Function, step int) 
 				if instr.X != nil && hasInterfaceData(instr.X.Type()) {
 					fn.sites = append(fn.sites, reflectSite{value: instr.X, panicValue: true})
 				}
-			case *ssa.Send:
+			case *ssa.Send, *ssa.Select:
 				// A caller can reflect on a value sent to its channel.
-				if hasInterfaceData(instr.X.Type()) && !localChannel(instr.Chan) {
-					fn.sites = append(fn.sites, reflectSite{value: instr.X})
-				}
+				channelSendStates(instr, func(ch, value ssa.Value) {
+					if hasInterfaceData(value.Type()) && !localChannel(ch) {
+						fn.sites = append(fn.sites, reflectSite{value: value})
+					}
+				})
 			case *ssa.Store:
 				gateType = instr.Addr.Type()
 				site.value = instr.Val

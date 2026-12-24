@@ -9,8 +9,22 @@ func local() {
 	c <- struct{ Private int }{1}
 	<-c
 }
+func localSelect() {
+	c := make(chan any, 1)
+	select {
+	case c <- struct{ PrivateSelect int }{1}:
+	default:
+	}
+	<-c
+}
 func foreign(c chan any) {
 	c <- struct{ Shared int }{2}
+}
+func foreignSelect(c chan any) {
+	select {
+	case c <- struct{ SharedSelect int }{3}:
+	default:
+	}
 }
 `)
 	restoreOnCleanup(t, &flagSeed)
@@ -19,16 +33,18 @@ func foreign(c chan any) {
 		ReflectedObjects: map[string]bool{}, ReflectObjectNames: map[string]string{},
 	}}
 	ri.recordReflection(pkg)
-	shared := false
+	shared := map[string]bool{}
 	for _, name := range ri.result.ReflectObjectNames {
 		switch name {
-		case "Private":
-			t.Error("local send recorded the private field")
-		case "Shared":
-			shared = true
+		case "Private", "PrivateSelect":
+			t.Errorf("local send recorded the private field %s", name)
+		case "Shared", "SharedSelect":
+			shared[name] = true
 		}
 	}
-	if !shared {
-		t.Error("send on caller's channel lost the field name")
+	for _, name := range []string{"Shared", "SharedSelect"} {
+		if !shared[name] {
+			t.Errorf("send on caller's channel lost the field name %s", name)
+		}
 	}
 }
