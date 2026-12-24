@@ -17,10 +17,23 @@ stderr 'relocation target main\.missingFunction not defined'
 stderr 'relocation target test/main/linker/lib\.OriginalType\.MissingMethod not defined'
 ! stdout .
 
+# A failed -X assignment names a package-level variable and its type, so the
+# reversed copy has to restore both while the diagnostic stays obfuscated.
+! exec garble build -ldflags='-X=main.missingVar=x' -o missingvar$exe ./linker
+stderr 'main\.[A-Za-z0-9_]+: cannot set with -X: not a var of type string'
+stderr 'garble: build errors with original names:'
+stderr 'main\.missingVar: cannot set with -X: not a var of type string'
+stderr '\(type:main\.namedString\)'
+! stdout .
+
 -- linker/main.go --
 package main
 
 import "test/main/linker/lib"
+
+type namedString string
+
+var missingVar namedString
 
 func missingFunction()
 
