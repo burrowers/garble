@@ -84,6 +84,10 @@ type sharedCacheType struct {
 	// cannot import main, so that hash would go stale when only main changes.
 	MainLinknameTargets []string
 
+	// LinknameReferrers maps the target of each //go:linkname outside std
+	// to the import paths of the packages which contain the directive.
+	LinknameReferrers map[string][]string
+
 	// GoCmd is [GoEnv.GOROOT]/bin/go, so that we run exactly the same version
 	// of the Go tool that the original "go build" invocation did.
 	GoCmd string
@@ -405,6 +409,23 @@ func (p *listedPackage) toObfuscate() bool {
 
 func (p *listedPackage) isMainLinknameTarget(name string) bool {
 	return p.Name == "main" && p.ForTest == "" && slices.Contains(sharedCache.MainLinknameTargets, name)
+}
+
+// linknamedByDep reports whether a dependency of p linknames p's package-level
+// name. That dependency compiles without knowing p's identity, so p has to emit
+// the symbol under its original name. This is safe to cache, as p's build ID
+// covers its dependencies.
+func (p *listedPackage) linknamedByDep(name string) bool {
+	referrers := sharedCache.LinknameReferrers[p.baseImportPath()+"."+name]
+	if len(referrers) == 0 || !token.IsIdentifier(name) {
+		return false
+	}
+	// Main's symbols do not use its import path; see MainLinknameTargets.
+	// Assembly would keep referring to the obfuscated symbol.
+	if p.Name == "main" && p.ForTest == "" || len(p.SFiles) > 0 {
+		return false
+	}
+	return slices.ContainsFunc(referrers, p.hasDep)
 }
 
 func (p *listedPackage) hasDep(path string) bool {
@@ -827,10 +848,11 @@ var sourceOverlay = sync.OnceValue(func() map[string]string {
 	return overlay
 })
 
-// mainLinknameTargets scans before compilation: with multiple mains, a referrer
+// scanLinknameTargets scans before compilation: with multiple mains, a referrer
 // need not compile before the main whose names it pins.
-func mainLinknameTargets() ([]string, error) {
+func scanLinknameTargets() (mainTargets []string, referrers map[string][]string, _ error) {
 	targets := make(map[string]bool)
+	referrers = make(map[string][]string)
 	overlay := sourceOverlay()
 	for _, lpkg := range sharedCache.ListedPackages.all() {
 		for _, path := range lpkg.CompiledGoFiles {
@@ -842,18 +864,26 @@ func mainLinknameTargets() ([]string, error) {
 				continue // generated file no longer retained by go list
 			}
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
-			collectMainLinknameTargets(src, targets)
+			for _, target := range linknameTargets(src) {
+				if name, ok := strings.CutPrefix(target, "main."); ok {
+					collectMainLinknameTarget(name, targets)
+				} else if !lpkg.Standard {
+					referrers[target] = append(referrers[target], lpkg.ImportPath)
+				}
+			}
 		}
 	}
-	return slices.Sorted(maps.Keys(targets)), nil
+	return slices.Sorted(maps.Keys(targets)), referrers, nil
 }
 
-func collectMainLinknameTargets(src []byte, targets map[string]bool) {
+// linknameTargets returns the target of every two-argument //go:linkname in src.
+func linknameTargets(src []byte) []string {
 	if !bytes.Contains(src, []byte("//go:linkname")) {
-		return
+		return nil
 	}
+	var targets []string
 	// Scan comments rather than lines so raw strings and block comments cannot
 	// accidentally disable obfuscation. The compiler diagnoses invalid source.
 	var scan scanner.Scanner
@@ -861,28 +891,26 @@ func collectMainLinknameTargets(src []byte, targets map[string]bool) {
 	for {
 		_, tok, text := scan.Scan()
 		if tok == token.EOF {
-			return
+			return targets
 		}
 		if tok != token.COMMENT {
 			continue
 		}
-		fields := ah.LinknameFields(text)
-		if len(fields) != 3 {
-			continue
+		if fields := ah.LinknameFields(text); len(fields) == 3 {
+			targets = append(targets, fields[2])
 		}
-		name, ok := strings.CutPrefix(fields[2], "main.")
-		if !ok {
-			continue
-		}
-		if receiver, method, ok := strings.Cut(name, "."); ok {
-			targets[strings.Trim(receiver, "(*)")] = true
-			if token.IsExported(method) {
-				continue // the shared exported method hash does not depend on main
-			}
-			name = method
-		}
-		targets[name] = true
 	}
+}
+
+func collectMainLinknameTarget(name string, targets map[string]bool) {
+	if receiver, method, ok := strings.Cut(name, "."); ok {
+		targets[strings.Trim(receiver, "(*)")] = true
+		if token.IsExported(method) {
+			return // the shared exported method hash does not depend on main
+		}
+		name = method
+	}
+	targets[name] = true
 }
 
 // appendListedPackages gets information about the current package
