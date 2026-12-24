@@ -208,6 +208,23 @@ func scanPackageInstrs(ssaPkg *ssa.Package, visit func(*ssa.Function, ssa.Instru
 	}, func(*types.Func) {})
 }
 
+// channelSendStates calls visit for every send of a value into a channel in
+// inst, covering an ordinary *ssa.Send and the send cases of a *ssa.Select.
+// A select with a default or several cases is an *ssa.Select whose send cases
+// store their value in States[i].Send with Dir == types.SendOnly.
+func channelSendStates(inst ssa.Instruction, visit func(ch, value ssa.Value)) {
+	switch inst := inst.(type) {
+	case *ssa.Send:
+		visit(inst.Chan, inst.X)
+	case *ssa.Select:
+		for _, state := range inst.States {
+			if state.Dir == types.SendOnly {
+				visit(state.Chan, state.Send)
+			}
+		}
+	}
+}
+
 // indexGlobalStores records the values written into package-level variables.
 // SSA does not maintain referrers for a *ssa.Global, so the writes have to be
 // collected by walking the package's functions once. A package-level variable
@@ -232,10 +249,12 @@ func (ri *reflectInspector) indexGlobalStores(ssaPkg *ssa.Package) {
 			if global := globalOfAddr(inst.Map); global != nil {
 				ri.globalStores[global] = append(ri.globalStores[global], inst.Value)
 			}
-		case *ssa.Send:
-			if global := globalOfAddr(inst.Chan); global != nil {
-				ri.globalStores[global] = append(ri.globalStores[global], inst.X)
-			}
+		case *ssa.Send, *ssa.Select:
+			channelSendStates(inst, func(ch, value ssa.Value) {
+				if global := globalOfAddr(ch); global != nil {
+					ri.globalStores[global] = append(ri.globalStores[global], value)
+				}
+			})
 		}
 	})
 }
@@ -504,30 +523,35 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 						ri.addResultParam(reflectResultParam{Func: name, Param: param, Result: i})
 					}
 				}
-			case *ssa.Send:
-				if name == "" || !hasInterfaceData(inst.X.Type()) {
+			case *ssa.Send, *ssa.Select:
+				if name == "" {
 					return
 				}
-				params := ri.paramSources(fun, inst.X)
-				if len(params) == 0 {
-					return
-				}
-				chanParam, recv, ok := containerParamSource(fun, inst.Chan)
-				if ok {
-					for _, param := range params {
-						ri.addContainerStore(reflectContainerStore{
-							Func: name, Param: param, Container: chanParam, Recv: recv, Channel: true,
-						})
+				channelSendStates(inst, func(ch, value ssa.Value) {
+					if !hasInterfaceData(value.Type()) {
+						return
 					}
-					return
-				}
-				if global := globalOfAddr(inst.Chan); global != nil {
-					for _, param := range params {
-						ri.addParamStore(reflectParamStore{
-							Func: name, Param: param, Field: -1, Global: globalPositionName(global),
-						})
+					params := ri.paramSources(fun, value)
+					if len(params) == 0 {
+						return
 					}
-				}
+					chanParam, recv, ok := containerParamSource(fun, ch)
+					if ok {
+						for _, param := range params {
+							ri.addContainerStore(reflectContainerStore{
+								Func: name, Param: param, Container: chanParam, Recv: recv, Channel: true,
+							})
+						}
+						return
+					}
+					if global := globalOfAddr(ch); global != nil {
+						for _, param := range params {
+							ri.addParamStore(reflectParamStore{
+								Func: name, Param: param, Field: -1, Global: globalPositionName(global),
+							})
+						}
+					}
+				})
 			case ssa.CallInstruction:
 				if name == "" {
 					return
@@ -644,6 +668,17 @@ func localChannel(ch ssa.Value) bool {
 		switch use := ref.(type) {
 		case *ssa.Send:
 			if use.Chan != c {
+				return false
+			}
+		case *ssa.Select:
+			used := false
+			for _, state := range use.States {
+				if state.Chan == c {
+					used = true
+					break
+				}
+			}
+			if !used {
 				return false
 			}
 		case *ssa.UnOp:
@@ -1661,7 +1696,7 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 	// A channel of interface values hands the concrete types sent through it
 	// to whoever reflects on a received value. The send need not be in this
 	// function: it can sit behind a channel parameter or a closure.
-	if _, ok := val.Type().(*types.Chan); ok {
+	if _, ok := val.Type().Underlying().(*types.Chan); ok {
 		ri.recordChannelSends(fun, val, visited)
 	}
 
@@ -2020,14 +2055,17 @@ func (ri *reflectInspector) recordChannelSends(fun *ssa.Function, ch ssa.Value, 
 		}
 		for _, ref := range *refs {
 			switch ref := ref.(type) {
-			case *ssa.Send:
-				if ref.Chan == ch {
+			case *ssa.Send, *ssa.Select:
+				channelSendStates(ref, func(chanVal, value ssa.Value) {
+					if chanVal != ch {
+						return
+					}
 					// The value can be a parameter of this function, whose
 					// callers then hand their own arguments to reflection.
-					if param := ri.recordArgReflected(fun, ref.X, visited); param != nil {
+					if param := ri.recordArgReflected(fun, value, visited); param != nil {
 						ri.markReflectedParam(fun, param)
 					}
-				}
+				})
 			case *ssa.MakeClosure:
 				if closure, ok := ref.Fn.(*ssa.Function); ok {
 					walkBound(closure, ref.Bindings, ch)
@@ -2042,7 +2080,7 @@ func (ri *reflectInspector) recordChannelSends(fun *ssa.Function, ch ssa.Value, 
 			case *ssa.ChangeType:
 				// Passing the channel where only one direction is allowed
 				// converts it, and the send uses the converted value.
-				if _, ok := ref.Type().(*types.Chan); ok {
+				if _, ok := ref.Type().Underlying().(*types.Chan); ok {
 					walk(fun, ref)
 				}
 			case *ssa.Slice:

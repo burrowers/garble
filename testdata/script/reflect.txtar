@@ -775,6 +775,7 @@ func main() {
 	checkCrossPackageAny()
 	checkMapAndChanAny()
 	checkCommaOkAny()
+	checkSelectSendAny()
 	checkChanTransportAny()
 	checkProducerAny()
 	checkForeignStores()
@@ -2030,6 +2031,90 @@ func checkCommaOkAny() {
 	assertConcreteCommaAny(&assertConcreteCommaRow{AssertConcreteCommaAlpha: "a", AssertConcreteCommaBeta: 1})
 }
 
+// A select send case stores its value in an *ssa.Select state rather than an
+// *ssa.Send, so the value's concrete type must be recorded from the state.
+// Each route has its own struct type, because identical shapes hash their
+// field names identically.
+type selectSendDefaultRow struct {
+	SelectSendDefaultAlpha string
+	SelectSendDefaultBeta  int
+}
+
+type selectSendClosureRow struct {
+	SelectSendClosureAlpha string
+	SelectSendClosureBeta  int
+}
+
+type selectSendParamRow struct {
+	SelectSendParamAlpha string
+	SelectSendParamBeta  int
+}
+
+type selectSendGlobalRow struct {
+	SelectSendGlobalAlpha string
+	SelectSendGlobalBeta  int
+}
+
+type selectSendNamedRow struct {
+	SelectSendNamedAlpha string
+	SelectSendNamedBeta  int
+}
+
+type selectSendNamedOrdRow struct {
+	SelectSendNamedOrdAlpha string
+	SelectSendNamedOrdBeta  int
+}
+
+type selectSendNamedChan chan any
+
+var selectSendGlobalChan = make(chan any, 1)
+
+func selectSendParam(c chan<- any, v any) {
+	select {
+	case c <- v:
+	default:
+	}
+}
+
+func checkSelectSendAny() {
+	local := make(chan any, 1)
+	select {
+	case local <- &selectSendDefaultRow{SelectSendDefaultAlpha: "a", SelectSendDefaultBeta: 1}:
+	default:
+	}
+	reportField("select send default any", <-local, "SelectSendDefaultAlpha")
+
+	closureChan := make(chan any, 1)
+	func() {
+		select {
+		case closureChan <- &selectSendClosureRow{SelectSendClosureAlpha: "b", SelectSendClosureBeta: 2}:
+		default:
+		}
+	}()
+	reportField("select send closure any", <-closureChan, "SelectSendClosureAlpha")
+
+	paramChan := make(chan any, 1)
+	selectSendParam(paramChan, &selectSendParamRow{SelectSendParamAlpha: "c", SelectSendParamBeta: 3})
+	reportField("select send param any", <-paramChan, "SelectSendParamAlpha")
+
+	select {
+	case selectSendGlobalChan <- &selectSendGlobalRow{SelectSendGlobalAlpha: "d", SelectSendGlobalBeta: 4}:
+	default:
+	}
+	reportField("select send global any", <-selectSendGlobalChan, "SelectSendGlobalAlpha")
+
+	named := make(selectSendNamedChan, 1)
+	select {
+	case named <- &selectSendNamedRow{SelectSendNamedAlpha: "e", SelectSendNamedBeta: 5}:
+	default:
+	}
+	reportField("select send named chan any", <-named, "SelectSendNamedAlpha")
+
+	namedOrd := make(selectSendNamedChan, 1)
+	namedOrd <- &selectSendNamedOrdRow{SelectSendNamedOrdAlpha: "f", SelectSendNamedOrdBeta: 6}
+	reportField("named chan any", <-namedOrd, "SelectSendNamedOrdAlpha")
+}
+
 // Concrete values that reach reflection only through callbacks. Each row has
 // its own field names, since hashWithStruct gives identical shapes the same
 // hashed field names.
@@ -2826,6 +2911,14 @@ func SetHolder(v any) { Holder.Value = v }
 // SendChan sends the value through an interface-typed channel parameter.
 func SendChan(ch chan any, v any) { ch <- v }
 
+// SendSelectChan sends the value through a select send case.
+func SendSelectChan(ch chan any, v any) {
+	select {
+	case ch <- v:
+	default:
+	}
+}
+
 // SendChanOnly sends the value through a send-only channel parameter.
 func SendChanOnly(ch chan<- any, v any) { ch <- v }
 
@@ -3134,6 +3227,11 @@ type foreignPtrMethodPayload struct {
 	ForeignPtrMethodBeta  int
 }
 
+type foreignSelectSendPayload struct {
+	ForeignSelectSendAlpha string
+	ForeignSelectSendBeta  int
+}
+
 func checkForeignChan() {
 	direct := make(chan any, 1)
 	foreignstore.SendChan(direct, foreignSendPayload{ForeignSendAlpha: "a", ForeignSendBeta: 1})
@@ -3183,6 +3281,10 @@ func checkForeignChan() {
 	own := make(chan any, 1)
 	foreignstore.SendOwn(own)
 	reportForeign("chan own", <-own, "OwnSendAlpha")
+
+	selectSend := make(chan any, 1)
+	foreignstore.SendSelectChan(selectSend, foreignSelectSendPayload{ForeignSelectSendAlpha: "l", ForeignSelectSendBeta: 12})
+	reportForeign("chan select send", <-selectSend, "ForeignSelectSendAlpha")
 }
 
 func reportForeign(route string, value any, field string) {
@@ -3555,6 +3657,12 @@ assert comma any: ok=true {"AssertCommaAlpha":"a","AssertCommaBeta":1} <nil> tru
 assert switch any: {"AssertSwitchAlpha":"a","AssertSwitchBeta":1} <nil> true "a"
 assert concrete any: {"AssertConcreteAlpha":"a","AssertConcreteBeta":1} <nil> true "a"
 assert concrete comma any: ok=true {"AssertConcreteCommaAlpha":"a","AssertConcreteCommaBeta":1} <nil> true "a"
+select send default any: {"SelectSendDefaultAlpha":"a","SelectSendDefaultBeta":1} <nil> true "a"
+select send closure any: {"SelectSendClosureAlpha":"b","SelectSendClosureBeta":2} <nil> true "b"
+select send param any: {"SelectSendParamAlpha":"c","SelectSendParamBeta":3} <nil> true "c"
+select send global any: {"SelectSendGlobalAlpha":"d","SelectSendGlobalBeta":4} <nil> true "d"
+select send named chan any: {"SelectSendNamedAlpha":"e","SelectSendNamedBeta":5} <nil> true "e"
+named chan any: {"SelectSendNamedOrdAlpha":"f","SelectSendNamedOrdBeta":6} <nil> true "f"
 chan param any: {"ChanParamAlpha":"a","ChanParamBeta":1} <nil> true "a"
 chan closure any: {"ChanClosureAlpha":"a","ChanClosureBeta":1} <nil> true "a"
 chan field any: {"ChanFieldAlpha":"a","ChanFieldBeta":1} <nil> true "a"
@@ -3609,6 +3717,7 @@ foreign store chan slice: type=foreignChanSlicePayload field=ForeignChanSliceAlp
 foreign store chan wrap: type=foreignChanWrapPayload field=ForeignChanWrapAlpha ok=true
 foreign store chan ptr method: type=foreignPtrMethodPayload field=ForeignPtrMethodAlpha ok=true
 foreign store chan own: type=OwnSend field=OwnSendAlpha ok=true
+foreign store chan select send: type=foreignSelectSendPayload field=ForeignSelectSendAlpha ok=true
 local return direct: [{"LocalReturnDirectField":"a"}]
 local return identity: {"LocalReturnIdentityField":"b"}
 local return named: {"LocalReturnNamedField":"c"}
