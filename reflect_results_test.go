@@ -2,6 +2,7 @@ package main
 
 import (
 	"go/ast"
+	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
@@ -12,16 +13,16 @@ import (
 	"golang.org/x/tools/go/ssa/ssautil"
 )
 
-func buildTestSSAPackage(t *testing.T, src string) *ssa.Package {
-	t.Helper()
+func buildTestSSAPackage(tb testing.TB, src string) *ssa.Package {
+	tb.Helper()
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "p.go", src, 0)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
-	pkg, _, err := ssautil.BuildPackage(&types.Config{}, fset, types.NewPackage(file.Name.Name, file.Name.Name), []*ast.File{file}, 0)
+	pkg, _, err := ssautil.BuildPackage(&types.Config{Importer: importer.Default()}, fset, types.NewPackage(file.Name.Name, file.Name.Name), []*ast.File{file}, 0)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	return pkg
 }
