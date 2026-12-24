@@ -126,10 +126,12 @@ type VarUses struct {
 	// declaration: the underlying type has no methods, and the interface has
 	// neither the exact type nor the structure.
 	//
-	// Exact is not set for uses that an interface value also supports, such as
-	// comparing the value with nil or with another value of its own type, so
-	// a group whose only other use is one of those keeps its interface and
-	// keeps building.
+	// Exact is not set for comparing the value with another value of its own
+	// type, which an interface value compares exactly, or with nil when the
+	// value's own type is an interface. Comparing a non-interface nil-able
+	// value with nil needs its exact type: an interface holding a typed nil is
+	// not nil, so the emulated interface would silently change the result and
+	// a group with both that comparison and the method set fails closed.
 	Exact bool
 	// GenericMethod reports a use that calls a method with type parameters of
 	// its own. An interface method cannot declare them, so the emulated
