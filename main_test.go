@@ -530,7 +530,7 @@ func TestSplitFlagsFromArgs(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			flags, args := splitFlagsFromArgs(test.args)
+			flags, args := splitFlagsFromArgs(test.args, booleanFlags)
 			got := [2][]string{flags, args}
 
 			qt.Assert(t, qt.DeepEquals(got, test.want))
@@ -562,7 +562,7 @@ func TestTestBooleanFlags(t *testing.T) {
 	for _, name := range []string{"artifacts", "benchmem", "failfast", "fullpath", "short", "v"} {
 		for _, prefix := range []string{"-", "-test.", "--test."} {
 			arg := prefix + name
-			flags, args := splitFlagsFromArgs([]string{arg, "pkg"})
+			flags, args := splitFlagsFromArgs([]string{arg, "pkg"}, booleanFlags)
 			qt.Assert(t, qt.DeepEquals(flags, []string{arg}))
 			qt.Assert(t, qt.DeepEquals(args, []string{"pkg"}))
 			forwarded, _ := filterForwardBuildFlags([]string{arg, "-tags", "tag"})
