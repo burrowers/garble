@@ -60,6 +60,7 @@ func loadExportPlan(patterns []string) (*packages.Module, []exportLoadedBuild, *
 			}
 			selected[pkg.PkgPath] = true
 		}
+		plan.collectAPIEmbedded(pkgs)
 		loaded = append(loaded, exportLoadedBuild{exportBuild: build, packages: pkgs})
 	}
 	plan.paths = exportPackagePaths(module.Path, selected)
@@ -124,20 +125,6 @@ func (e *sourceExporter) checkPackage(pkg *packages.Package) error {
 				}
 			}
 		}
-		for node := range ast.Preorder(file) {
-			structType, ok := node.(*ast.StructType)
-			if !ok {
-				continue
-			}
-			for _, field := range structType.Fields.List {
-				if len(field.Names) != 0 {
-					continue
-				}
-				if named := namedType(pkg.TypesInfo.TypeOf(field.Type)); named != nil && named.Exported() {
-					e.embedded[exportTypeIdentity(named)] = true
-				}
-			}
-		}
 	}
 	return nil
 }
@@ -147,4 +134,122 @@ func exportTypeIdentity(named *types.TypeName) string {
 		return named.Name()
 	}
 	return named.Pkg().Path() + "." + named.Name()
+}
+
+// collectAPIEmbedded records the exported named types embedded in structs that
+// are reachable from the exported API of public packages. Embedded field names
+// of those structs are part of the public API, so both the field and its type
+// must keep their spelling. Structs outside that reach, such as unexported
+// structs used only inside an implementation, keep the ordinary renaming rule.
+func (e *sourceExporter) collectAPIEmbedded(pkgs []*packages.Package) {
+	w := apiReachability{plan: e, seen: make(map[types.Type]bool)}
+	for _, pkg := range pkgs {
+		if pkg.Types == nil {
+			continue
+		}
+		rel := strings.TrimPrefix(pkg.PkgPath, e.module)
+		if strings.Contains(rel+"/", "/internal/") {
+			continue
+		}
+		scope := pkg.Types.Scope()
+		for _, name := range scope.Names() {
+			if token.IsExported(name) {
+				w.walkObject(scope.Lookup(name))
+			}
+		}
+	}
+}
+
+type apiReachability struct {
+	plan *sourceExporter
+	seen map[types.Type]bool
+}
+
+func (w *apiReachability) walkObject(obj types.Object) {
+	if obj != nil {
+		w.walkType(obj.Type())
+	}
+}
+
+func (w *apiReachability) localNamed(t *types.Named) bool {
+	obj := t.Obj()
+	if obj == nil || obj.Pkg() == nil {
+		return false
+	}
+	path := obj.Pkg().Path()
+	return path == w.plan.module || strings.HasPrefix(path, w.plan.module+"/")
+}
+
+func (w *apiReachability) walkType(t types.Type) {
+	if t == nil {
+		return
+	}
+	t = types.Unalias(t)
+	if w.seen[t] {
+		return
+	}
+	w.seen[t] = true
+	switch t := t.(type) {
+	case *types.Named:
+		for i := range t.TypeArgs().Len() {
+			w.walkType(t.TypeArgs().At(i))
+		}
+		if !w.localNamed(t) {
+			return
+		}
+		params := t.TypeParams()
+		for i := range params.Len() {
+			w.walkType(params.At(i).Constraint())
+		}
+		w.walkType(t.Underlying())
+		for i := range t.NumMethods() {
+			if method := t.Method(i); method.Exported() {
+				w.walkType(method.Type())
+			}
+		}
+	case *types.Struct:
+		for i := range t.NumFields() {
+			field := t.Field(i)
+			if field.Embedded() {
+				if named := namedType(field.Type()); named != nil && named.Exported() {
+					w.plan.embedded[exportTypeIdentity(named)] = true
+				}
+			}
+			w.walkType(field.Type())
+		}
+	case *types.Pointer:
+		w.walkType(t.Elem())
+	case *types.Slice:
+		w.walkType(t.Elem())
+	case *types.Array:
+		w.walkType(t.Elem())
+	case *types.Map:
+		w.walkType(t.Key())
+		w.walkType(t.Elem())
+	case *types.Chan:
+		w.walkType(t.Elem())
+	case *types.Signature:
+		w.walkType(t.Params())
+		w.walkType(t.Results())
+		if t.Recv() != nil {
+			w.walkType(t.Recv().Type())
+		}
+	case *types.Tuple:
+		for i := range t.Len() {
+			w.walkType(t.At(i).Type())
+		}
+	case *types.Interface:
+		for i := range t.NumEmbeddeds() {
+			w.walkType(t.EmbeddedType(i))
+		}
+		for i := range t.NumMethods() {
+			w.walkType(t.Method(i).Type())
+		}
+	case *types.TypeParam:
+		w.walkType(t.Constraint())
+	case *types.Union:
+		for i := range t.Len() {
+			w.walkType(t.Term(i).Type())
+		}
+	}
 }
