@@ -14,7 +14,6 @@ import (
 	"flag"
 	"fmt"
 	"go/token"
-	"go/types"
 	"go/version"
 	"io"
 	"io/fs"
@@ -358,7 +357,7 @@ func mainErr(args []string) error {
 					}
 					// Aliases can coalesce with another package's BSS definition,
 					// losing the R_KEEP edge that retains the owner's initializer.
-					if tf.linknamedGlobals[tf.info.Defs[init.Global].(*types.Var)] {
+					if tf.linknamedGlobals[tf.info.Defs[init.Global]] {
 						continue
 					}
 					certificates[init.Global.Name] = init.Factory
@@ -700,7 +699,7 @@ This command wraps "go %s". Below is its help:
 		return nil, listErr
 	}
 
-	if sharedCache.MainLinknameTargets, err = mainLinknameTargets(); err != nil {
+	if sharedCache.MainLinknameTargets, sharedCache.LinknameReferrers, err = scanLinknameTargets(); err != nil {
 		return nil, err
 	}
 

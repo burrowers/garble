@@ -381,8 +381,8 @@ func (z packageError) Msgsize() (s int) {
 // MarshalMsg implements msgp.Marshaler
 func (z *sharedCacheType) MarshalMsg(b []byte) (o []byte, err error) {
 	o = msgp.Require(b, z.Msgsize())
-	// array header, size 13
-	o = append(o, 0x9d)
+	// array header, size 14
+	o = append(o, 0x9e)
 	o = msgp.AppendArrayHeader(o, uint32(len(z.Words)))
 	for za0001 := range z.Words {
 		o = msgp.AppendString(o, z.Words[za0001])
@@ -410,6 +410,14 @@ func (z *sharedCacheType) MarshalMsg(b []byte) (o []byte, err error) {
 	o = msgp.AppendArrayHeader(o, uint32(len(z.MainLinknameTargets)))
 	for za0004 := range z.MainLinknameTargets {
 		o = msgp.AppendString(o, z.MainLinknameTargets[za0004])
+	}
+	o = msgp.AppendMapHeader(o, uint32(len(z.LinknameReferrers)))
+	for za0005, za0006 := range z.LinknameReferrers {
+		o = msgp.AppendString(o, za0005)
+		o = msgp.AppendArrayHeader(o, uint32(len(za0006)))
+		for za0007 := range za0006 {
+			o = msgp.AppendString(o, za0006[za0007])
+		}
 	}
 	o = msgp.AppendString(o, z.GoCmd)
 	// map header, size 5
@@ -439,8 +447,8 @@ func (z *sharedCacheType) UnmarshalMsg(bts []byte) (o []byte, err error) {
 		err = msgp.WrapError(err)
 		return
 	}
-	if zb0001 != 13 {
-		err = msgp.ArrayError{Wanted: 13, Got: zb0001}
+	if zb0001 != 14 {
+		err = msgp.ArrayError{Wanted: 14, Got: zb0001}
 		return
 	}
 	var zb0002 uint32
@@ -548,21 +556,61 @@ func (z *sharedCacheType) UnmarshalMsg(bts []byte) (o []byte, err error) {
 			return
 		}
 	}
+	var zb0005 uint32
+	zb0005, bts, err = msgp.ReadMapHeaderBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "LinknameReferrers")
+		return
+	}
+	if z.LinknameReferrers == nil {
+		z.LinknameReferrers = make(map[string][]string, zb0005)
+	} else if len(z.LinknameReferrers) > 0 {
+		clear(z.LinknameReferrers)
+	}
+	var field []byte
+	_ = field
+	for zb0005 > 0 {
+		var za0006 []string
+		zb0005--
+		var za0005 string
+		za0005, bts, err = msgp.ReadStringBytes(bts)
+		if err != nil {
+			err = msgp.WrapError(err, "LinknameReferrers")
+			return
+		}
+		var zb0006 uint32
+		zb0006, bts, err = msgp.ReadArrayHeaderBytes(bts)
+		if err != nil {
+			err = msgp.WrapError(err, "LinknameReferrers", za0005)
+			return
+		}
+		if cap(za0006) >= int(zb0006) {
+			za0006 = (za0006)[:zb0006]
+		} else {
+			za0006 = make([]string, zb0006)
+		}
+		for za0007 := range za0006 {
+			za0006[za0007], bts, err = msgp.ReadStringBytes(bts)
+			if err != nil {
+				err = msgp.WrapError(err, "LinknameReferrers", za0005, za0007)
+				return
+			}
+		}
+		z.LinknameReferrers[za0005] = za0006
+	}
 	z.GoCmd, bts, err = msgp.ReadStringBytes(bts)
 	if err != nil {
 		err = msgp.WrapError(err, "GoCmd")
 		return
 	}
-	var field []byte
-	_ = field
-	var zb0005 uint32
-	zb0005, bts, err = msgp.ReadMapHeaderBytes(bts)
+	var zb0007 uint32
+	zb0007, bts, err = msgp.ReadMapHeaderBytes(bts)
 	if err != nil {
 		err = msgp.WrapError(err, "GoEnv")
 		return
 	}
-	for zb0005 > 0 {
-		zb0005--
+	for zb0007 > 0 {
+		zb0007--
 		field, bts, err = msgp.ReadMapKeyZC(bts)
 		if err != nil {
 			err = msgp.WrapError(err, "GoEnv")
@@ -630,6 +678,16 @@ func (z *sharedCacheType) Msgsize() (s int) {
 	s += msgp.BytesPrefixSize + len(z.BinaryContentID) + msgp.ArrayHeaderSize + (sha256.Size * (msgp.ByteSize)) + msgp.ArrayHeaderSize
 	for za0004 := range z.MainLinknameTargets {
 		s += msgp.StringPrefixSize + len(z.MainLinknameTargets[za0004])
+	}
+	s += msgp.MapHeaderSize
+	if z.LinknameReferrers != nil {
+		for za0005, za0006 := range z.LinknameReferrers {
+			_ = za0006
+			s += msgp.StringPrefixSize + len(za0005) + msgp.ArrayHeaderSize
+			for za0007 := range za0006 {
+				s += msgp.StringPrefixSize + len(za0006[za0007])
+			}
+		}
 	}
 	s += msgp.StringPrefixSize + len(z.GoCmd) + 1 + 5 + msgp.StringPrefixSize + len(z.GoEnv.GOOS) + 7 + msgp.StringPrefixSize + len(z.GoEnv.GOARCH) + 10 + msgp.StringPrefixSize + len(z.GoEnv.GOVERSION) + 7 + msgp.StringPrefixSize + len(z.GoEnv.GOROOT) + 8 + msgp.StringPrefixSize + len(z.GoEnv.GOFLAGS)
 	return

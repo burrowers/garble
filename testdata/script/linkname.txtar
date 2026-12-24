@@ -14,10 +14,11 @@ cmp stderr main.stderr
 ! exec garble build -o blocked-bin$exe ./blocked
 stderr 'link: main: invalid reference to time.runtimeNow'
 
-# TODO: a dependency can linkname symbols of a package which imports it.
-# The declarations are obfuscated while the directives keep their original names.
-! exec garble build -o importer-bin$exe ./importer
-stderr 'relocation target test/main/importer/setter.hook not defined'
+# A dependency can linkname symbols of a package which imports it.
+exec garble build -o importer-bin$exe ./importer
+! stderr .
+exec ./importer-bin$exe
+stderr '^setting true hook called$'
 
 [short] stop # no need to verify this with -short
 

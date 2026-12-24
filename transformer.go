@@ -342,7 +342,7 @@ type transformer struct {
 	linkerVariableStrings map[*types.Var]string
 
 	literalGlobalInits []literals.GlobalInit
-	linknamedGlobals   map[*types.Var]bool
+	linknamedGlobals   map[types.Object]bool
 
 	// fieldToStruct helps locate struct types from any of their field
 	// objects. Useful when obfuscating field names. See [computeFieldToStruct].
@@ -1718,6 +1718,18 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 			debugArtifacts.GarbledFiles[basename] = bytes.Clone(src)
 		}
 	}
+	if src := tf.depLinknames(); src != nil {
+		// The go command ignores files with this prefix, so it cannot clash.
+		basename := "_garble_linkname.go"
+		path, err := tf.writeSourceFile(basename, basename, src)
+		if err != nil {
+			return nil, err
+		}
+		newPaths = append(newPaths, path)
+		if debugArtifacts != nil {
+			debugArtifacts.GarbledFiles[basename] = src
+		}
+	}
 	if tf.curPkg.baseImportPath() == "runtime" && flagTiny {
 		validateDirectRuntimeStripping(runtimeStrippedByFile)
 	}
@@ -1761,11 +1773,14 @@ func (tf *transformer) transformDirectives(comments []*ast.CommentGroup) error {
 					continue
 				}
 				localName := fields[1]
-				if obj, ok := tf.pkg.Scope().Lookup(localName).(*types.Var); ok {
+				if obj := tf.pkg.Scope().Lookup(localName); obj != nil {
 					if tf.linknamedGlobals == nil {
-						tf.linknamedGlobals = make(map[*types.Var]bool)
+						tf.linknamedGlobals = make(map[types.Object]bool)
 					}
 					tf.linknamedGlobals[obj] = true
+				}
+				if len(fields) == 2 && tf.curPkg.linknamedByDep(localName) {
+					fields = append(fields, tf.curPkg.baseImportPath()+"."+localName)
 				}
 				newName := ""
 				if len(fields) == 3 {
@@ -1806,6 +1821,34 @@ func (tf *transformer) transformDirectives(comments []*ast.CommentGroup) error {
 		}
 	}
 	return nil
+}
+
+// depLinknames returns a Go file which emits the symbols linknamed by our
+// dependencies under their original names, or nil if there are none.
+// Symbols with a directive of their own are left to transformDirectives.
+func (tf *transformer) depLinknames() []byte {
+	var buf bytes.Buffer
+	scope := tf.pkg.Scope()
+	for _, name := range scope.Names() {
+		obj := scope.Lookup(name)
+		switch obj.(type) {
+		case *types.Var, *types.Func:
+		default:
+			continue
+		}
+		if tf.linknamedGlobals[obj] || !tf.curPkg.linknamedByDep(name) {
+			continue
+		}
+		if tf.linknamedGlobals == nil {
+			tf.linknamedGlobals = make(map[types.Object]bool)
+		}
+		tf.linknamedGlobals[obj] = true
+		if buf.Len() == 0 {
+			fmt.Fprintf(&buf, "package %s\n\nimport _ \"unsafe\"\n", tf.curPkg.obfuscatedPackageName())
+		}
+		fmt.Fprintf(&buf, "\n//go:linkname %s %s.%s\n", obfuscatedPackageObjectName(tf.curPkg, name), tf.curPkg.baseImportPath(), name)
+	}
+	return buf.Bytes()
 }
 
 // listedTestVariant returns the listed external test package whose plain
@@ -1912,6 +1955,11 @@ func (tf *transformer) transformLinkname(localName, newName string) (string, str
 			continue
 		}
 		if errors.Is(err, ErrNotDependency) {
+			// Importing a package which already imports us would be a cycle;
+			// it declares the symbol under its original name instead.
+			if importer, _ := sharedCache.ListedPackages.get(pkgPath); importer.linknamedByDep(newName[pkgSplit:]) {
+				return localName, newName
+			}
 			fmt.Fprintf(os.Stderr,
 				"//go:linkname refers to %s - add `import _ %q` for garble to find the package",
 				newName, pkgPath)
@@ -1920,7 +1968,7 @@ func (tf *transformer) transformLinkname(localName, newName string) (string, str
 		panic(err) // shouldn't happen
 	}
 
-	if !lpkg.toObfuscate() {
+	if !lpkg.toObfuscate() || lpkg.linknamedByDep(foreignName) {
 		// We're not obfuscating that package or name.
 		return localName, newName
 	}
