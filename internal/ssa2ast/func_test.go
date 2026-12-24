@@ -78,7 +78,16 @@ import (
 	"unsafe"
 )
 
+func pointerPair[T ~struct{ A int }]() (*T, *T) {
+	p := &T{A: 1}
+	return p, p
+}
+
 func main() {
+	left, right := pointerPair[struct{ A int }]()
+	if left != right {
+		panic("returning the same pointer twice lost its identity")
+	}
 	methodOps()
 	slicesOps()
 	iterAndMapsOps()
