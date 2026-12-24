@@ -29,14 +29,16 @@ cmp stdout reverse.stdout
 [!windows] ! grepfiles ${TMPDIR} 'garble|importcfg|cache\.gob|\.go'
 
 # Test-only sources are compiled into test variants, not the ordinary package.
-# Compare frame output without verbose per-test elapsed times.
+# Compare frame output without verbose per-test elapsed times. The literal
+# mode covers a decoded multi-line literal before a panic in the same
+# statement; the default test path is still covered by case/onlytest.
 go test -c -trimpath -o plain-test$exe .
 exec ./plain-test$exe -test.run=TestReverse
 cp stdout test.expected
-exec garble test -c -o obfuscated-test$exe .
+exec garble -literals test -c -o obfuscated-test$exe .
 exec ./obfuscated-test$exe -test.run=TestReverse
 stdin stdout
-exec garble reverse -test .
+exec garble -literals reverse -test .
 cmp stdout test.expected
 
 # A package whose sources are all test files is compiled into a test variant,
@@ -93,13 +95,13 @@ stdout 'goroutine_site\.go:5\b'
 # initializer's own.
 go build -trimpath -o initpanic-plain$exe ./case/initpanic
 ! exec ./initpanic-plain$exe
-stderr 'initpanic\.go:9\b'
+stderr 'initpanic\.go:18\b'
 exec garble -literals build -o initpanic-obfuscated$exe ./case/initpanic
 ! exec ./initpanic-obfuscated$exe
 cp stderr initpanic-obfuscated.stderr
 stdin initpanic-obfuscated.stderr
 exec garble -literals reverse ./case/initpanic
-stdout 'initpanic\.go:9\b'
+stdout 'initpanic\.go:18\b'
 ! stdout '\?\?:'
 
 # Ensure that we can still reverse with -literals.
@@ -179,6 +181,38 @@ import (
 func TestReverseTestFile(t *testing.T) {
 	_, file, line, ok := runtime.Caller(0)
 	fmt.Printf("test frame: %s:%d:%t\n", file, line, ok)
+}
+
+// A decoded multi-line literal before a panic in the same test statement must
+// still report plain Go's line after reverse.
+func TestReverseLiteralLinePanic(t *testing.T) {
+	pc, _, _, _ := runtime.Caller(0)
+	entry := runtime.FuncForPC(pc).Entry()
+	defer func() {
+		if recover() == nil {
+			t.Fatal("missing test literal line panic")
+		}
+		var pcs [32]uintptr
+		frames := runtime.CallersFrames(pcs[:runtime.Callers(0, pcs[:])])
+		for {
+			frame, more := frames.Next()
+			if frame.Entry == entry {
+				fmt.Printf("test literal line panic: %s:%d\n", frame.File, frame.Line)
+				return
+			}
+			if !more {
+				t.Fatal("missing test literal line panic frame")
+			}
+		}
+	}()
+	_ = any(literalTake(`line1
+line2
+line3
+line4
+line5
+line6
+line7
+line8`, 1)).(string)
 }
 -- reverse_external_test.go --
 package main_test
@@ -407,6 +441,48 @@ func statementPanic() {
 	_ = buf[idx]
 }
 
+var lineValues = []int{0, 1, 2, 4}
+
+func literalTake(s string, i int) int { return len(s) + i }
+
+// A decoded multi-line literal compresses the printed statement, so the
+// bounds check after it must still report plain Go's line.
+//
+//go:noinline
+func literalLinePanic() {
+	pc, _, _, _ := runtime.Caller(0)
+	entry := runtime.FuncForPC(pc).Entry()
+	defer func() {
+		if recover() == nil {
+			panic("missing literal line panic")
+		}
+		printPanicFrame("literal line panic", entry, "missing literal line panic frame")
+	}()
+	_ = literalTake(`line1
+line2
+line3
+line4
+line5
+line6
+line7
+line8`, lineValues[9])
+}
+
+// The one-line string control keeps the statement on one line in every mode.
+//
+//go:noinline
+func oneLineStringControl() {
+	pc, _, _, _ := runtime.Caller(0)
+	entry := runtime.FuncForPC(pc).Entry()
+	defer func() {
+		if recover() == nil {
+			panic("missing one-line control panic")
+		}
+		printPanicFrame("one-line string control", entry, "missing one-line control frame")
+	}()
+	_ = literalTake("one-line literal", lineValues[9])
+}
+
 -- flatten_sites.go --
 package main
 
@@ -507,6 +583,8 @@ func flattenSites() {
 	flattenedSlicePanic()
 	flattenedMapPanic()
 	flattenedFieldPanic()
+	literalLinePanic()
+	oneLineStringControl()
 }
 
 -- case/goroutine/goroutine_site.go --
@@ -537,7 +615,16 @@ import "fmt"
 // removes non-directive comments from the compiled source.
 var xs = []int{1, 2, 3}
 
-var boom = xs[7]
+func take(s string, i int) int { return len(s) + i }
+
+var boom = take(`line1
+line2
+line3
+line4
+line5
+line6
+line7
+line8`, xs[7])
 
 func main() {
 	fmt.Println("unreachable", boom)
@@ -612,6 +699,8 @@ flattened index: test/main/flatten_sites.go:61
 flattened slice: test/main/flatten_sites.go:68
 flattened map: test/main/flatten_sites.go:75
 flattened field: test/main/flatten_sites.go:90
+literal line panic: test/main/statement_site.go:48
+one-line string control: test/main/statement_site.go:63
 -- case/overlay/main.go --
 package main
 
