@@ -106,6 +106,7 @@ exec garble build -o=writable-bin$exe ./writable
 exec ./writable-bin$exe
 stderr '^2 kept also kept 2 -2$'
 stderr 'alias signature 4 16 21'
+stderr 'alias cross 8 8 6 4'
 
 # The trash generator synthesizes arguments for dependency functions it picks.
 # It must skip a function whose parameter type the generated file cannot write:
@@ -1602,6 +1603,7 @@ func main() {
 	}
 	println(int(r*2), collisionMarker, secondCollisionMarker, collideDelta(1), collideDelta(-1))
 	println("alias signature", aliasParam(other.MakeBlob(1)), aliasVariadic(other.MakeBlob(2), other.MakeBlob(3)), aliasNested(other.MakeBlob(4)))
+	println("alias cross", aliasLocal(true), aliasLocal(false), aliasPointer(true), aliasPointer(false))
 }
 
 // An exported alias of another package's unexported named type is a name the
@@ -1639,6 +1641,34 @@ func aliasResult(cond bool) other.Blob {
 		return other.MakeBlob(5)
 	}
 	return nil
+}
+
+// A cross-block local variable declared through an exported alias of another
+// package's unexported named type keeps that alias in its declaration. SSA
+// values carry only the unaliased right-hand side, which the converted file
+// cannot write.
+//
+//garble:controlflow flatten_passes=1
+func aliasLocal(cond bool) int {
+	var b other.Blob = other.MakeBlob(3)
+	if cond {
+		b = other.MakeBlob(5)
+	}
+	return len(b) + b.Size()
+}
+
+// The same holds when the exported alias names a pointer to an unexported
+// struct type of another package: the selector still resolves through the
+// alias while the field access dereferences the pointer.
+//
+//garble:controlflow flatten_passes=1
+func aliasPointer(cond bool) int {
+	var p other.Ptr = other.MakeNode(3)
+	if cond {
+		p = other.MakeNode(5)
+	}
+	p.Inc()
+	return p.X
 }
 -- writable/GARBLE_controlflow.go --
 package main
@@ -1681,6 +1711,17 @@ type Blob = blob
 type Holder struct {
 	Data Blob
 }
+
+type node struct {
+	X int
+}
+
+func (n *node) Inc() { n.X++ }
+
+func MakeNode(n int) *node { return &node{X: n} }
+
+// Ptr is an exported alias of a pointer to an unexported named struct type.
+type Ptr = *node
 -- mixed/main.go --
 package main
 
