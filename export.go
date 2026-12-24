@@ -355,6 +355,9 @@ func exportComments(file *ast.File, fset *token.FileSet, legacyEnd int) {
 			if strings.HasPrefix(text, "//line ") || strings.HasPrefix(text, "/*line ") {
 				continue
 			}
+			if isGoGenerateComment(text) {
+				continue
+			}
 			if header || docs[group] || legal || isGoDirective(text) {
 				comments = append(comments, comment)
 			}
@@ -382,6 +385,14 @@ func exportComments(file *ast.File, fset *token.FileSet, legacyEnd int) {
 		}
 		tokenFile.SetLines(lines)
 	}
+}
+
+// isGoGenerateComment reports whether a comment is a //go:generate tooling
+// directive. Unlike compiler directives, it has no effect on the build, so an
+// exported source tree drops it with the other implementation comments.
+func isGoGenerateComment(comment string) bool {
+	dir, ok := ast.ParseDirective(token.NoPos, comment)
+	return ok && dir.Tool == "go" && dir.Name == "generate"
 }
 
 func exportEmbeddedName(expr ast.Expr) *ast.Ident {
