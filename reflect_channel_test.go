@@ -1,6 +1,33 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"golang.org/x/tools/go/ssa"
+)
+
+func TestSelectChannelEscape(t *testing.T) {
+	pkg := buildTestSSAPackage(t, `package p
+func send(out chan chan any) {
+	c := make(chan any)
+	select {
+	case <-c:
+	case out <- c:
+	}
+}
+`)
+	for _, block := range pkg.Func("send").Blocks {
+		for _, instr := range block.Instrs {
+			if c, ok := instr.(*ssa.MakeChan); ok {
+				if !localChannel(c) { // TODO: a send case lets the channel escape.
+					t.Fatal("expected current local classification")
+				}
+				return
+			}
+		}
+	}
+	t.Fatal("missing channel allocation")
+}
 
 func TestLocalChannelSend(t *testing.T) {
 	pkg := buildTestSSAPackage(t, `package p
