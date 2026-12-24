@@ -330,11 +330,31 @@ func init() {
 	privateOrder += "a"
 }
 
+var crossLog []string
+
+var crossFirst = crossValue()
+var crossSecond = len(crossLog) == 1
+
+// CrossFileOrder reports the cross-file initializer order: crossFirst runs
+// before crossSecond when the literal decoder root in z_init.go does not defer
+// it behind the later variable.
+func CrossFileOrder() string {
+	if !crossSecond || len(crossLog) != 1 {
+		return "wrong"
+	}
+	return crossLog[0]
+}
+
 -- source/z_init.go --
 package library
 
 func init() {
 	privateOrder += "z"
+}
+
+func crossValue() string {
+	crossLog = append(crossLog, "x")
+	return "cross-file decoder literal payload abcdefghijklmnopqrstuvwxyz"
 }
 
 -- source/inertlink.go --
@@ -540,6 +560,7 @@ func main() {
 
 	library.PublicVar = 41
 	fmt.Println(library.PublicConst, library.PublicVar)
+	fmt.Println(library.CrossFileOrder())
 	if library.Message() != "opaque exported literal:"+unicode.Version {
 		panic(library.Message())
 	}
@@ -551,10 +572,12 @@ func main() {
 38 3 23 29 changed changed changed
 31 50 36
 7 41
+x
 bza:az:asset
 -- consumer/want.stdout --
 7
 36 3 23 29 changed changed changed
 31 50 36
 7 41
+x
 bza:az:asset

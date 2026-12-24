@@ -190,6 +190,13 @@ func recordOrder(v string) string {
 	return v
 }
 
+// A decoder root created in another file must precede this file's variables
+// too: crossFirst calls crossFileValue in order_later.go, whose body decodes a
+// literal, and Go's initialization dependencies follow function bodies.
+var crossFileLog []string
+var crossFirst = crossFileValue()
+var crossSecond = len(crossFileLog) == 1
+
 func observeScheduled() string {
 	if dependency != "initialized before its dependent" {
 		panic("literal dependency scheduling changed")
@@ -231,6 +238,9 @@ func init() {
 	if !orderSecond || orderFirst != "first initializer literal payload" || len(orderLog) != 1 {
 		panic("literal initializer order changed")
 	}
+	if !crossSecond || crossFirst != "cross-file decoder literal payload abcdefghijklmnopqrstuvwxyz" || len(crossFileLog) != 1 || crossFileLog[0] != "cross" {
+		panic("cross-file literal initializer order changed")
+	}
 	if !mapScheduled || literalMapAddress != &literalMap || (*literalMapAddress)["an eagerly initialized map key"] != 'x' {
 		panic("map address or eager initialization changed")
 	}
@@ -246,6 +256,14 @@ func init() {
 		panic("literal global mutation changed")
 	}
 	global_ref.Check()
+}
+
+-- order_later.go --
+package main
+
+func crossFileValue() string {
+	crossFileLog = append(crossFileLog, "cross")
+	return "cross-file decoder literal payload abcdefghijklmnopqrstuvwxyz"
 }
 
 -- opt/opt.go --
