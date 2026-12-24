@@ -9,7 +9,7 @@ exec go run ./genov
 exec garble -literals build -overlay=overlay.json -o app$exe
 exec ./app$exe
 cmp stdout want.stdout
-! binsubstr app$exe 'GARBLE_EMBED_STRING_SECRET_194' 'GARBLE_EMBED_BYTES_SECRET_194' 'GARBLE_FS_SECRET_194' 'GARBLE_RAW_PATTERN_SECRET_194'
+! binsubstr app$exe 'GARBLE_EMBED_STRING_SECRET_194' 'GARBLE_EMBED_BYTES_SECRET_194' 'GARBLE_FS_SECRET_194' 'GARBLE_RAW_PATTERN_SECRET_194' 'GARBLE_DETACHED_SECRET_194'
 ! binsubstr app$exe 'GARBLE_IGNORED_SEPARATOR_SECRET_194'
 
 [short] stop
@@ -17,7 +17,7 @@ cmp stdout want.stdout
 go build -o app$exe
 exec ./app$exe
 cmp stdout want.stdout
-binsubstr app$exe 'GARBLE_EMBED_STRING_SECRET_194' 'GARBLE_EMBED_BYTES_SECRET_194' 'GARBLE_FS_SECRET_194' 'GARBLE_RAW_PATTERN_SECRET_194'
+binsubstr app$exe 'GARBLE_EMBED_STRING_SECRET_194' 'GARBLE_EMBED_BYTES_SECRET_194' 'GARBLE_FS_SECRET_194' 'GARBLE_RAW_PATTERN_SECRET_194' 'GARBLE_DETACHED_SECRET_194'
 ! binsubstr app$exe 'GARBLE_IGNORED_SEPARATOR_SECRET_194'
 cd ..
 go build
@@ -166,6 +166,33 @@ type aliasFS = embed.FS
 //go:embed static
 var aliased aliasFS
 
+// A //go:embed directive may be separated from its declaration by blank
+// lines and //-line comments. The compiler still attaches it to the next
+// variable.
+//go:embed string.txt
+
+var detachedBlank string
+
+//go:embed bytes.txt
+// note before the blank line
+
+var detachedCommentThenBlank []byte
+
+//go:embed static/a.txt
+
+// note after the blank line
+var detachedBlankThenComment string
+
+var (
+	//go:embed static/a.txt
+
+	detachedBlock string
+)
+
+//go:embed detached.txt
+
+var detachedOnly []byte
+
 func main() {
 	if empty != "" || string(tiny) != "x\n" {
 		panic("short embed differs")
@@ -221,6 +248,7 @@ func main() {
 	dupFS, _ := dupAssets.ReadFile("static/a.txt")
 	fmt.Printf("dup: %s|%s|%s|%s|%s|%s", dupPattern, dupGlob, dupQuoted, dupLines, dupElem, dupFS)
 	fmt.Printf("ignored: %q %q\n", tabSeparated, nbspSeparated)
+	fmt.Printf("detached: %q|%q|%q|%q|%q\n", detachedBlank, detachedCommentThenBlank, detachedBlankThenComment, detachedBlock, detachedOnly)
 	fmt.Printf("raw: %s", rawPattern)
 }
 -- obfuscate/genov/main.go --
@@ -265,6 +293,8 @@ GARBLE_EMBED_STRING_SECRET_194
 x
 -- obfuscate/ignored.txt --
 GARBLE_IGNORED_SEPARATOR_SECRET_194
+-- obfuscate/detached.txt --
+GARBLE_DETACHED_SECRET_194
 -- obfuscate/bytes.txt --
 GARBLE_EMBED_BYTES_SECRET_194
 -- obfuscate/raw pattern.txt --
@@ -312,4 +342,5 @@ dup: GARBLE_EMBED_STRING_SECRET_194
 |GARBLE_EMBED_BYTES_SECRET_194
 |GARBLE_FS_SECRET_194
 ignored: "" ""
+detached: "GARBLE_EMBED_STRING_SECRET_194\n"|"GARBLE_EMBED_BYTES_SECRET_194\n"|"GARBLE_FS_SECRET_194\n"|"GARBLE_FS_SECRET_194\n"|"GARBLE_DETACHED_SECRET_194\n"
 raw: GARBLE_RAW_PATTERN_SECRET_194
