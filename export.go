@@ -199,7 +199,14 @@ func (e *sourceExporter) writePackage(root string, pkg *packages.Package) error 
 	if err := os.MkdirAll(dir, 0o777); err != nil {
 		return err
 	}
-	for i, file := range pkg.Syntax {
+	// Literal obfuscation runs over the whole package before any file is
+	// written: the generated proxy roots of every file must be declared in the
+	// first file, because Go's initialization dependency analysis follows
+	// function bodies and a root left in a later file would reorder the
+	// initializers of earlier files.
+	files := slices.Clone(pkg.Syntax)
+	var literalRoots []ast.Decl
+	for i, file := range files {
 		source, err := os.ReadFile(pkg.CompiledGoFiles[i])
 		if err != nil {
 			return err
@@ -213,8 +220,16 @@ func (e *sourceExporter) writePackage(root string, pkg *packages.Package) error 
 			seed := sha256.Sum256(append([]byte(pkg.PkgPath+"|"+filepath.Base(pkg.CompiledGoFiles[i])), flagSeed.bytes...))
 			rand := mathrand.New(mathrand.NewSource(int64(binary.BigEndian.Uint64(seed[:]))))
 			info := portableExportInfo(file, pkg.TypesInfo)
-			file = literals.Obfuscate(rand, file, info, nil, nil, nil, randomName)
+			var roots []ast.Decl
+			file, roots, _ = literals.ObfuscateWithGlobalInits(rand, file, info, nil, nil, nil, randomName)
+			literalRoots = append(literalRoots, roots...)
+			files[i] = file
 		}
+	}
+	if len(files) > 0 {
+		literals.InsertRoots(files[0], literalRoots)
+	}
+	for i, file := range files {
 		for node := range ast.Preorder(file) {
 			id, ok := node.(*ast.Ident)
 			if !ok {

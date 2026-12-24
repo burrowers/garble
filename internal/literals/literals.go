@@ -58,13 +58,14 @@ type GlobalInit struct {
 
 // Obfuscate replaces literals with obfuscated anonymous functions.
 func Obfuscate(rand *mathrand.Rand, file *ast.File, info *types.Info, linkStrings map[*types.Var]string, embeds map[ast.Expr]EmbeddedValue, staticInits map[*types.Var]bool, nameFunc NameProviderFunc) *ast.File {
-	file, _ = ObfuscateWithGlobalInits(rand, file, info, linkStrings, embeds, staticInits, nameFunc)
+	file, roots, _ := ObfuscateWithGlobalInits(rand, file, info, linkStrings, embeds, staticInits, nameFunc)
+	InsertRoots(file, roots)
 	return file
 }
 
 // staticInits holds variables whose initializer must stay a compile-time
 // constant, such as the compiler's read-only coverage metadata variable.
-func ObfuscateWithGlobalInits(rand *mathrand.Rand, file *ast.File, info *types.Info, linkStrings map[*types.Var]string, embeds map[ast.Expr]EmbeddedValue, staticInits map[*types.Var]bool, nameFunc NameProviderFunc, summaries ...map[string]bool) (*ast.File, []GlobalInit) {
+func ObfuscateWithGlobalInits(rand *mathrand.Rand, file *ast.File, info *types.Info, linkStrings map[*types.Var]string, embeds map[ast.Expr]EmbeddedValue, staticInits map[*types.Var]bool, nameFunc NameProviderFunc, summaries ...map[string]bool) (*ast.File, []ast.Decl, []GlobalInit) {
 	var constructors map[string]bool
 	if len(summaries) != 0 {
 		constructors = summaries[0]
@@ -351,32 +352,44 @@ func ObfuscateWithGlobalInits(rand *mathrand.Rand, file *ast.File, info *types.I
 
 	newFile := astutil.Apply(file, pre, post).(*ast.File)
 	newFile.Decls = append(newFile.Decls, or.liftedFuncs...)
-	// A proxy root declares package-level state, and a package-level
-	// initializer that decodes a literal depends on it. Initialization runs
-	// the earliest declared variable whose dependencies are ready, so a root
-	// declared after the user variables defers the initializer that needs it
-	// behind the later variables which read the side effect it writes. All
-	// roots are therefore declared ahead of the first variable of this file.
+	// The generated proxy roots are returned rather than declared here, so a
+	// caller obfuscating a whole package can place them with InsertRoots.
 	roots := &ast.File{}
 	for _, dispatcher := range dispatchers {
 		dispatcher.AddToFile(roots)
 	}
-	if len(roots.Decls) > 0 {
-		pos := declGapPos(newFile)
-		for _, decl := range roots.Decls {
-			pinGenerated(decl, pos)
-		}
-		first := 0
-		for first < len(newFile.Decls) {
-			if decl, ok := newFile.Decls[first].(*ast.GenDecl); ok && decl.Tok == token.IMPORT {
-				first++
-				continue
-			}
-			break
-		}
-		newFile.Decls = slices.Insert(newFile.Decls, first, roots.Decls...)
+	return newFile, roots.Decls, globalInits
+}
+
+// InsertRoots declares generated decoder roots ahead of the first declaration
+// of file. A proxy root declares package-level state, and a package-level
+// initializer that decodes a literal depends on it. Initialization runs the
+// earliest declared variable whose dependencies are ready, so a root declared
+// after the user variables defers the initializer that needs it behind the
+// later variables which read the side effect it writes.
+//
+// Go's dependency analysis follows references inside function bodies, so an
+// initializer in an earlier file that calls a function defined in a later file
+// depends on the root generated for that later file. A caller which obfuscates
+// a package therefore passes every file's roots to the file which is presented
+// first to the compiler; a package with one file uses Obfuscate.
+func InsertRoots(file *ast.File, roots []ast.Decl) {
+	if len(roots) == 0 {
+		return
 	}
-	return newFile, globalInits
+	pos := declGapPos(file)
+	for _, decl := range roots {
+		pinGenerated(decl, pos)
+	}
+	first := 0
+	for first < len(file.Decls) {
+		if decl, ok := file.Decls[first].(*ast.GenDecl); ok && decl.Tok == token.IMPORT {
+			first++
+			continue
+		}
+		break
+	}
+	file.Decls = slices.Insert(file.Decls, first, roots...)
 }
 
 // declGapPos reports a position between the last import and the first

@@ -1661,8 +1661,18 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 	newPaths := make([]string, 0, len(files))
 	runtimeStrippedByFile := make(map[string]map[string]bool)
 
+	// Every file is transformed before any is printed, so the literal proxy
+	// roots of the whole package can be declared in the first file the
+	// compiler receives. Initialization runs the earliest declared variable
+	// whose dependencies are ready, and Go's dependency analysis follows
+	// function bodies, so an initializer in an earlier file that calls a
+	// function defined in a later file depends on the root generated there.
+	transformed := make([]*ast.File, len(files))
+	basenames := make([]string, len(files))
+	var literalRoots []ast.Decl
 	for i, file := range files {
 		basename := listedBasename(listed, paths[i])
+		basenames[i] = basename
 		// The per-file patches below match the package's own file names, but a
 		// covered build compiles '<base>.cover.go' copies, so the rules have to
 		// see the name of the file cmd/cover rewrote.
@@ -1697,9 +1707,17 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 		if err := tf.transformDirectives(file.Comments); err != nil {
 			return nil, err
 		}
-		file = tf.transformGoFile(file)
+		var roots []ast.Decl
+		file, roots = tf.transformGoFile(file)
+		literalRoots = append(literalRoots, roots...)
 		file.Name.Name = tf.curPkg.obfuscatedPackageName()
-
+		transformed[i] = file
+	}
+	if len(transformed) > 0 {
+		literals.InsertRoots(transformed[0], literalRoots)
+	}
+	for i, file := range transformed {
+		basename := basenames[i]
 		src, err := printFile(tf.curPkg, file)
 		if err != nil {
 			return nil, err
@@ -2397,8 +2415,10 @@ func (tf *transformer) markEmbeddedFields(node *ast.StructType) {
 	}
 }
 
-// transformGoFile obfuscates the provided Go syntax file.
-func (tf *transformer) transformGoFile(file *ast.File) *ast.File {
+// transformGoFile obfuscates the provided Go syntax file and returns the
+// generated literal proxy roots which still need a declaration site.
+func (tf *transformer) transformGoFile(file *ast.File) (*ast.File, []ast.Decl) {
+	var literalRoots []ast.Decl
 	// Only obfuscate the literals here if the flag is on
 	// and if the package in question is to be obfuscated.
 	//
@@ -2415,9 +2435,14 @@ func (tf *transformer) transformGoFile(file *ast.File) *ast.File {
 			}
 		}
 		var inits []literals.GlobalInit
-		file, inits = literals.ObfuscateWithGlobalInits(tf.obfRand, file, tf.info, tf.linkerVariableStrings, tf.embeddedValues, tf.staticLiteralInits(), randomName, tf.curPkgCache.PureConstructors)
+		file, literalRoots, inits = literals.ObfuscateWithGlobalInits(tf.obfRand, file, tf.info, tf.linkerVariableStrings, tf.embeddedValues, tf.staticLiteralInits(), randomName, tf.curPkgCache.PureConstructors)
 		if original != nil {
+			// FIPS packages initialize before the integrity check, so their
+			// roots become on-demand factories rather than package variables
+			// and nothing remains whose declaration order matters.
+			literals.InsertRoots(file, literalRoots)
 			localizeFIPSProxies(file, original)
+			literalRoots = nil
 		}
 		tf.literalGlobalInits = append(tf.literalGlobalInits, inits...)
 
@@ -2503,7 +2528,7 @@ func (tf *transformer) transformGoFile(file *ast.File) *ast.File {
 		return true
 	}
 
-	return astutil.Apply(file, pre, post).(*ast.File)
+	return astutil.Apply(file, pre, post).(*ast.File), literalRoots
 }
 
 func (tf *transformer) transformLink(args []string) ([]string, error) {
