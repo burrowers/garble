@@ -74,6 +74,7 @@ stdout '//go:linkname\tinertTab example\.com/exported\.Target'
 ! stdout '\b(SecretInput|ParamValue|ResultValue|LocalValue|JumpLabel|OwnerName|MethodArg|MethodResult|InterfaceParam)\b'
 stdout 'InternalEmbed'
 ! stdout 'IMPLEMENTATION_COMMENT_MUST_DISAPPEAR|PRIVATE_DECLARATION_COMMENT_MUST_DISAPPEAR|INTERNAL_IMPLEMENTATION_SECRET_COMMENT|privateLicenseInternal'
+! stdout 'EXPORT_GO_GENERATE|//go:generate'
 stdout '^//go:build exporttag$'
 stdout '^//go:build !exporttag$'
 ! stdout 'original-source\.go|//line |/\*line '
@@ -85,6 +86,7 @@ exec garble -literals -seed=AAAAAAAAAAA export $WORK/encoded ./...
 grep -count=1 '^// DO NOT EDIT: code obfuscated by garble$' $WORK/encoded/example.com/exported/api.go
 grep -count=1 '^// DO NOT EDIT: code obfuscated by garble$' $WORK/encoded/example.com/exported/a_init.go
 ! grep 'privateLicenseAlgorithm|IMPLEMENTATION_SECRET_COMMENT|license source secret' $WORK/encoded/example.com/exported/license.go
+! grep 'EXPORT_GO_GENERATE|//go:generate' $WORK/encoded/example.com/exported/api.go
 ! exists $WORK/encoded/example.com/exported/NOTICE.GO
 ! exists $WORK/encoded/example.com/exported/internal/helperpath
 grep 'Copyright 2026 Export Test Authors\n// Permission is hereby granted, free of charge.*\n// THE SOFTWARE IS PROVIDED WITHOUT WARRANTY' $WORK/encoded/example.com/exported/api.go
@@ -211,10 +213,12 @@ type EmbeddedDocs[T any] struct {
 	GenericBase[T, int]
 }
 
+//go:generate /opt/private-tool --token=EXPORT_GO_GENERATE_DOC
 // New constructs a Box.
 // Its result supports ordinary Go interfaces.
 func New[T ~int](value T) *Box[T] {
 	// IMPLEMENTATION_COMMENT_MUST_DISAPPEAR
+	//go:generate /opt/hidden-tool --flag=EXPORT_GO_GENERATE_BODY
 	box := &Box[T]{
 		Embedded:        labels.Embedded{Label: "label"},
 		privateEmbedded: privateEmbedded{Visible: 13},
@@ -245,6 +249,7 @@ func (box *Box[T]) privateMethod() int {
 	return arithmetic.InternalAdjust(value) + selectedValue
 }
 
+//go:generate /opt/private-tool --flag=EXPORT_GO_GENERATE_DECL
 func privateIdentity[T any](value T) T {
 	return value
 }
