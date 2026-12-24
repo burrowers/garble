@@ -1920,8 +1920,13 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 		}
 	case *ssa.Return:
 		exitStmt := &ast.ReturnStmt{Return: exit.Pos()}
-		for _, result := range exit.Results {
+		for i, result := range exit.Results {
 			if fc.structParamAlloc(result) != nil {
+				// Return the same pointer for repeated uses of one allocation.
+				if prev := slices.Index(exit.Results[:i], result); prev >= 0 {
+					exitStmt.Results = append(exitStmt.Results, exitStmt.Results[prev])
+					continue
+				}
 				resultExpr, stmts, err := fc.materializeStructParamPtr(result.(*ssa.Alloc))
 				if err != nil {
 					return err
