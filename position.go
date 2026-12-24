@@ -29,6 +29,42 @@ type origPosition struct {
 	logical bool
 }
 
+// appendExprPositions appends the tokens of an expression that can carry a
+// runtime-raised panic site. Besides the expression start, a multi-line
+// expression can place its operator or delimiter on a later line; when
+// printing compresses those lines, as a decoded multi-line string literal
+// does, that token needs a marker of its own.
+func appendExprPositions(dst []token.Pos, expr ast.Expr) []token.Pos {
+	switch expr := expr.(type) {
+	case *ast.CallExpr:
+		return append(dst, expr.Pos())
+	case *ast.BinaryExpr:
+		return append(dst, expr.Pos(), expr.OpPos)
+	case *ast.UnaryExpr:
+		return append(dst, expr.Pos())
+	case *ast.StarExpr:
+		return append(dst, expr.Pos())
+	case *ast.SelectorExpr:
+		return append(dst, expr.Pos(), expr.Sel.Pos())
+	case *ast.IndexExpr:
+		return append(dst, expr.Pos(), expr.Lbrack)
+	case *ast.IndexListExpr:
+		return append(dst, expr.Pos(), expr.Lbrack)
+	case *ast.SliceExpr:
+		return append(dst, expr.Pos(), expr.Lbrack)
+	case *ast.TypeAssertExpr:
+		// The compiler positions a failed assertion at the dot, which has no
+		// field of its own in go/ast and directly precedes the opening
+		// parenthesis in printed code.
+		dot := token.NoPos
+		if expr.Lparen.IsValid() && expr.Lparen > 1 {
+			dot = expr.Lparen - 1
+		}
+		return append(dst, expr.Pos(), dot)
+	}
+	return dst
+}
+
 // printFile prints a Go file to a buffer, while also removing non-directive
 // comments and adding extra compiler directives to obfuscate position information.
 func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
@@ -129,6 +165,10 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 	// expression is neither a statement nor a call, so it needs positions of
 	// its own, or its frame names no file and reports the printed line.
 	var origValuePositions []token.Pos
+	// An expression can raise a runtime panic at its start or at an operator
+	// or delimiter token. Keep both positions so that a compressed multi-line
+	// literal does not shift the panic site's line.
+	var origExprPositions []token.Pos
 	for _, decl := range file.Decls {
 		gen, ok := decl.(*ast.GenDecl)
 		if !ok || gen.Tok != token.VAR {
@@ -192,6 +232,9 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 		case *ast.Ident:
 			generatedIdent = append(generatedIdent, generatedIdents[node])
 		}
+		if expr, ok := node.(ast.Expr); ok {
+			origExprPositions = appendExprPositions(origExprPositions, expr)
+		}
 	}
 	printed, err := parser.ParseFile(fset, "", src, parser.SkipObjectResolution)
 	if err != nil {
@@ -224,6 +267,7 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 	callIndex, stmtIndex, blockIndex := 0, 0, 0
 	typeEnds := make(map[int]token.Pos, len(origTypeEnds))
 	typeEndIndex := 0
+	var printedExprPositions []token.Pos
 	for node := range ast.Preorder(printed) {
 		switch node := node.(type) {
 		case *ast.StructType:
@@ -247,6 +291,20 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 			if block, ok := node.(*ast.BlockStmt); ok {
 				record(stmtPositions, origBlockEnds, blockIndex, block.Rbrace)
 				blockIndex++
+			}
+		}
+		if expr, ok := node.(ast.Expr); ok {
+			printedExprPositions = appendExprPositions(printedExprPositions, expr)
+		}
+	}
+	exprPositions := make(map[int]origPosition, len(origExprPositions))
+	// The printed tree keeps the expressions of the transformed file, so the
+	// anchor lists line up. If a future printer change breaks that, skip the
+	// extra markers rather than shifting every later position.
+	if len(origExprPositions) == len(printedExprPositions) {
+		for i, printedPos := range printedExprPositions {
+			if printedPos.IsValid() {
+				record(exprPositions, origExprPositions, i, printedPos)
 			}
 		}
 	}
@@ -365,6 +423,14 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 			// A package-level initializer runs before any statement, so the
 			// file's name reaches the runtime only through one of its own
 			// markers. Like a statement, it needs one on drift.
+			if want := markerLine + (line - markerAtLine); !haveMarker || want != origPos.pos.Line {
+				writeMarker(fsetFile.Position(pos).Offset, line, origPos)
+			}
+		}
+		if origPos, ok := exprPositions[fsetFile.Offset(pos)]; ok && !generated {
+			// A decoded multi-line literal shrinks to a shorter call, so a
+			// later expression in the same statement drifts unless it marks
+			// its own line. Write a marker only when the line changed.
 			if want := markerLine + (line - markerAtLine); !haveMarker || want != origPos.pos.Line {
 				writeMarker(fsetFile.Position(pos).Offset, line, origPos)
 			}
