@@ -250,7 +250,6 @@ func newReverser() (*strings.Replacer, map[string]string, error) {
 				switch node := node.(type) {
 
 				// Replace names.
-				// TODO: do var names ever show up in output?
 				case *ast.FuncDecl:
 					if node.Recv != nil {
 						replaces = append(replaces, methodName(lpkg, node.Name.Name), node.Name.Name)
@@ -259,6 +258,14 @@ func newReverser() (*strings.Replacer, map[string]string, error) {
 					}
 				case *ast.TypeSpec:
 					addHashedWithPackage(node.Name.Name)
+				case *ast.ValueSpec:
+					// Package-level variables and constants are named by
+					// linker diagnostics, such as a failed -X assignment.
+					for _, name := range node.Names {
+						if name.Name != "_" {
+							addHashedWithPackage(name.Name)
+						}
+					}
 				case *ast.Field:
 					for _, name := range node.Names {
 						obj, _ := tf.info.ObjectOf(name).(*types.Var)
