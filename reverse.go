@@ -312,6 +312,16 @@ func newReverser() (*strings.Replacer, map[string]string, error) {
 					// statement positions.
 					addPosition(node.Pos())
 				case ast.Expr:
+					// A runtime-raised panic can sit at an expression start
+					// or at its operator or delimiter token. Literal decoding
+					// compresses a multi-line string to a shorter call, so a
+					// later expression in the same statement needs its own
+					// marker.
+					for _, pos := range appendExprPositions(nil, node) {
+						if pos.IsValid() {
+							addPosition(pos)
+						}
+					}
 					// Literal obfuscation turns a string constant expression into
 					// a decoder call at the expression's position. That call can
 					// set the position of a following call on the same line.
