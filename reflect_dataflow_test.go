@@ -2,10 +2,6 @@ package main
 
 import (
 	"fmt"
-	"go/ast"
-	"go/importer"
-	"go/parser"
-	"go/token"
 	"go/types"
 	"maps"
 	"slices"
@@ -14,7 +10,6 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"golang.org/x/tools/go/ssa"
-	"golang.org/x/tools/go/ssa/ssautil"
 )
 
 const reflectFlowSource = `package flow
@@ -67,21 +62,6 @@ func bConvert(x Original) Converted { return Converted(x) }
 func zObjects() { reflect.TypeFor[Box](); reflect.TypeFor[Original]() }
 `
 
-func reflectFlowFixture(tb testing.TB, source string) *ssa.Package {
-	tb.Helper()
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "flow.go", source, 0)
-	if err != nil {
-		tb.Fatal(err)
-	}
-	pkg, _, err := ssautil.BuildPackage(&types.Config{Importer: importer.Default()}, fset,
-		types.NewPackage("test/flow", "flow"), []*ast.File{file}, 0)
-	if err != nil {
-		tb.Fatal(err)
-	}
-	return pkg
-}
-
 func setupReflectFlowCache(tb testing.TB) {
 	restoreOnCleanup(tb, &sharedCache)
 	sharedCache = &sharedCacheType{BinaryContentID: []byte("reflect dataflow test"), ListedPackages: newListedPackages()}
@@ -133,7 +113,7 @@ func TestReflectWorklistOrder(t *testing.T) {
 
 func TestReflectDataflow(t *testing.T) {
 	setupReflectFlowCache(t)
-	pkg := reflectFlowFixture(t, reflectFlowSource)
+	pkg := buildTestSSAPackage(t, reflectFlowSource)
 	ri := reflectFlowInspector(pkg)
 	ri.recordReflection(pkg)
 	for name, want := range map[string]map[int]bool{
@@ -150,8 +130,8 @@ func TestReflectDataflow(t *testing.T) {
 		}
 	}
 	wantTypeParams := map[string]map[int]bool{
-		"test/flow.aGeneric": {0: true},
-		"test/flow.zGeneric": {1: true},
+		pkg.Pkg.Path() + ".aGeneric": {0: true},
+		pkg.Pkg.Path() + ".zGeneric": {1: true},
 	}
 	if diff := cmp.Diff(wantTypeParams, ri.result.ReflectTypeParams); diff != "" {
 		t.Errorf("type parameters (-want +got):\n%s", diff)
@@ -186,7 +166,7 @@ func zSend(c chan any, v any) { c <- v }
 
 func TestReflectLateFacts(t *testing.T) {
 	setupReflectFlowCache(t)
-	pkg := reflectFlowFixture(t, reflectFlowSource+lateReflectSource)
+	pkg := buildTestSSAPackage(t, reflectFlowSource+lateReflectSource)
 	ri := reflectFlowInspector(pkg)
 	ri.recordReflection(pkg)
 	for _, name := range []string{"aPanicCaller", "aClosureCaller", "aChannelCaller"} {
@@ -226,7 +206,7 @@ func BenchmarkReflectDataflow(b *testing.B) {
 			for i := range config.unrelated {
 				fmt.Fprintf(&source, "\nfunc unrelated%03d(x int) { sink(x) }\n", i)
 			}
-			pkg := reflectFlowFixture(b, source.String())
+			pkg := buildTestSSAPackage(b, source.String())
 			b.ReportAllocs()
 			for b.Loop() {
 				reflectFlowInspector(pkg).recordReflection(pkg)
@@ -237,7 +217,7 @@ func BenchmarkReflectDataflow(b *testing.B) {
 
 func TestReflectCallbacks(t *testing.T) {
 	setupReflectFlowCache(t)
-	pkg := reflectFlowFixture(t, reflectFlowSource+`
+	pkg := buildTestSSAPackage(t, reflectFlowSource+`
 type Used struct{ CallbackUsed int }
 type Unused struct{ CallbackUnused int }
 type Holder struct{ First, Second func(any); Next *Holder }
