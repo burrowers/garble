@@ -604,7 +604,9 @@ _s2a_l4:
   That declaration cannot be written when neither the value's type nor an unnamed equivalent is
   writable from the converted file, for example a methodless unexported named basic type of another
   package, or a pointer to an unexported struct of another package. An exported named type of
-  another package is writable, and an unexported one whose exported method set is all the value
+  another package is writable, as is an exported alias identical to the value's type: a value whose
+  source declaration uses an exported alias of another package's unexported type keeps that alias
+  in the generated declaration. An unexported type whose exported method set is all the value
   needs is declared through an emulated interface, so values of those types do cross block
   boundaries. When the declaration cannot be written, the build fails with an error naming the
   function, the variable and the type; keep that value inside one block, or remove the directive

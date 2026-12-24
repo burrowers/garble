@@ -8,6 +8,7 @@ import (
 	"go/types"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // ErrUnwritableVarType reports a value that has to survive a block boundary but
@@ -173,6 +174,16 @@ func (tc *TypeConverter) ConvertVar(typ types.Type, uses VarUses) (ast.Expr, err
 // generated file can express.
 func (tc *TypeConverter) varType(typ types.Type, uses VarUses) (types.Type, bool) {
 	candidates := []types.Type{typ}
+	// SSA keeps no alias spelling for a register value, so a local variable
+	// declared through an exported alias of a foreign unexported named type
+	// reaches this function as the unexported right-hand side. The alias is
+	// identical to it and the converted file can name it, so prefer it over
+	// the substitutes below.
+	if !tc.spellable(typ) {
+		if alias := exportedAlias(typ); alias != nil && tc.spellable(alias) && types.AssignableTo(typ, alias) {
+			return alias, true
+		}
+	}
 	if named, ok := types.Unalias(typ).(*types.Named); ok {
 		obj := named.Obj()
 		switch {
@@ -253,6 +264,94 @@ func exportedMethodInterface(named *types.Named) *types.Interface {
 			types.NewSignatureType(nil, nil, nil, sig.Params(), sig.Results(), sig.Variadic())))
 	}
 	return types.NewInterfaceType(methods, nil).Complete()
+}
+
+// exportedAlias reports a package-level exported alias of the package that
+// declares a named type reachable from typ, when the alias is identical to typ
+// itself. SSA values carry the unaliased named type, so this recovers a
+// writable spelling for a value whose source declaration used such an alias.
+func exportedAlias(typ types.Type) types.Type {
+	var pkgs []*types.Package
+	seenPkg := make(map[*types.Package]bool)
+	seenType := make(map[types.Type]bool)
+	var walk func(types.Type)
+	walk = func(t types.Type) {
+		if t == nil || seenType[t] {
+			return
+		}
+		seenType[t] = true
+		if alias, ok := t.(*types.Alias); ok {
+			for i := range alias.TypeArgs().Len() {
+				walk(alias.TypeArgs().At(i))
+			}
+			walk(types.Unalias(alias))
+			return
+		}
+		switch t := t.(type) {
+		case *types.Named:
+			if pkg := t.Obj().Pkg(); pkg != nil && !seenPkg[pkg] {
+				seenPkg[pkg] = true
+				pkgs = append(pkgs, pkg)
+			}
+			for i := range t.TypeArgs().Len() {
+				walk(t.TypeArgs().At(i))
+			}
+		case *types.Pointer:
+			walk(t.Elem())
+		case *types.Slice:
+			walk(t.Elem())
+		case *types.Array:
+			walk(t.Elem())
+		case *types.Map:
+			walk(t.Key())
+			walk(t.Elem())
+		case *types.Chan:
+			walk(t.Elem())
+		case *types.Tuple:
+			for i := range t.Len() {
+				walk(t.At(i).Type())
+			}
+		case *types.Signature:
+			walk(t.Params())
+			walk(t.Results())
+		case *types.Struct:
+			for i := range t.NumFields() {
+				walk(t.Field(i).Type())
+			}
+		case *types.Interface:
+			for i := range t.NumEmbeddeds() {
+				walk(t.EmbeddedType(i))
+			}
+			for i := range t.NumExplicitMethods() {
+				walk(t.ExplicitMethod(i).Type())
+			}
+		case *types.Union:
+			for i := range t.Len() {
+				walk(t.Term(i).Type())
+			}
+		}
+	}
+	walk(typ)
+	slices.SortFunc(pkgs, func(a, b *types.Package) int {
+		return strings.Compare(a.Path(), b.Path())
+	})
+	for _, pkg := range pkgs {
+		scope := pkg.Scope()
+		for _, name := range scope.Names() {
+			tn, ok := scope.Lookup(name).(*types.TypeName)
+			if !ok || !tn.IsAlias() || !tn.Exported() {
+				continue
+			}
+			alias, ok := tn.Type().(*types.Alias)
+			if !ok || alias.TypeParams().Len() != 0 {
+				continue
+			}
+			if types.Identical(typ, alias) {
+				return alias
+			}
+		}
+	}
+	return nil
 }
 
 // Writable reports whether Convert writes typ as itself when the converted file
