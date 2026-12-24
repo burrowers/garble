@@ -112,6 +112,32 @@ var booleanFlags = map[string]bool{
 	"-test.v":         true,
 }
 
+// linkerBooleanFlags is obtained from 'go tool link -help' as of Go 1.27.
+var linkerBooleanFlags = map[string]bool{
+	"-a":             true,
+	"-asan":          true,
+	"-aslr":          true,
+	"-bindnow":       true,
+	"-c":             true,
+	"-checklinkname": true,
+	"-compressdwarf": true,
+	"-d":             true,
+	"-debugnosplit":  true,
+	"-dumpdep":       true,
+	"-e":             true,
+	"-f":             true,
+	"-g":             true,
+	"-h":             true,
+	"-linkshared":    true,
+	"-msan":          true,
+	"-n":             true,
+	"-pruneweakmap":  true,
+	"-race":          true,
+	"-s":             true,
+	"-v":             true,
+	"-w":             true,
+}
+
 var flagSet = flag.NewFlagSet("garble", flag.ExitOnError)
 var rxGarbleFlag = regexp.MustCompile(`-(?:literals|tiny|debug|debugdir|seed|wordlist)(?:$|=)`)
 
@@ -522,7 +548,7 @@ func toolexecCmd(command string, args []string) (*exec.Cmd, error) {
 	}
 	// Split the flags from the package arguments, since we'll need
 	// to run 'go list' on the same set of packages.
-	flags, args := splitFlagsFromArgs(args)
+	flags, args := splitFlagsFromArgs(args, booleanFlags)
 	var trailingFlags []string
 	if command == "test" {
 		// Go accepts test and build flags after the package list as well.

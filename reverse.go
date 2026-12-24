@@ -22,7 +22,7 @@ import (
 
 // commandReverse implements "garble reverse".
 func commandReverse(args []string) error {
-	flags, args := splitFlagsFromArgs(args)
+	flags, args := splitFlagsFromArgs(args, booleanFlags)
 	if hasHelpFlag(flags) || len(args) == 0 {
 		fmt.Fprint(os.Stderr, `
 usage: garble [garble flags] reverse [build flags] [-test] package [files]
