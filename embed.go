@@ -47,22 +47,50 @@ func (tf *transformer) obfuscateEmbeds(files []*ast.File, flags []string) error 
 	}
 	used := make(map[string]bool)
 	for _, f := range files {
+		groups := make(map[*ast.Comment]*ast.CommentGroup)
+		for _, group := range f.Comments {
+			for _, comment := range group.List {
+				groups[comment] = group
+			}
+		}
+		prevEnd := f.Name.End()
 		for _, decl := range f.Decls {
 			gen, ok := decl.(*ast.GenDecl)
 			if !ok || gen.Tok != token.VAR {
+				prevEnd = decl.End()
 				continue
 			}
-			for _, raw := range gen.Specs {
+			for i, raw := range gen.Specs {
 				spec := raw.(*ast.ValueSpec)
-				doc := spec.Doc
-				if doc == nil {
-					doc = gen.Doc
+				// Go attaches //go:embed directives to the next declaration
+				// even across blank lines and //-line comments, while go/ast
+				// only records a comment group in Doc when it ends immediately
+				// before the declaration. Take the whole leading region.
+				lower, upper := prevEnd, gen.Pos()
+				if gen.Lparen.IsValid() {
+					lower = gen.Pos()
+					if i > 0 {
+						lower = gen.Specs[i-1].End()
+					}
+					upper = spec.Pos()
 				}
-				if doc == nil {
+				var comments []*ast.Comment
+				for _, group := range f.Comments {
+					if len(group.List) == 0 || group.End() <= lower || group.Pos() >= upper {
+						continue
+					}
+					for _, comment := range group.List {
+						if comment.Pos() > lower && comment.Pos() < upper {
+							comments = append(comments, comment)
+						}
+					}
+				}
+				if len(comments) == 0 {
 					continue
 				}
 				var patterns []string
-				for _, comment := range doc.List {
+				var consumed []*ast.Comment
+				for _, comment := range comments {
 					if !strings.HasPrefix(comment.Text, "//go:embed ") {
 						// cmd/go collects the patterns of a directive with any
 						// Unicode space after the name, while cmd/compile only
@@ -92,6 +120,7 @@ func (tf *transformer) obfuscateEmbeds(files []*ast.File, flags []string) error 
 					for _, arg := range args {
 						patterns = append(patterns, arg.Arg)
 					}
+					consumed = append(consumed, comment)
 				}
 				if len(patterns) == 0 {
 					continue
@@ -192,15 +221,35 @@ func (tf *transformer) obfuscateEmbeds(files []*ast.File, flags []string) error 
 				spec.Values = []ast.Expr{expr}
 				// Keep comments attached to the AST, but remove only consumed directives.
 				// The compiler must not attempt to embed plaintext beside our initializer.
-				filtered := doc.List[:0]
-				for _, comment := range doc.List {
-					if !strings.HasPrefix(comment.Text, "//go:embed ") {
-						filtered = append(filtered, comment)
+				for _, comment := range consumed {
+					group := groups[comment]
+					if group == nil {
+						continue
+					}
+					filtered := group.List[:0]
+					for _, c := range group.List {
+						if c != comment {
+							filtered = append(filtered, c)
+						}
+					}
+					group.List = filtered
+				}
+				kept := f.Comments[:0]
+				for _, group := range f.Comments {
+					if len(group.List) > 0 {
+						kept = append(kept, group)
 					}
 				}
-				doc.List = filtered
+				f.Comments = kept
+				if spec.Doc != nil && len(spec.Doc.List) == 0 {
+					spec.Doc = nil
+				}
+				if gen.Doc != nil && len(gen.Doc.List) == 0 {
+					gen.Doc = nil
+				}
 				used[name] = true
 			}
+			prevEnd = gen.End()
 		}
 	}
 	for name := range cfg.Files {
