@@ -288,10 +288,10 @@ func isStringType(typ types.Type) bool {
 }
 
 func getField(tp types.Type, index int) (*types.Var, error) {
-	if pt, ok := tp.(*types.Pointer); ok {
-		tp = pt.Elem()
-	}
 	tp = types.Unalias(tp)
+	if pt, ok := tp.(*types.Pointer); ok {
+		tp = types.Unalias(pt.Elem())
+	}
 	if named, ok := tp.(*types.Named); ok {
 		tp = named.Underlying()
 	}
