@@ -29,15 +29,71 @@ func NewTypeConverted(resolver ImportNameResolver) *TypeConverter {
 // than as a substitute such as its underlying type or an emulated interface for
 // an unexported type of another package.
 func (tc *TypeConverter) canName(typ types.Type) bool {
-	named, ok := types.Unalias(typ).(*types.Named)
-	if !ok {
-		return false
+	switch typ := typ.(type) {
+	case *types.Alias:
+		// Predeclared aliases such as any keep the spelling of their
+		// underlying type.
+		obj := typ.Obj()
+		if obj.Pkg() == nil {
+			return false
+		}
+		if obj.Parent() != obj.Pkg().Scope() {
+			return false
+		}
+		return tc.resolver(obj.Pkg()) == nil || token.IsExported(obj.Name())
+	case *types.Named:
+		obj := typ.Obj()
+		if obj.Pkg() != nil && obj.Parent() != obj.Pkg().Scope() {
+			return false
+		}
+		return tc.resolver(obj.Pkg()) == nil || token.IsExported(obj.Name())
 	}
-	obj := named.Obj()
-	if obj.Pkg() != nil && obj.Parent() != obj.Pkg().Scope() {
-		return false
+	return false
+}
+
+// aliasExpr writes an alias declared at package scope through its own name.
+// A local alias or an alias of another package that is not exported has no
+// name the converted file can use and returns a nil expression.
+func (tc *TypeConverter) aliasExpr(alias *types.Alias) (ast.Expr, error) {
+	obj := alias.Obj()
+	if obj.Pkg() == nil || obj.Parent() != obj.Pkg().Scope() {
+		return nil, nil
 	}
-	return tc.resolver(obj.Pkg()) == nil || token.IsExported(obj.Name())
+	var namedExpr ast.Expr
+	if pkgIdent := tc.resolver(obj.Pkg()); pkgIdent != nil {
+		if !token.IsExported(obj.Name()) {
+			return nil, nil
+		}
+		namedExpr = &ast.SelectorExpr{X: pkgIdent, Sel: ast.NewIdent(obj.Name())}
+	} else {
+		namedExpr = ast.NewIdent(obj.Name())
+	}
+	return tc.withTypeArgs(namedExpr, alias.TypeArgs())
+}
+
+// withTypeArgs applies the type arguments of a generic named type or alias to
+// its name.
+func (tc *TypeConverter) withTypeArgs(namedExpr ast.Expr, typeParams *types.TypeList) (ast.Expr, error) {
+	if typeParams == nil || typeParams.Len() == 0 {
+		return namedExpr, nil
+	}
+	if typeParams.Len() == 1 {
+		typeParamExpr, err := tc.Convert(typeParams.At(0))
+		if err != nil {
+			return nil, err
+		}
+		return &ast.IndexExpr{X: namedExpr, Index: typeParamExpr}, nil
+	}
+	genericExpr := &ast.IndexListExpr{X: namedExpr}
+	for i := range typeParams.Len() {
+		typeArgs := typeParams.At(i)
+		typeParamExpr, err := tc.Convert(typeArgs)
+		if err != nil {
+			return nil, err
+		}
+		genericExpr.Indices = append(genericExpr.Indices, typeParamExpr)
+	}
+	return genericExpr, nil
 }
 
 // VarUses reports how the values that share a cross-block declaration are used.
@@ -57,19 +113,24 @@ type VarUses struct {
 	// interface, which the underlying type would change the dynamic type of.
 	MethodSet bool
 	// Concrete reports a use that needs the value's own or underlying type:
-	// len, cap, indexing, slicing, ranging, append, copy, field access, or
-	// passing the value where the underlying type is wanted.
+	// len, cap, indexing, slicing, ranging, append, copy, field access,
+	// comparisons, or passing the value where the underlying type is wanted.
 	Concrete bool
-	// Structural reports the subset of Concrete that cannot work on the
-	// emulated interface at all, because it reads the value's structure rather
-	// than only its methods. A group that needs both the structure and the
-	// method set has no writable declaration: the underlying type has no
-	// methods, and the interface has no length, elements or fields.
+	// Exact reports the subset of Concrete that cannot work on the emulated
+	// interface at all, because it needs the value's exact type or its
+	// structure rather than an operation an interface value also supports: a
+	// typed argument or assignment, an ordered comparison, arithmetic, a
+	// conversion, a boolean condition, a send, a return, or reading the
+	// value's length, elements, fields or the range it spans. A group that
+	// needs both the exact type and the method set has no writable
+	// declaration: the underlying type has no methods, and the interface has
+	// neither the exact type nor the structure.
 	//
-	// Structural is not set for uses that an interface value also supports, so
-	// a group whose only other use is a comparison keeps its interface and
+	// Exact is not set for uses that an interface value also supports, such as
+	// comparing the value with nil or with another value of its own type, so
+	// a group whose only other use is one of those keeps its interface and
 	// keeps building.
-	Structural bool
+	Exact bool
 	// GenericMethod reports a use that calls a method with type parameters of
 	// its own. An interface method cannot declare them, so the emulated
 	// interface cannot carry the call and the group fails closed.
@@ -132,19 +193,19 @@ func (tc *TypeConverter) varType(typ types.Type, uses VarUses) (types.Type, bool
 			// access and argument passing.
 			//
 			// A group whose values are used through the method set and also
-			// through their structure is the one shape neither substitute can
-			// serve: the interface has no length, elements or fields, and the
-			// underlying type has no method set. Emitting the interface anyway
-			// left a typecheck error in the generated source on a variable name
-			// the user never wrote, so this group fails closed with
-			// ErrUnwritableVarType like the other shapes the file cannot
-			// express.
+			// through their exact type or structure is the one shape neither
+			// substitute can serve: the interface has no exact type, length,
+			// elements or fields, and the underlying type has no method set.
+			// Emitting the interface anyway left a typecheck error in the
+			// generated source on a variable name the user never wrote, so
+			// this group fails closed with ErrUnwritableVarType like the
+			// other shapes the file cannot express.
 			if uses.GenericMethod {
 				return nil, false
 			}
 			iface := exportedMethodInterface(named)
 			if iface.NumMethods() > 0 {
-				if uses.MethodSet && uses.Structural {
+				if uses.MethodSet && uses.Exact {
 					return nil, false
 				}
 				if uses.MethodSet || !uses.Concrete {
@@ -202,15 +263,21 @@ func exportedMethodInterface(named *types.Named) *types.Interface {
 // import to the generated file.
 func (tc *TypeConverter) Writable(pkg *types.Package, typ types.Type) bool {
 	return spellableAs(typ, func(typ types.Type) bool {
-		named, ok := typ.(*types.Named)
-		if !ok {
-			return false
+		switch typ := typ.(type) {
+		case *types.Alias:
+			obj := typ.Obj()
+			if obj.Pkg() == nil || obj.Parent() != obj.Pkg().Scope() {
+				return false
+			}
+			return obj.Pkg() == pkg || token.IsExported(obj.Name())
+		case *types.Named:
+			obj := typ.Obj()
+			if obj.Pkg() != nil && obj.Parent() != obj.Pkg().Scope() {
+				return false
+			}
+			return obj.Pkg() == nil || obj.Pkg() == pkg || token.IsExported(obj.Name())
 		}
-		obj := named.Obj()
-		if obj.Pkg() != nil && obj.Parent() != obj.Pkg().Scope() {
-			return false
-		}
-		return obj.Pkg() == nil || obj.Pkg() == pkg || token.IsExported(obj.Name())
+		return false
 	})
 }
 
@@ -221,27 +288,45 @@ func (tc *TypeConverter) writesExact(typ types.Type) bool {
 	var expanding []*types.Named
 	var checkName func(types.Type) bool
 	checkName = func(t types.Type) bool {
-		named := t.(*types.Named)
-		obj := named.Obj()
-		if obj.Pkg() != nil && obj.Parent() != obj.Pkg().Scope() {
-			// A recursive local type has no finite anonymous spelling.
-			if slices.Contains(expanding, named) {
+		switch t := t.(type) {
+		case *types.Alias:
+			obj := t.Obj()
+			if obj.Pkg() == nil || obj.Parent() != obj.Pkg().Scope() {
 				return false
 			}
-			expanding = append(expanding, named)
-			ok := spellableAs(named.Underlying(), checkName)
-			expanding = expanding[:len(expanding)-1]
-			return ok
-		}
-		if !tc.canName(named) {
-			return false
-		}
-		for i := range named.TypeArgs().Len() {
-			if !spellableAs(named.TypeArgs().At(i), checkName) {
+			if !tc.canName(t) {
 				return false
 			}
+			for i := range t.TypeArgs().Len() {
+				if !spellableAs(t.TypeArgs().At(i), checkName) {
+					return false
+				}
+			}
+			return true
+		case *types.Named:
+			named := t
+			obj := named.Obj()
+			if obj.Pkg() != nil && obj.Parent() != obj.Pkg().Scope() {
+				// A recursive local type has no finite anonymous spelling.
+				if slices.Contains(expanding, named) {
+					return false
+				}
+				expanding = append(expanding, named)
+				ok := spellableAs(named.Underlying(), checkName)
+				expanding = expanding[:len(expanding)-1]
+				return ok
+			}
+			if !tc.canName(named) {
+				return false
+			}
+			for i := range named.TypeArgs().Len() {
+				if !spellableAs(named.TypeArgs().At(i), checkName) {
+					return false
+				}
+			}
+			return true
 		}
-		return true
+		return false
 	}
 	return spellableAs(typ, checkName)
 }
@@ -253,6 +338,17 @@ func (tc *TypeConverter) spellable(typ types.Type) bool {
 }
 
 func spellableAs(typ types.Type, canName func(types.Type) bool) bool {
+	if alias, ok := typ.(*types.Alias); ok {
+		if alias.Obj().Pkg() != nil {
+			if canName(alias) {
+				return true
+			}
+			// Convert expands a local or foreign unexported alias through
+			// its right-hand side.
+			return spellableAs(alias.Rhs(), canName)
+		}
+		typ = types.Unalias(alias)
+	}
 	switch typ := types.Unalias(typ).(type) {
 	case *types.Basic:
 		return true
@@ -324,6 +420,16 @@ func spellableTupleAs(tuple *types.Tuple, canName func(types.Type) bool) bool {
 }
 
 func (tc *TypeConverter) Convert(typ types.Type) (ast.Expr, error) {
+	if alias, ok := typ.(*types.Alias); ok {
+		namedExpr, err := tc.aliasExpr(alias)
+		if err != nil || namedExpr != nil {
+			return namedExpr, err
+		}
+		// A local or foreign unexported alias is not part of the converted
+		// file, so it is written through its right-hand side. An exported
+		// alias further down the chain is still writable there.
+		return tc.Convert(alias.Rhs())
+	}
 	switch typ := types.Unalias(typ).(type) {
 	case *types.Array:
 		eltExpr, err := tc.Convert(typ.Elem())
@@ -422,27 +528,7 @@ func (tc *TypeConverter) Convert(typ types.Type) (ast.Expr, error) {
 			namedExpr = ast.NewIdent(obj.Name())
 		}
 
-		typeParams := typ.TypeArgs()
-		if typeParams == nil || typeParams.Len() == 0 {
-			return namedExpr, nil
-		}
-		if typeParams.Len() == 1 {
-			typeParamExpr, err := tc.Convert(typeParams.At(0))
-			if err != nil {
-				return nil, err
-			}
-			return &ast.IndexExpr{X: namedExpr, Index: typeParamExpr}, nil
-		}
-		genericExpr := &ast.IndexListExpr{X: namedExpr}
-		for i := range typeParams.Len() {
-			typeArgs := typeParams.At(i)
-			typeParamExpr, err := tc.Convert(typeArgs)
-			if err != nil {
-				return nil, err
-			}
-			genericExpr.Indices = append(genericExpr.Indices, typeParamExpr)
-		}
-		return genericExpr, nil
+		return tc.withTypeArgs(namedExpr, typ.TypeArgs())
 	case *types.Pointer:
 		expr, err := tc.Convert(typ.Elem())
 		if err != nil {

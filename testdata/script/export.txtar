@@ -70,7 +70,9 @@ stdout 'Permission is hereby granted, free of charge'
 stdout 'THE SOFTWARE IS PROVIDED WITHOUT WARRANTY'
 stdout '//go:embed data/message.txt'
 stdout '//go:linkname\tinertTab example\.com/exported\.Target'
-! stdout '\b(privateOffset|privateOrder|privatePayload|privateEmbedded|privateField|privateMethod|privateResult|privateResultField|privateIdentity|selectedValue|InternalValue|InternalAdjust)\b'
+! stdout '\b(privateOffset|privateOrder|privatePayload|privateEmbedded|privateField|privateMethod|privateResult|privateResultField|privateIdentity|selectedValue|InternalValue|InternalAdjust|PlainResult)\b'
+! stdout '\b(SecretInput|ParamValue|ResultValue|LocalValue|JumpLabel|OwnerName|MethodArg|MethodResult|InterfaceParam)\b'
+stdout 'InternalEmbed'
 ! stdout 'IMPLEMENTATION_COMMENT_MUST_DISAPPEAR|PRIVATE_DECLARATION_COMMENT_MUST_DISAPPEAR|INTERNAL_IMPLEMENTATION_SECRET_COMMENT|privateLicenseInternal'
 stdout '^//go:build exporttag$'
 stdout '^//go:build !exporttag$'
@@ -173,6 +175,16 @@ type Box[T ~int] struct {
 	privateField int
 }
 
+// InternalEmbedding keeps the embedded internal type's selector.
+type InternalEmbedding struct {
+	arithmetic.InternalEmbed
+}
+
+// MakePlain returns an internal type without naming it.
+func MakePlain() arithmetic.PlainResult {
+	return arithmetic.PlainResult{Value: 3}
+}
+
 type ExportBase struct{}
 type PointerBase struct{}
 type GenericBase[A, B any] struct{}
@@ -225,6 +237,34 @@ func (box *Box[T]) privateMethod() int {
 
 func privateIdentity[T any](value T) T {
 	return value
+}
+
+// Capitalized exercises capitalized private spellings.
+func Capitalized[SecretInput any](ParamValue SecretInput) (ResultValue SecretInput) {
+	LocalValue := ParamValue
+JumpLabel:
+	for i := 0; i < 2; i++ {
+		if any(LocalValue) != nil {
+			ResultValue = LocalValue
+			continue JumpLabel
+		}
+	}
+	return ResultValue
+}
+
+// MethodOwner is an exported type with a capitalized private receiver.
+type MethodOwner struct {
+	FieldValue int
+}
+
+// Compute uses capitalized private parameter and result spellings.
+func (OwnerName MethodOwner) Compute(MethodArg int) (MethodResult int) {
+	return OwnerName.FieldValue + MethodArg
+}
+
+// CapitalizedInterface has a capitalized private parameter spelling.
+type CapitalizedInterface interface {
+	Do(InterfaceParam string) string
 }
 
 type privateResult struct {
@@ -377,6 +417,14 @@ type InternalValue struct {
 
 func InternalAdjust(value InternalValue) int {
 	return value.Number * 2
+}
+
+type InternalEmbed struct {
+	Note string
+}
+
+type PlainResult struct {
+	Value int
 }
 
 -- source/internal/internal/nested/nested.go --

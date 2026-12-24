@@ -2571,14 +2571,20 @@ type panicCarriedValue struct {
 	PanicCarriedBeta  int
 }
 
+func reportCarried(label, fieldName string, withJSON bool) {
+	value := recover()
+	typ := reflect.TypeOf(value)
+	_, found := typ.FieldByName(fieldName)
+	if !withJSON {
+		fmt.Printf("%s: %s %s %v\n", label, typ.Name(), typ.Field(0).Name, found)
+		return
+	}
+	out, err := json.Marshal(value)
+	fmt.Printf("%s: %s %s %v %s %v\n", label, typ.Name(), typ.Field(0).Name, found, out, err)
+}
+
 func recoverPanicCarried() {
-	defer func() {
-		value := recover()
-		typ := reflect.TypeOf(value)
-		_, found := typ.FieldByName("PanicCarriedAlpha")
-		out, err := json.Marshal(value)
-		fmt.Printf("panic carried: %s %s %v %s %v\n", typ.Name(), typ.Field(0).Name, found, out, err)
-	}()
+	defer reportCarried("panic carried", "PanicCarriedAlpha", true)
 	panic(panicCarriedValue{PanicCarriedAlpha: "a", PanicCarriedBeta: 4})
 }
 
@@ -2593,12 +2599,7 @@ func panicGeneric[T any](value T) {
 }
 
 func recoverGenericPanic() {
-	defer func() {
-		value := recover()
-		typ := reflect.TypeOf(value)
-		_, found := typ.FieldByName("GenericPanicAlpha")
-		fmt.Printf("generic panic carried: %s %s %v\n", typ.Name(), typ.Field(0).Name, found)
-	}()
+	defer reportCarried("generic panic carried", "GenericPanicAlpha", false)
 	panicGeneric(panicGenericValue{GenericPanicAlpha: "g"})
 }
 
@@ -2613,25 +2614,14 @@ func panicInterface(value any) {
 }
 
 func recoverInterfacePanic() {
-	defer func() {
-		value := recover()
-		typ := reflect.TypeOf(value)
-		_, found := typ.FieldByName("InterfacePanicAlpha")
-		fmt.Printf("interface panic carried: %s %s %v\n", typ.Name(), typ.Field(0).Name, found)
-	}()
+	defer reportCarried("interface panic carried", "InterfacePanicAlpha", false)
 	panicInterface(panicInterfaceValue{InterfacePanicAlpha: "i"})
 }
 
 // The same route must work when the panicking package is the one that declares
 // the type, so the recording cannot live in the recovering package.
 func recoverDependencyPanic() {
-	defer func() {
-		value := recover()
-		typ := reflect.TypeOf(value)
-		_, found := typ.FieldByName("DepPanicAlpha")
-		out, err := json.Marshal(value)
-		fmt.Printf("dependency panic carried: %s %s %v %s %v\n", typ.Name(), typ.Field(0).Name, found, out, err)
-	}()
+	defer reportCarried("dependency panic carried", "DepPanicAlpha", true)
 	importedpkg.PanicWithOwnType()
 }
 
