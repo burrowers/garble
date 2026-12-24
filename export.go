@@ -173,6 +173,11 @@ func (e *sourceExporter) name(obj types.Object) string {
 		}
 	}
 	if field, ok := obj.(*types.Var); ok && field.IsField() && obj.Exported() {
+		if field.Embedded() {
+			if named := namedType(field.Type()); named != nil {
+				return e.name(named)
+			}
+		}
 		return ""
 	}
 	if named, ok := obj.(*types.TypeName); ok && e.embedded[exportTypeIdentity(named)] {
