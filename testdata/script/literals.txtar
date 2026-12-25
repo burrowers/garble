@@ -19,6 +19,7 @@ binsubstr main$exe 'skip typed const' 'skip untyped const' 'sz<min'
 ! binsubstr main$exe 'namedcomposite' 'aliascomposite' 'namedarrayse' 'pointercompo' 'fieldcomposit' 'fieldarrayse'
 ! binsubstr main$exe 'typeparam local secret' 'typeparam return secret' 'typeparam concat secret' 'typeparam arg secret' 'typeparam field secret' 'typeparam slice secret' 'typeparam map key secret' 'typeparam map value secret' 'typeparam append secret' 'typeparam array secret' 'typeparam closure secret' 'typeparam method local secret' 'typeparam case secret'
 ! binsubstr main$exe 'TPARRAYBYTEMARKER0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ012'
+! binsubstr main$exe 'untyped range operand literal 0123456789' 'untyped slice operand literal 0123456789' 'untyped index operand literal 9876543210' 'untyped rangeslice operand 0123456789'
 
 [short] stop # checking that the build is reproducible is slow
 
@@ -42,6 +43,7 @@ binsubstr main$exe 'namedcomposite' 'aliascomposite' 'namedarrayse' 'pointercomp
 binsubstr main$exe 'alias append builtin secret marker' 'alias copy builtin secret marker' 'typeparam append byte builtin secret marker' 'typeparam copy byte builtin secret marker' 'typeparam append alias builtin secret marker' 'typeparam copy alias builtin secret marker' 'named append builtin secret marker' 'named copy builtin secret marker'
 binsubstr main$exe 'typeparam local secret' 'typeparam return secret' 'typeparam concat secret' 'typeparam arg secret' 'typeparam field secret' 'typeparam slice secret' 'typeparam map key secret' 'typeparam map value secret' 'typeparam append secret' 'typeparam array secret' 'typeparam closure secret' 'typeparam method local secret' 'typeparam case secret'
 binsubstr main$exe 'TPARRAYBYTEMARKER0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ012'
+binsubstr main$exe 'untyped range operand literal 0123456789' 'untyped slice operand literal 0123456789' 'untyped index operand literal 9876543210' 'untyped rangeslice operand 0123456789'
 
 # Generate and write random literals into a separate file.
 # Huge literals must use the bounded-AST decoder instead of per-byte expressions.
@@ -320,6 +322,7 @@ go 1.23
 package main
 
 import (
+	"os"
 	_ "runtime/debug"
 	_ "unsafe"
 
@@ -559,6 +562,7 @@ var (
 	aliasElemConv   = []byteAliasElem("elemconvalias")
 	definedElemConv = []byteDefinedElem("elemconvdefined")
 )
+
 // A composite literal of a defined type or of an alias of []byte holds the same
 // bytes as the unnamed spelling, so both spellings have to be decoded.
 var namedByteComposite = namedByteSlice{'n', 'a', 'm', 'e', 'd', 'c', 'o', 'm', 'p', 'o', 's', 'i', 't', 'e'}
@@ -742,6 +746,7 @@ func main() {
 	checkAppendString()
 	checkCopyString()
 	checkByteSliceBuiltinStrings()
+	checkUntypedStringOperands()
 	checkLiteralOwners()
 	if len(namedPayload) != cap(namedPayload) || namedPayload[0] != 'a' || namedPayload[len(namedPayload)-1] != 0xff {
 		panic("named byte slice literal changed")
@@ -847,6 +852,56 @@ func main() {
 }
 
 type stringType string
+
+var (
+	untypedRefRange      = "untyped range operand literal 0123456789"
+	untypedRefSlice      = "untyped slice operand literal 0123456789"
+	untypedRefIndex      = "untyped index operand literal 9876543210"
+	untypedRefRangeSlice = "untyped rangeslice operand 0123456789"
+)
+
+// A string literal used directly as a range, slice or index operand keeps the
+// untyped string type in go/types, while assigning it to a global variable
+// converts it to the predeclared string type. Both forms must keep the same
+// values and be decoded under -literals.
+func checkUntypedStringOperands() {
+	idx := len(os.Args) - 1
+
+	literalSum, literalCount := 0, 0
+	for _, r := range "untyped range operand literal 0123456789" {
+		literalSum += int(r)
+		literalCount++
+	}
+	var refSum, refCount int
+	for _, r := range untypedRefRange {
+		refSum += int(r)
+		refCount++
+	}
+	if literalSum != refSum || literalCount != refCount {
+		panic("untyped range operand changed")
+	}
+
+	if "untyped slice operand literal 0123456789"[idx:] != untypedRefSlice[idx:] {
+		panic("untyped slice operand changed")
+	}
+	if "untyped index operand literal 9876543210"[idx] != untypedRefIndex[idx] {
+		panic("untyped index operand changed")
+	}
+
+	rangesliceSum, rangesliceCount := 0, 0
+	for _, r := range "untyped rangeslice operand 0123456789"[idx:] {
+		rangesliceSum += int(r)
+		rangesliceCount++
+	}
+	var refRangeSliceSum, refRangeSliceCount int
+	for _, r := range untypedRefRangeSlice[idx:] {
+		refRangeSliceSum += int(r)
+		refRangeSliceCount++
+	}
+	if rangesliceSum != refRangeSliceSum || rangesliceCount != refRangeSliceCount {
+		panic("untyped rangeslice operand changed")
+	}
+}
 
 func checkAppendString() {
 	first := append([]byte(nil), "append variadic secret payload abcdefghijklmnopqrstuvwxyz"...)
@@ -1141,7 +1196,6 @@ func multipleTimeImportTest() {
 }
 
 func noop(...any) {}
-
 -- regular_and_unused_renamed.go --
 package main
 
