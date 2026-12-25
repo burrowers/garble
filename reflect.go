@@ -1900,13 +1900,17 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 		// values an iteration produces are the ones stored into that map.
 		return ri.recordArgReflected(fun, val.X, visited)
 	case *ssa.FreeVar:
-		// A closure reads a captured variable through a FreeVar, which names
-		// no operand of its own. Follow the MakeClosure sites which build this
-		// function, so a value reflected inside a closure is traced back to
-		// the producer in the enclosing function. The binding can be a heap
-		// cell holding an enclosing function's parameter; that parameter's
-		// callers are the only place the boxed concrete type exists, so mark
-		// it reflected even though it does not belong to this function.
+		// A closure reads or writes a captured variable through a FreeVar,
+		// which names no operand of its own. Follow the MakeClosure sites
+		// which build this function, so a value reflected inside a closure is
+		// traced back to the producer in the enclosing function. The binding
+		// can be a heap cell holding an enclosing function's parameter; that
+		// parameter's callers are the only place the boxed concrete type
+		// exists, so mark it reflected even though it does not belong to this
+		// function. The FreeVar is also the address the closure stores into,
+		// so its own referrers hold the values another closure wrote into the
+		// same cell.
+		ri.recordReferrersReflected(fun, val, visited)
 		for i, freeVar := range val.Parent().FreeVars {
 			if freeVar != val {
 				continue
@@ -2221,12 +2225,40 @@ func (ri *reflectInspector) recordReferrersReflected(fun *ssa.Function, val ssa.
 		case *ssa.FieldAddr, *ssa.IndexAddr, *ssa.Slice, *ssa.UnOp,
 			*ssa.Phi, *ssa.ChangeType, *ssa.ChangeInterface, *ssa.MakeInterface:
 			ri.recordArgReflected(fun, ref.(ssa.Value), visited)
+		case *ssa.MakeClosure:
+			// A closure captures a cell as a FreeVar, so the stores and loads
+			// the closure performs on the captured variable are referrers of
+			// that FreeVar rather than of the cell. Follow the free variable
+			// bound to this value to reach what the closure reads and writes.
+			closure, ok := ref.Fn.(*ssa.Function)
+			if !ok {
+				continue
+			}
+			for i, binding := range ref.Bindings {
+				if binding == val && i < len(closure.FreeVars) {
+					ri.recordArgReflected(fun, closure.FreeVars[i], visited)
+				}
+			}
+		case *ssa.MapUpdate:
+			// A write through the map reaches the map value it was loaded
+			// from, and the entry is part of what reflection on that map sees.
+			if ref.Map == val {
+				ri.recordArgReflected(fun, ref.Value, visited)
+				ri.recordArgReflected(fun, ref.Key, visited)
+			}
 		case *ssa.Store:
 			// Writing into the value writes part of what reflection can see.
 			// The stored value's static type may be an interface while its
 			// concrete type is what reflection exposes, as in a table of
-			// any values.
+			// any values. Storing the reflected value into a local cell puts
+			// it where another closure loading that cell can reflect on it.
 			ri.recordArgReflected(fun, ref.Val, visited)
+			if ref.Val == val {
+				switch ref.Addr.(type) {
+				case *ssa.Alloc, *ssa.FreeVar:
+					ri.recordArgReflected(fun, ref.Addr, visited)
+				}
+			}
 		case ssa.CallInstruction:
 			// A callee can write its parameters into the container this
 			// value is passed to, and its summary names which ones.
