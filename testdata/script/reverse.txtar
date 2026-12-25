@@ -420,22 +420,13 @@ func CallerFuncName() string {
 -- statement_site.go --
 package main
 
-import "runtime"
-
 var buf [1]byte
 
 var idx = 7
 
 //go:noinline
 func statementPanic() {
-	pc, _, _, _ := runtime.Caller(0)
-	entry := runtime.FuncForPC(pc).Entry()
-	defer func() {
-		if recover() == nil {
-			panic("missing bounds panic")
-		}
-		printPanicFrame("statement panic", entry, "missing statement panic frame")
-	}()
+	defer recoverProbe("statement panic", "missing bounds panic", "missing statement panic frame", panicEntry())
 	// A runtime-raised panic must not inherit the preceding call's line.
 	println("before statement panic")
 	_ = buf[idx]
@@ -450,14 +441,7 @@ func literalTake(s string, i int) int { return len(s) + i }
 //
 //go:noinline
 func literalLinePanic() {
-	pc, _, _, _ := runtime.Caller(0)
-	entry := runtime.FuncForPC(pc).Entry()
-	defer func() {
-		if recover() == nil {
-			panic("missing literal line panic")
-		}
-		printPanicFrame("literal line panic", entry, "missing literal line panic frame")
-	}()
+	defer recoverProbe("literal line panic", "missing literal line panic", "missing literal line panic frame", panicEntry())
 	_ = literalTake(`line1
 line2
 line3
@@ -486,14 +470,7 @@ func closedSendChan() chan int {
 //
 //go:noinline
 func literalSendPanic() {
-	pc, _, _, _ := runtime.Caller(0)
-	entry := runtime.FuncForPC(pc).Entry()
-	defer func() {
-		if recover() == nil {
-			panic("missing literal send panic")
-		}
-		printPanicFrame("literal send panic", entry, "missing literal send panic frame")
-	}()
+	defer recoverProbe("literal send panic", "missing literal send panic", "missing literal send panic frame", panicEntry())
 	sendChans[`send1
 send2
 send3
@@ -506,14 +483,7 @@ send6`] <- 1
 //
 //go:noinline
 func oneLineStringControl() {
-	pc, _, _, _ := runtime.Caller(0)
-	entry := runtime.FuncForPC(pc).Entry()
-	defer func() {
-		if recover() == nil {
-			panic("missing one-line control panic")
-		}
-		printPanicFrame("one-line string control", entry, "missing one-line control frame")
-	}()
+	defer recoverProbe("one-line string control", "missing one-line control panic", "missing one-line control frame", panicEntry())
 	_ = literalTake("one-line literal", lineValues[9])
 }
 
@@ -530,18 +500,18 @@ import (
 // panicking expression rather than at the start of its statement. Those
 // positions must still reverse, or the frame keeps a hashed file name.
 
-// flattenEntry returns the entry PC of the calling function, which the
-// conversion keeps.
-func flattenEntry() uintptr {
+// panicEntry returns the entry PC of the calling probe function.
+func panicEntry() uintptr {
 	pc, _, _, _ := runtime.Caller(1)
 	return runtime.FuncForPC(pc).Entry()
 }
 
-func recoverFlattenedPanic(label string, entry uintptr) {
+// recoverProbe recovers the panic of a deferred probe and prints its frame.
+func recoverProbe(label, missingPanic, missingFrame string, entry uintptr) {
 	if recover() == nil {
-		panic("missing flattened panic")
+		panic(missingPanic)
 	}
-	printPanicFrame(label, entry, "missing flattened panic frame")
+	printPanicFrame(label, entry, missingFrame)
 }
 
 func printPanicFrame(label string, entry uintptr, missingFrame string) {
@@ -561,21 +531,21 @@ func printPanicFrame(label string, entry uintptr, missingFrame string) {
 
 //garble:controlflow
 func flattenedDividePanic() {
-	defer recoverFlattenedPanic("flattened divide", flattenEntry())
+	defer recoverProbe("flattened divide", "missing flattened panic", "missing flattened panic frame", panicEntry())
 	zero := 0
 	_ = 7 / zero
 }
 
 //garble:controlflow
 func flattenedAssertPanic() {
-	defer recoverFlattenedPanic("flattened assert", flattenEntry())
+	defer recoverProbe("flattened assert", "missing flattened panic", "missing flattened panic frame", panicEntry())
 	var value any = 1
 	_ = value.(string)
 }
 
 //garble:controlflow
 func flattenedIndexPanic() {
-	defer recoverFlattenedPanic("flattened index", flattenEntry())
+	defer recoverProbe("flattened index", "missing flattened panic", "missing flattened panic frame", panicEntry())
 	values := []int{1, 2, 3}
 	i := 5
 	_ = values[i]
@@ -583,14 +553,14 @@ func flattenedIndexPanic() {
 
 //garble:controlflow
 func flattenedSlicePanic() {
-	defer recoverFlattenedPanic("flattened slice", flattenEntry())
+	defer recoverProbe("flattened slice", "missing flattened panic", "missing flattened panic frame", panicEntry())
 	values := []int{1, 2, 3}
 	_ = values[1:9]
 }
 
 //garble:controlflow
 func flattenedMapPanic() {
-	defer recoverFlattenedPanic("flattened map", flattenEntry())
+	defer recoverProbe("flattened map", "missing flattened panic", "missing flattened panic frame", panicEntry())
 	var m map[string]int
 	m["x"] = 1
 }
@@ -601,7 +571,7 @@ func flattenedMapPanic() {
 //
 //garble:controlflow
 func flattenedFieldPanic() {
-	defer recoverFlattenedPanic("flattened field", flattenEntry())
+	defer recoverProbe("flattened field", "missing flattened panic", "missing flattened panic frame", panicEntry())
 	type inner struct {
 		N int64
 		M int64
@@ -726,7 +696,7 @@ multiline test/main/call_sites.go:16
 multiline test/main/call_sites.go:26
 multiline test/main/call_sites.go:19
 before statement panic
-statement panic: test/main/statement_site.go:21
+statement panic: test/main/statement_site.go:12
 deferred parent: test/main/long_main.go 51
 flattened divide: test/main/flatten_sites.go:46
 flattened assert: test/main/flatten_sites.go:53
@@ -734,9 +704,9 @@ flattened index: test/main/flatten_sites.go:61
 flattened slice: test/main/flatten_sites.go:68
 flattened map: test/main/flatten_sites.go:75
 flattened field: test/main/flatten_sites.go:90
-literal line panic: test/main/statement_site.go:48
-one-line string control: test/main/statement_site.go:97
-literal send panic: test/main/statement_site.go:82
+literal line panic: test/main/statement_site.go:32
+one-line string control: test/main/statement_site.go:67
+literal send panic: test/main/statement_site.go:59
 -- case/overlay/main.go --
 package main
 

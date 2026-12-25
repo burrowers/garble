@@ -117,10 +117,15 @@ stdout 'trash ok 46'
 
 # A constant stored into a location of an unexported foreign named type is
 # converted by the language, so the generated file keeps it untyped instead of
-# converting it to the emulated interface of the type.
+# converting it to the emulated interface of the type. A select send case
+# converts its constant the same way, for a channel of an unexported named
+# basic type, an unexported named string type and a pointer to an unexported
+# struct type.
 exec garble build -o=stores-bin$exe ./stores
 exec ./stores-bin$exe
 stderr 'store total 22'
+stderr 'full select default'
+stderr 'select sends 8 seven true'
 stderr 'badge total 11 12'
 stderr 'collide p:a r:ok 3 42 global:OK9 IMP3'
 stderr 'promoted foreign 91'
@@ -278,6 +283,28 @@ func rangeFunction() {
 	for n, label := range pairs {
 		println("pair", n, label)
 	}
+}
+
+// A value-returning return inside a range-over-func loop body spills its
+// result into a compiler-synthesized unnamed local that the iterator callback
+// captures as an empty-named free variable, next to the loop's jump state.
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func rangeReturnFunction(mode bool) int {
+	seq := func(yield func(int) bool) {
+		for i := 1; i <= 6; i++ {
+			if !yield(i) {
+				return
+			}
+		}
+	}
+	n := 0
+	for v := range seq {
+		n += v
+		if mode && v == 2 {
+			return n
+		}
+	}
+	return n
 }
 
 //garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
@@ -1024,6 +1051,9 @@ func main() {
 	println(multiHardeningTest(0))
 	ModifyValue()
 	rangeFunction()
+	if early, all := rangeReturnFunction(true), rangeReturnFunction(false); early != 3 || all != 21 {
+		panic("range-over-func explicit return changed")
+	}
 	deferRangeFunction()
 
 	genericBoxCheck()
@@ -1291,6 +1321,27 @@ func main() {
 	levels[0] = 6
 	other.Queue <- 7
 	println("store total", other.PurseTotal(purse)+other.LedgerTotal(ledger)+other.LevelsTotal(levels)+other.QueueTotal())
+	// A select send case converts its constant to the channel element type
+	// like an ordinary send, for a single blocking case, a blocking select
+	// whose other case is never ready, a named string element and a nil
+	// pointer element.
+	select {
+	case other.Full <- 1:
+		println("unexpected full send")
+	default:
+		println("full select default")
+	}
+	select {
+	case other.Queue <- 8:
+	}
+	select {
+	case other.Full <- 1:
+	case other.Labels <- "seven":
+	}
+	select {
+	case other.Ptrs <- nil:
+	}
+	println("select sends", other.QueueTotal(), other.LabelsTotal(), other.PtrsNil())
 	println("badge total", BadgeTotal(true), BadgeTotal(false))
 	s, n := collideResult(2)
 	println("collide", collideParam("a", 1), s, n, collideAnon(41), collidePackage(1), collideImportName(3))
@@ -1444,6 +1495,28 @@ func LevelsTotal(s Levels) int { return int(s[0]) }
 var Queue = make(chan rank, 1)
 
 func QueueTotal() int { return int(<-Queue) }
+
+// Full already holds one value, so a select send case on it is never ready.
+var Full = make(chan rank, 1)
+
+func init() { Full <- 0 }
+
+// label is an unexported named string type carried by a channel.
+type label string
+
+var Labels = make(chan label, 1)
+
+func LabelsTotal() string { return string(<-Labels) }
+
+// hiddenPtr is an unexported pointer element type carried by a channel.
+type hiddenPtr struct{ n int }
+
+var Ptrs = make(chan *hiddenPtr, 1)
+
+func PtrsNil() bool {
+	p := <-Ptrs
+	return p == nil
+}
 
 // badge is an unexported named struct with an exported generic method.
 type badge struct{ n int }

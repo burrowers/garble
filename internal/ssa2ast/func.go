@@ -123,6 +123,20 @@ func (fc *funcConverter) getVarName(val ssa.Value) string {
 	return name
 }
 
+// freeVarName returns the name a closure writes a free variable under. go/ssa
+// names ordinary captured variables after their source declarations, but
+// range-over-func lowering also captures synthetic cells: the loop's jump
+// state is named jump$N and an explicit return spills its result into an
+// unnamed cell. Neither name is a Go identifier that a closure parameter can
+// declare, so such variables get a generated name, which the converted body
+// uses for its references too.
+func (fc *funcConverter) freeVarName(freeVar *ssa.FreeVar) string {
+	if name := freeVar.Name(); token.IsIdentifier(name) {
+		return name
+	}
+	return fc.getVarName(freeVar)
+}
+
 func (fc *funcConverter) convertSignatureToFuncDecl(name string, signature *types.Signature) (*ast.FuncDecl, error) {
 	funcTypeDecl, err := fc.tc.Convert(signature)
 	if err != nil {
@@ -843,8 +857,10 @@ func (fc *funcConverter) ssaValue(ssaValue ssa.Value, explicitNil bool) (expr as
 			return nil, err
 		}
 		return ah.CallExpr(&ast.ParenExpr{X: castExpr}, constExpr), nil
-	case *ssa.Parameter, *ssa.FreeVar:
+	case *ssa.Parameter:
 		return ast.NewIdent(val.Name()), nil
+	case *ssa.FreeVar:
+		return ast.NewIdent(fc.freeVarName(val)), nil
 	default:
 		return ast.NewIdent(fc.getVarName(val)), nil
 	}
@@ -1708,7 +1724,7 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 				var commStmt ast.Stmt
 				switch state.Dir {
 				case types.SendOnly:
-					valueExpr, err := fc.convertSsaValue(state.Send)
+					valueExpr, err := fc.convertAssignable(state.Send)
 					if err != nil {
 						return err
 					}
@@ -1986,6 +2002,12 @@ func (fc *funcConverter) convertAnonFuncs(anonFuncs []*ssa.Function) ([]ast.Stmt
 				field.Names = []*ast.Ident{ast.NewIdent(param.Name())}
 			}
 		}
+		// Assign the names before converting the body so that its references
+		// to the same free variables use the same spelling.
+		freeVarNames := make([]string, len(anonFunc.FreeVars))
+		for j, freeVar := range anonFunc.FreeVars {
+			freeVarNames[j] = fc.freeVarName(freeVar)
+		}
 		anonStmts, err := fc.convertToStmts(anonFunc)
 		if err != nil {
 			return nil, err
@@ -1994,8 +2016,8 @@ func (fc *funcConverter) convertAnonFuncs(anonFuncs []*ssa.Function) ([]ast.Stmt
 
 		if len(anonFunc.FreeVars) > 0 {
 			var closureVars []*types.Var
-			for _, freeVar := range anonFunc.FreeVars {
-				closureVars = append(closureVars, types.NewVar(token.NoPos, nil, freeVar.Name(), freeVar.Type()))
+			for j, freeVar := range anonFunc.FreeVars {
+				closureVars = append(closureVars, types.NewVar(token.NoPos, nil, freeVarNames[j], freeVar.Type()))
 			}
 
 			makeClosureType := types.NewSignatureType(nil, nil, nil, types.NewTuple(closureVars...), types.NewTuple(

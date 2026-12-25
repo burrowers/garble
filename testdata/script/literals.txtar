@@ -13,6 +13,7 @@ binsubstr main$exe 'skip typed const' 'skip untyped const' 'sz<min'
 ! binsubstr main$exe 'generic global secret' 'generic nested secret' 'generic return secret' 'generic param secret' 'generic field secret' 'generic map key secret' 'generic map value secret'
 ! binsubstr main$exe 'initialized owner of linked string'
 ! binsubstr main$exe 'append variadic secret payload abcdefghijklmnopqrstuvwxyz' 'copy untyped secret abcdefghijklmnopqrstuvwxyz' 'local option key' 'local option value'
+! binsubstr main$exe 'alias append builtin secret marker' 'alias copy builtin secret marker' 'typeparam append byte builtin secret marker' 'typeparam copy byte builtin secret marker' 'typeparam append alias builtin secret marker' 'typeparam copy alias builtin secret marker' 'named append builtin secret marker' 'named copy builtin secret marker'
 ! binsubstr main$exe 'alias of string var secret' 'alias of string slice secret' 'alias of string map key secret' 'alias of string field secret' 'alias of string return secret' 'alias of string arg secret' 'alias of string conversion secret'
 ! binsubstr main$exe 'elemuint8slice' 'elemaliasslice' 'elemuint8array' 'elemaliasarray'
 ! binsubstr main$exe 'namedcomposite' 'aliascomposite' 'namedarrayse' 'pointercompo' 'fieldcomposit' 'fieldarrayse'
@@ -38,6 +39,7 @@ binsubstr main$exe 'named case label secret' 'generic global secret' 'generic ne
 binsubstr main$exe 'alias of string var secret' 'alias of string slice secret' 'alias of string map key secret' 'alias of string field secret' 'alias of string return secret' 'alias of string arg secret' 'alias of string conversion secret'
 binsubstr main$exe 'elemuint8slice' 'elemaliasslice' 'elemuint8array' 'elemaliasarray' 'elemconvuint8' 'elemconvalias' 'elemconvdefined'
 binsubstr main$exe 'namedcomposite' 'aliascomposite' 'namedarrayse' 'pointercompo' 'fieldcomposit' 'fieldarrayse'
+binsubstr main$exe 'alias append builtin secret marker' 'alias copy builtin secret marker' 'typeparam append byte builtin secret marker' 'typeparam copy byte builtin secret marker' 'typeparam append alias builtin secret marker' 'typeparam copy alias builtin secret marker' 'named append builtin secret marker' 'named copy builtin secret marker'
 binsubstr main$exe 'typeparam local secret' 'typeparam return secret' 'typeparam concat secret' 'typeparam arg secret' 'typeparam field secret' 'typeparam slice secret' 'typeparam map key secret' 'typeparam map value secret' 'typeparam append secret' 'typeparam array secret' 'typeparam closure secret' 'typeparam method local secret' 'typeparam case secret'
 binsubstr main$exe 'TPARRAYBYTEMARKER0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ012'
 
@@ -739,6 +741,7 @@ func main() {
 	checkRepeatedLiterals()
 	checkAppendString()
 	checkCopyString()
+	checkByteSliceBuiltinStrings()
 	checkLiteralOwners()
 	if len(namedPayload) != cap(namedPayload) || namedPayload[0] != 'a' || namedPayload[len(namedPayload)-1] != 0xff {
 		panic("named byte slice literal changed")
@@ -861,6 +864,72 @@ func checkCopyString() {
 	n := copy(dst, "copy untyped secret abcdefghijklmnopqrstuvwxyz")
 	if string(dst[:n]) != "copy untyped secret abcdefghijklmnopqrstuvwxyz" {
 		panic("copy string literal changed")
+	}
+}
+
+// The string special cases of append and copy take any slice whose element
+// type is byte: []byte, a slice of a byte alias, a named byte slice, or a type
+// parameter constrained to one of those slice cores.
+func appendAliasBytes(dst []byteAliasElem) []byteAliasElem {
+	return append(dst, "alias append builtin secret marker 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"...)
+}
+
+func copyAliasBytes(dst []byteAliasElem) int {
+	return copy(dst, "alias copy builtin secret marker 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
+}
+
+func appendTypeParamBytes[T ~[]byte](dst T) T {
+	return append(dst, "typeparam append byte builtin secret marker 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"...)
+}
+
+func copyTypeParamBytes[T ~[]byte](dst T) int {
+	return copy(dst, "typeparam copy byte builtin secret marker 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
+}
+
+func appendTypeParamAlias[T ~[]byteAliasElem](dst T) T {
+	return append(dst, "typeparam append alias builtin secret marker 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"...)
+}
+
+func copyTypeParamAlias[T ~[]byteAliasElem](dst T) int {
+	return copy(dst, "typeparam copy alias builtin secret marker 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
+}
+
+func appendNamedBytes(dst namedByteSlice) namedByteSlice {
+	return append(dst, "named append builtin secret marker 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"...)
+}
+
+func copyNamedBytes(dst namedByteSlice) int {
+	return copy(dst, "named copy builtin secret marker 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
+}
+
+func checkByteSliceBuiltinStrings() {
+	if got := string(appendAliasBytes(nil)); got != "alias append builtin secret marker 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789" {
+		panic("alias append builtin literal changed")
+	}
+	buf := make([]byteAliasElem, 256)
+	if n := copyAliasBytes(buf); string(buf[:n]) != "alias copy builtin secret marker 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789" {
+		panic("alias copy builtin literal changed")
+	}
+	if got := string(appendTypeParamBytes([]byte(nil))); got != "typeparam append byte builtin secret marker 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789" {
+		panic("type parameter append byte builtin literal changed")
+	}
+	byteBuf := make([]byte, 256)
+	if n := copyTypeParamBytes(byteBuf); string(byteBuf[:n]) != "typeparam copy byte builtin secret marker 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789" {
+		panic("type parameter copy byte builtin literal changed")
+	}
+	if got := string(appendTypeParamAlias([]byteAliasElem(nil))); got != "typeparam append alias builtin secret marker 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789" {
+		panic("type parameter append alias builtin literal changed")
+	}
+	aliasBuf := make([]byteAliasElem, 256)
+	if n := copyTypeParamAlias(aliasBuf); string(aliasBuf[:n]) != "typeparam copy alias builtin secret marker 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789" {
+		panic("type parameter copy alias builtin literal changed")
+	}
+	if got := string(appendNamedBytes(nil)); got != "named append builtin secret marker 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789" {
+		panic("named append builtin literal changed")
+	}
+	namedBuf := make(namedByteSlice, 256)
+	if n := copyNamedBytes(namedBuf); string(namedBuf[:n]) != "named copy builtin secret marker 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789" {
+		panic("named copy builtin literal changed")
 	}
 }
 

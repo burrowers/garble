@@ -274,7 +274,7 @@ func ObfuscateWithGlobalInits(rand *mathrand.Rand, file *ast.File, info *types.I
 					if ident, ok := call.Fun.(*ast.Ident); ok {
 						if builtin, ok := info.Uses[ident].(*types.Builtin); ok &&
 							(builtin.Name() == "copy" || builtin.Name() == "append" && call.Ellipsis.IsValid()) {
-							if slice, ok := info.TypeOf(call.Args[0]).Underlying().(*types.Slice); ok && slice.Elem() == types.Universe.Lookup("byte").Type() {
+							if slice := conversionSlice(info.TypeOf(call.Args[0])); slice != nil && byteElemType(slice.Elem()) {
 								byteStringArg = true
 							}
 						}
