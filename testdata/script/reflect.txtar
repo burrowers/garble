@@ -780,6 +780,7 @@ func main() {
 	checkProducerAny()
 	checkForeignStores()
 	checkClosureCaptureAny()
+	checkClosureLocalAssign()
 	checkForeignChan()
 	checkLocalReturn()
 	checkCallerContainers()
@@ -1810,6 +1811,154 @@ func checkClosureCaptureAny() {
 	closureCaptureMethodHolder{}.capture(&closureCaptureMethodRow{ClosureCaptureMethodAlpha: "f"})
 	captureNamedInterfaceAny(&closureCaptureInterfaceRow{ClosureCaptureInterfaceAlpha: "g"})
 	captureExplicitAny(&closureCaptureExplicitRow{ClosureCaptureExplicitAlpha: "h"})
+}
+
+// A closure which assigns a captured local variable writes into a heap cell
+// through its FreeVar, so the store is not a referrer of the enclosing
+// function's allocation and the concrete type behind the interface stays
+// unrecorded. Each route uses its own type and field name, because reflection
+// records a field by the identity of its struct.
+type closureLocal01 struct{ ClosureLocal01Field string }
+type closureLocal02 struct{ ClosureLocal02Field string }
+type closureLocal03 struct{ ClosureLocal03Field string }
+type closureLocal04 struct{ ClosureLocal04Field string }
+type closureLocal05 struct{ ClosureLocal05Field string }
+type closureLocal06 struct{ ClosureLocal06Field string }
+type closureLocal07 struct{ ClosureLocal07Field string }
+type closureLocal08 struct{ ClosureLocal08Field string }
+type closureLocal10 struct{ ClosureLocal10Field string }
+type closureLocal11 struct{ ClosureLocal11Field string }
+type closureLocal12 struct{ ClosureLocal12Field string }
+type closureLocal13 struct{ ClosureLocal13Field string }
+type closureLocal14 struct{ ClosureLocal14Field string }
+type closureLocal17 struct{ ClosureLocal17Field string }
+
+func closureLocalReport(label string, value any, name string) {
+	out, err := json.Marshal(value)
+	_, ok := reflect.TypeOf(value).FieldByName(name)
+	fmt.Printf("closure local %s: %s %v %v\n", label, out, err, ok)
+}
+
+func closureLocalAssign() {
+	var v any
+	func() { v = closureLocal01{ClosureLocal01Field: "a"} }()
+	closureLocalReport("assign", v, "ClosureLocal01Field")
+}
+
+func closureLocalStored() {
+	var v any
+	fn := func() { v = closureLocal02{ClosureLocal02Field: "b"} }
+	fn()
+	closureLocalReport("stored", v, "ClosureLocal02Field")
+}
+
+func closureLocalInner() {
+	var v any
+	func() {
+		v = closureLocal03{ClosureLocal03Field: "c"}
+		closureLocalReport("inner", v, "ClosureLocal03Field")
+	}()
+	_ = v
+}
+
+func closureLocalDefer() {
+	var v any
+	func() {
+		defer func() { closureLocalReport("defer", v, "ClosureLocal04Field") }()
+		defer func() { v = closureLocal04{ClosureLocal04Field: "d"} }()
+	}()
+}
+
+func closureLocalResult() (v any) {
+	defer func() { v = closureLocal05{ClosureLocal05Field: "e"} }()
+	return
+}
+
+func closureLocalAppend() {
+	xs := []any{}
+	func() { xs = append(xs, closureLocal06{ClosureLocal06Field: "f"}) }()
+	closureLocalReport("append", xs[0], "ClosureLocal06Field")
+}
+
+func closureLocalIndex() {
+	xs := make([]any, 1)
+	func() { xs[0] = closureLocal07{ClosureLocal07Field: "g"} }()
+	closureLocalReport("index", xs[0], "ClosureLocal07Field")
+}
+
+func closureLocalMap() {
+	m := map[string]any{}
+	func() { m["k"] = closureLocal08{ClosureLocal08Field: "h"} }()
+	closureLocalReport("map", m["k"], "ClosureLocal08Field")
+}
+
+func closureLocalNested() {
+	var v any
+	func() {
+		func() { v = closureLocal10{ClosureLocal10Field: "i"} }()
+	}()
+	closureLocalReport("nested", v, "ClosureLocal10Field")
+}
+
+func closureLocalPair() {
+	var v any
+	set := func() { v = closureLocal11{ClosureLocal11Field: "j"} }
+	get := func() { closureLocalReport("pair", v, "ClosureLocal11Field") }
+	set()
+	get()
+}
+
+func closureLocalPointer() {
+	var v any
+	p := &v
+	func() { *p = closureLocal12{ClosureLocal12Field: "k"} }()
+	closureLocalReport("pointer", v, "ClosureLocal12Field")
+}
+
+func closureLocalReturned() func() {
+	var v any
+	return func() {
+		v = closureLocal13{ClosureLocal13Field: "l"}
+		closureLocalReport("returned", v, "ClosureLocal13Field")
+	}
+}
+
+func closureLocalGoroutine() {
+	var v any
+	done := make(chan struct{})
+	go func() {
+		v = closureLocal14{ClosureLocal14Field: "m"}
+		close(done)
+	}()
+	<-done
+	closureLocalReport("goroutine", v, "ClosureLocal14Field")
+}
+
+func closureLocalSink(args ...any) {
+	closureLocalReport("variadic", args[0], "ClosureLocal17Field")
+}
+
+func closureLocalVariadic() {
+	var args []any
+	func() { args = append(args, closureLocal17{ClosureLocal17Field: "n"}) }()
+	closureLocalSink(args...)
+}
+
+func checkClosureLocalAssign() {
+	closureLocalAssign()
+	closureLocalStored()
+	closureLocalInner()
+	closureLocalDefer()
+	closureLocalReport("result", closureLocalResult(), "ClosureLocal05Field")
+	closureLocalAppend()
+	closureLocalIndex()
+	closureLocalMap()
+	closureLocalNested()
+	closureLocalPair()
+	closureLocalPointer()
+	closureLocalReturned()()
+	closureLocalGoroutine()
+	closureLocalVariadic()
 }
 
 // A comma-ok map lookup, a comma-ok channel receive, a select receive and a
@@ -3695,6 +3844,20 @@ closure capture nested: {"ClosureCaptureNestedAlpha":"e"} <nil> true "e"
 closure capture method: {"ClosureCaptureMethodAlpha":"f"} <nil> true "f"
 closure capture named iface: {"ClosureCaptureInterfaceAlpha":"g"} <nil> true "g"
 closure capture explicit: {"ClosureCaptureExplicitAlpha":"h"} <nil> true "h"
+closure local assign: {"ClosureLocal01Field":"a"} <nil> true
+closure local stored: {"ClosureLocal02Field":"b"} <nil> true
+closure local inner: {"ClosureLocal03Field":"c"} <nil> true
+closure local defer: {"ClosureLocal04Field":"d"} <nil> true
+closure local result: {"ClosureLocal05Field":"e"} <nil> true
+closure local append: {"ClosureLocal06Field":"f"} <nil> true
+closure local index: {"ClosureLocal07Field":"g"} <nil> true
+closure local map: {"ClosureLocal08Field":"h"} <nil> true
+closure local nested: {"ClosureLocal10Field":"i"} <nil> true
+closure local pair: {"ClosureLocal11Field":"j"} <nil> true
+closure local pointer: {"ClosureLocal12Field":"k"} <nil> true
+closure local returned: {"ClosureLocal13Field":"l"} <nil> true
+closure local goroutine: {"ClosureLocal14Field":"m"} <nil> true
+closure local variadic: {"ClosureLocal17Field":"n"} <nil> true
 foreign store chan send: type=foreignSendPayload field=ForeignSendAlpha ok=true
 foreign store chan send-only: type=foreignSendOnlyPayload field=ForeignSendOnlyAlpha ok=true
 foreign store chan ptr: type=foreignSendPtrPayload field=ForeignSendPtrAlpha ok=true
