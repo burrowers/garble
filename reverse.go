@@ -311,6 +311,10 @@ func newReverser() (*strings.Replacer, map[string]string, error) {
 					// both reported at the statement itself, so printFile marks
 					// statement positions.
 					addPosition(node.Pos())
+					if send, ok := node.(*ast.SendStmt); ok {
+						// The compiler positions a send at its arrow token.
+						addPosition(send.Arrow)
+					}
 				case ast.Expr:
 					// A runtime-raised panic can sit at an expression start
 					// or at its operator or delimiter token. Literal decoding
