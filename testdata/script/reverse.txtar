@@ -468,6 +468,40 @@ line7
 line8`, lineValues[9])
 }
 
+var sendChans = map[string]chan int{`send1
+send2
+send3
+send4
+send5
+send6`: closedSendChan()}
+
+func closedSendChan() chan int {
+	ch := make(chan int)
+	close(ch)
+	return ch
+}
+
+// The compiler positions a send at its arrow token, which follows a decoded
+// multi-line literal in the same statement and so needs a marker of its own.
+//
+//go:noinline
+func literalSendPanic() {
+	pc, _, _, _ := runtime.Caller(0)
+	entry := runtime.FuncForPC(pc).Entry()
+	defer func() {
+		if recover() == nil {
+			panic("missing literal send panic")
+		}
+		printPanicFrame("literal send panic", entry, "missing literal send panic frame")
+	}()
+	sendChans[`send1
+send2
+send3
+send4
+send5
+send6`] <- 1
+}
+
 // The one-line string control keeps the statement on one line in every mode.
 //
 //go:noinline
@@ -585,6 +619,7 @@ func flattenSites() {
 	flattenedFieldPanic()
 	literalLinePanic()
 	oneLineStringControl()
+	literalSendPanic()
 }
 
 -- case/goroutine/goroutine_site.go --
@@ -700,7 +735,8 @@ flattened slice: test/main/flatten_sites.go:68
 flattened map: test/main/flatten_sites.go:75
 flattened field: test/main/flatten_sites.go:90
 literal line panic: test/main/statement_site.go:48
-one-line string control: test/main/statement_site.go:63
+one-line string control: test/main/statement_site.go:97
+literal send panic: test/main/statement_site.go:82
 -- case/overlay/main.go --
 package main
 
