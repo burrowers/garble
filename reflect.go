@@ -255,6 +255,16 @@ func (ri *reflectInspector) indexGlobalStores(ssaPkg *ssa.Package) {
 					ri.globalStores[global] = append(ri.globalStores[global], value)
 				}
 			})
+		case *ssa.Call:
+			// The copy builtin writes the source slice's elements into a
+			// global destination, which has no store instruction to index.
+			if builtin, ok := inst.Call.Value.(*ssa.Builtin); ok && builtin.Name() == "copy" {
+				if args := inst.Call.Args; len(args) >= 2 {
+					if global := globalOfAddr(args[0]); global != nil {
+						ri.globalStores[global] = append(ri.globalStores[global], args[1])
+					}
+				}
+			}
 		}
 	})
 }
@@ -557,6 +567,28 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 					return
 				}
 				call := inst.Common()
+				// The copy builtin writes the source slice's elements into
+				// the destination container, which can be a parameter. Callers
+				// handing over the values through the source parameter then
+				// only become visible through that summary.
+				if builtin, ok := call.Value.(*ssa.Builtin); ok && builtin.Name() == "copy" {
+					if args := call.Args; len(args) >= 2 {
+						if global := globalOfAddr(args[0]); global != nil {
+							for _, param := range ri.paramSources(fun, args[1]) {
+								ri.addParamStore(reflectParamStore{
+									Func: name, Param: param, Field: -1, Global: globalPositionName(global),
+								})
+							}
+						} else if container, recv, ok := containerParamSource(fun, args[0]); ok {
+							for _, param := range ri.paramSources(fun, args[1]) {
+								ri.addContainerStore(reflectContainerStore{
+									Func: name, Param: param, Container: container, Recv: recv,
+								})
+							}
+						}
+					}
+					return
+				}
 				calleeName := staticCallName(call)
 				if calleeName == "" {
 					return
@@ -816,9 +848,16 @@ func (ri *reflectInspector) paramSources(fun *ssa.Function, value ssa.Value) []i
 					walk(arg)
 				}
 			}
+		case *ssa.Index:
+			// An element of an array value a parameter supplied belongs to
+			// the caller's argument, as one read through an address does.
+			walk(value.X)
 		case *ssa.IndexAddr:
-			// A store through the address writes into the container the
-			// address was derived from, as for a slice parameter.
+			// An element read from a container a parameter supplied comes
+			// from the caller's argument, and a store through the address
+			// writes into the container the address was derived from, as
+			// for a slice parameter.
+			walk(value.X)
 			if refs := value.Referrers(); refs != nil {
 				for _, ref := range *refs {
 					if store, ok := ref.(*ssa.Store); ok {
@@ -998,6 +1037,8 @@ func globalOfAddr(addr ssa.Value) *ssa.Global {
 	case *ssa.IndexAddr:
 		return globalOfAddr(addr.X)
 	case *ssa.ChangeType:
+		return globalOfAddr(addr.X)
+	case *ssa.Slice:
 		return globalOfAddr(addr.X)
 	case *ssa.UnOp:
 		// A map or a channel is reached through a load of the variable which
@@ -1707,6 +1748,12 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 			}
 		}
 		return param
+	case *ssa.Index:
+		// Indexing an array value held in a register, as a range over an
+		// array or an array parameter does, yields an element of that
+		// array. Follow the array so the values stored into its elements
+		// are part of what reflection sees.
+		return ri.recordArgReflected(fun, val.X, visited)
 	case *ssa.IndexAddr:
 		for _, ref := range *val.Referrers() {
 			if store, ok := ref.(*ssa.Store); ok {
@@ -2260,6 +2307,16 @@ func (ri *reflectInspector) recordReferrersReflected(fun *ssa.Function, val ssa.
 				}
 			}
 		case ssa.CallInstruction:
+			// The copy builtin fills the destination slice from the source
+			// slice, so reflection on the destination sees the values
+			// stored into the source.
+			if builtin, ok := ref.Common().Value.(*ssa.Builtin); ok && builtin.Name() == "copy" {
+				if args := ref.Common().Args; len(args) >= 2 && args[0] == val {
+					if param := ri.recordArgReflected(fun, args[1], visited); param != nil {
+						ri.markReflectedParam(param.Parent(), param)
+					}
+				}
+			}
 			// A callee can write its parameters into the container this
 			// value is passed to, and its summary names which ones.
 			ri.markContainerStoreArguments(fun, ref.Common(), val, false, visited)
