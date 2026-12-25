@@ -281,7 +281,7 @@ func namedType(t types.Type) *types.TypeName {
 	}
 }
 
-func splitFlagsFromArgs(all []string) (flags, args []string) {
+func splitFlagsFromArgs(all []string, booleans map[string]bool) (flags, args []string) {
 	for i := 0; i < len(all); i++ {
 		arg := all[i]
 		if arg == "--" {
@@ -294,7 +294,7 @@ func splitFlagsFromArgs(all []string) (flags, args []string) {
 		if strings.HasPrefix(arg, "--") {
 			arg = arg[1:]
 		}
-		if booleanFlags[arg] || strings.Contains(arg, "=") {
+		if booleans[arg] || strings.Contains(arg, "=") {
 			// Either "-bool" or "-name=value".
 			continue
 		}
@@ -2582,7 +2582,7 @@ func (tf *transformer) transformGoFile(file *ast.File) (*ast.File, []ast.Decl) {
 func (tf *transformer) transformLink(args []string) ([]string, error) {
 	// We can't split by the ".a" extension, because cached object files
 	// lack any extension.
-	flags, args := splitFlagsFromArgs(args)
+	flags, args := splitFlagsFromArgs(args, linkerBooleanFlags)
 
 	newImportCfg, err := tf.processImportCfg(flags, nil)
 	if err != nil {

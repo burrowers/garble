@@ -13,6 +13,12 @@ cmp stdout main.stdout
 stderr '^folded_replaced folded_replaced$'
 ! binsubstr main$exe 'domain.test/main' 'unexportedVersion' 'ExportedUnset'
 
+# Boolean linker flags must not consume the argument which follows them.
+exec garble build -ldflags='-w -X main.unexportedVersion=v1.22.33'
+exec ./main
+stdout '^version: "v1.22.33"$'
+exec garble build -ldflags='-extld=unused -s'
+
 [short] stop # no need to verify this with -short
 
 exec garble -tiny -literals -seed=0002deadbeef build -ldflags=${LDFLAGS}

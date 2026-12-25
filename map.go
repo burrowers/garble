@@ -30,7 +30,7 @@ type mapPackage struct {
 // The output covers names only, so it cannot reproduce a build, and it
 // deobfuscates the public API; prefer piping it over writing it to disk.
 func commandMap(args []string) error {
-	flags, args := splitFlagsFromArgs(args)
+	flags, args := splitFlagsFromArgs(args, booleanFlags)
 	if hasHelpFlag(flags) || len(args) == 0 {
 		fmt.Fprint(os.Stderr, `
 usage: garble [garble flags] map [build flags] packages...
