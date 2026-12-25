@@ -285,6 +285,28 @@ func rangeFunction() {
 	}
 }
 
+// A value-returning return inside a range-over-func loop body spills its
+// result into a compiler-synthesized unnamed local that the iterator callback
+// captures as an empty-named free variable, next to the loop's jump state.
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func rangeReturnFunction(mode bool) int {
+	seq := func(yield func(int) bool) {
+		for i := 1; i <= 6; i++ {
+			if !yield(i) {
+				return
+			}
+		}
+	}
+	n := 0
+	for v := range seq {
+		n += v
+		if mode && v == 2 {
+			return n
+		}
+	}
+	return n
+}
+
 //garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
 func deferRangeFunction() {
 	seq := func(yield func(int) bool) {
@@ -1029,6 +1051,9 @@ func main() {
 	println(multiHardeningTest(0))
 	ModifyValue()
 	rangeFunction()
+	if early, all := rangeReturnFunction(true), rangeReturnFunction(false); early != 3 || all != 21 {
+		panic("range-over-func explicit return changed")
+	}
 	deferRangeFunction()
 
 	genericBoxCheck()
