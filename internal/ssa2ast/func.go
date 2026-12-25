@@ -1708,7 +1708,7 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 				var commStmt ast.Stmt
 				switch state.Dir {
 				case types.SendOnly:
-					valueExpr, err := fc.convertSsaValue(state.Send)
+					valueExpr, err := fc.convertAssignable(state.Send)
 					if err != nil {
 						return err
 					}
