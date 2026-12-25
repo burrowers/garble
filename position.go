@@ -160,6 +160,10 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 	var origCallPositions []token.Pos
 	var generatedIdent []bool
 	var origStmtPositions []token.Pos
+	// The compiler positions a send at its arrow token, while go/ast's
+	// SendStmt.Pos is the channel expression, so the arrow needs its own
+	// markers when a decoded literal compresses the statement.
+	var origSendArrows []token.Pos
 	// Package-level variable initializers run before any function body, and a
 	// panic they raise is reported at the initializer expression. Such an
 	// expression is neither a statement nor a call, so it needs positions of
@@ -229,6 +233,9 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 			// itself. Keep them so that below we can both correct line drift
 			// and mark the first statement of a file.
 			origStmtPositions = append(origStmtPositions, node.Pos())
+			if send, ok := node.(*ast.SendStmt); ok {
+				origSendArrows = append(origSendArrows, send.Arrow)
+			}
 		case *ast.Ident:
 			generatedIdent = append(generatedIdent, generatedIdents[node])
 		}
@@ -268,6 +275,7 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 	typeEnds := make(map[int]token.Pos, len(origTypeEnds))
 	typeEndIndex := 0
 	var printedExprPositions []token.Pos
+	var printedSendArrows []token.Pos
 	for node := range ast.Preorder(printed) {
 		switch node := node.(type) {
 		case *ast.StructType:
@@ -286,6 +294,9 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 		case ast.Stmt:
 			record(stmtPositions, origStmtPositions, stmtIndex, node.Pos())
 			stmtIndex++
+			if send, ok := node.(*ast.SendStmt); ok {
+				printedSendArrows = append(printedSendArrows, send.Arrow)
+			}
 			// A block's closing brace belongs to the block's own statement
 			// visit, so it keeps its own index alongside the statement one.
 			if block, ok := node.(*ast.BlockStmt); ok {
@@ -306,6 +317,13 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 			if printedPos.IsValid() {
 				record(exprPositions, origExprPositions, i, printedPos)
 			}
+		}
+	}
+
+	sendArrowPositions := make(map[int]origPosition, len(origSendArrows))
+	if len(origSendArrows) == len(printedSendArrows) {
+		for i, printedPos := range printedSendArrows {
+			record(sendArrowPositions, origSendArrows, i, printedPos)
 		}
 	}
 
@@ -431,6 +449,14 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 			// A decoded multi-line literal shrinks to a shorter call, so a
 			// later expression in the same statement drifts unless it marks
 			// its own line. Write a marker only when the line changed.
+			if want := markerLine + (line - markerAtLine); !haveMarker || want != origPos.pos.Line {
+				writeMarker(fsetFile.Position(pos).Offset, line, origPos)
+			}
+		}
+		if origPos, ok := sendArrowPositions[fsetFile.Offset(pos)]; ok && !generated {
+			// The compiler attributes a send to its arrow token, which the
+			// statement-start marker does not cover once the literal between
+			// them has been compressed.
 			if want := markerLine + (line - markerAtLine); !haveMarker || want != origPos.pos.Line {
 				writeMarker(fsetFile.Position(pos).Offset, line, origPos)
 			}
