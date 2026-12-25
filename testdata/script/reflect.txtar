@@ -784,6 +784,7 @@ func main() {
 	checkForeignChan()
 	checkLocalReturn()
 	checkCallerContainers()
+	checkArrayValueAny()
 
 	// A field of the same name hides a method promoted from an embedded type.
 	checkHiddenMethods()
@@ -3129,6 +3130,54 @@ type CallerHolder struct{ Items []any }
 
 func (h *CallerHolder) Add(v any) { h.Items[0] = v }
 
+// FirstArrayElement returns the first element of an array parameter.
+func FirstArrayElement(a [1]any) any { return a[0] }
+
+// RangeFirstArray returns the first element of an array parameter through a
+// range over the array value.
+func RangeFirstArray(a [1]any) any {
+	for _, v := range a {
+		return v
+	}
+	return nil
+}
+
+// FirstSliceElement returns the first element of a slice parameter.
+func FirstSliceElement(s []any) any { return s[0] }
+
+// RangeFirstSlice returns the first element of a slice parameter through a
+// range over the slice.
+func RangeFirstSlice(s []any) any {
+	for _, v := range s {
+		return v
+	}
+	return nil
+}
+
+// CopySlices copies the source slice into the caller's destination slice.
+func CopySlices(dst, src []any) { copy(dst, src) }
+
+// CopyThrough forwards its arguments to CopySlices in this package.
+func CopyThrough(dst, src []any) { CopySlices(dst, src) }
+
+// CopyValue boxes the value into the caller's destination slice.
+func CopyValue(dst []any, v any) { copy(dst, []any{v}) }
+
+// CopyOwnPayload is declared and boxed in this package before it crosses
+// through copy into the caller's slice.
+type CopyOwnPayload struct {
+	CopyOwnAlpha string
+	CopyOwnBeta  int
+}
+
+// CopyOwn boxes a value this package declared into the caller's slice.
+func CopyOwn(dst []any) {
+	copy(dst, []any{CopyOwnPayload{CopyOwnAlpha: "r", CopyOwnBeta: 18}})
+}
+
+// CopyArrayPtr copies the source slice into the caller's array.
+func CopyArrayPtr(a *[1]any, src []any) { copy(a[:], src) }
+
 -- caller_container.go --
 package main
 
@@ -3245,6 +3294,232 @@ func checkCallerContainers() {
 	sameMap := map[string]any{}
 	storeCallerMapSame(sameMap, callerMapSamePayload{CallerMapSameAlpha: "k", CallerMapSameBeta: 11})
 	reportCallerContainer("map same", sameMap["k"], "CallerMapSameAlpha")
+}
+
+-- array_value.go --
+package main
+
+import (
+	"fmt"
+	"reflect"
+
+	"test/main/foreignstore"
+)
+
+type arrayRangeLiteralPayload struct {
+	ArrayRangeLiteralAlpha string
+	ArrayRangeLiteralBeta  int
+}
+
+type arrayRangeVariablePayload struct {
+	ArrayRangeVariableAlpha string
+	ArrayRangeVariableBeta  int
+}
+
+type arrayRangeNamedPayload struct {
+	ArrayRangeNamedAlpha string
+	ArrayRangeNamedBeta  int
+}
+
+type arrayFieldRangePayload struct {
+	ArrayFieldRangeAlpha string
+	ArrayFieldRangeBeta  int
+}
+
+type arrayParamRangePayload struct {
+	ArrayParamRangeAlpha string
+	ArrayParamRangeBeta  int
+}
+
+type arrayDepIndexPayload struct {
+	ArrayDepIndexAlpha string
+	ArrayDepIndexBeta  int
+}
+
+type arrayDepRangePayload struct {
+	ArrayDepRangeAlpha string
+	ArrayDepRangeBeta  int
+}
+
+type arrayCopyPayload struct {
+	ArrayCopyAlpha string
+	ArrayCopyBeta  int
+}
+
+type arrayDirectPayload struct {
+	ArrayDirectAlpha string
+	ArrayDirectBeta  int
+}
+
+type arrayPointerRangePayload struct {
+	ArrayPointerRangeAlpha string
+	ArrayPointerRangeBeta  int
+}
+
+type arraySliceIndexPayload struct {
+	ArraySliceIndexAlpha string
+	ArraySliceIndexBeta  int
+}
+
+type arraySliceRangePayload struct {
+	ArraySliceRangeAlpha string
+	ArraySliceRangeBeta  int
+}
+
+type arrayLocalIndexPayload struct {
+	ArrayLocalIndexAlpha string
+	ArrayLocalIndexBeta  int
+}
+
+type arraySliceCopyPayload struct {
+	ArraySliceCopyAlpha string
+	ArraySliceCopyBeta  int
+}
+
+type arrayDepCopyPayload struct {
+	ArrayDepCopyAlpha string
+	ArrayDepCopyBeta  int
+}
+
+type arrayDepThroughPayload struct {
+	ArrayDepThroughAlpha string
+	ArrayDepThroughBeta  int
+}
+
+type arrayDepValuePayload struct {
+	ArrayDepValueAlpha string
+	ArrayDepValueBeta  int
+}
+
+type arrayDepPtrPayload struct {
+	ArrayDepPtrAlpha string
+	ArrayDepPtrBeta  int
+}
+
+type arrayGlobalSlicePayload struct {
+	ArrayGlobalSliceAlpha string
+	ArrayGlobalSliceBeta  int
+}
+
+type arrayGlobalArrayPayload struct {
+	ArrayGlobalArrayAlpha string
+	ArrayGlobalArrayBeta  int
+}
+
+type arrayNamed [1]any
+
+var arrayValueGlobalSlice = make([]any, 1)
+var arrayValueGlobalArray [1]any
+
+func firstArrayElementLocal(a [1]any) any { return a[0] }
+
+func reportArrayValue(route string, value any, field string) {
+	t := reflect.TypeOf(value)
+	f, ok := t.FieldByName(field)
+	fmt.Printf("array value %s: type=%s field=%s ok=%v\n", route, t.Name(), f.Name, ok)
+}
+
+func reportArrayParamRange(a [1]any) {
+	for _, v := range a {
+		reportArrayValue("param range", v, "ArrayParamRangeAlpha")
+	}
+}
+
+func checkArrayValueAny() {
+	for _, v := range [1]any{arrayRangeLiteralPayload{
+		ArrayRangeLiteralAlpha: "a", ArrayRangeLiteralBeta: 1,
+	}} {
+		reportArrayValue("range literal", v, "ArrayRangeLiteralAlpha")
+	}
+
+	var variable = [1]any{arrayRangeVariablePayload{
+		ArrayRangeVariableAlpha: "b", ArrayRangeVariableBeta: 2,
+	}}
+	for _, v := range variable {
+		reportArrayValue("range variable", v, "ArrayRangeVariableAlpha")
+	}
+
+	named := arrayNamed{arrayRangeNamedPayload{
+		ArrayRangeNamedAlpha: "c", ArrayRangeNamedBeta: 3,
+	}}
+	for _, v := range named {
+		reportArrayValue("range named", v, "ArrayRangeNamedAlpha")
+	}
+
+	holder := struct{ Items [1]any }{Items: [1]any{arrayFieldRangePayload{
+		ArrayFieldRangeAlpha: "d", ArrayFieldRangeBeta: 4,
+	}}}
+	for _, v := range holder.Items {
+		reportArrayValue("field range", v, "ArrayFieldRangeAlpha")
+	}
+
+	reportArrayParamRange([1]any{arrayParamRangePayload{
+		ArrayParamRangeAlpha: "e", ArrayParamRangeBeta: 5,
+	}})
+
+	reportArrayValue("dep index", foreignstore.FirstArrayElement([1]any{
+		arrayDepIndexPayload{ArrayDepIndexAlpha: "f", ArrayDepIndexBeta: 6},
+	}), "ArrayDepIndexAlpha")
+
+	reportArrayValue("dep range", foreignstore.RangeFirstArray([1]any{
+		arrayDepRangePayload{ArrayDepRangeAlpha: "g", ArrayDepRangeBeta: 7},
+	}), "ArrayDepRangeAlpha")
+
+	var copied [1]any
+	copy(copied[:], []any{arrayCopyPayload{ArrayCopyAlpha: "h", ArrayCopyBeta: 8}})
+	reportArrayValue("copy", copied[0], "ArrayCopyAlpha")
+
+	direct := [1]any{arrayDirectPayload{ArrayDirectAlpha: "i", ArrayDirectBeta: 9}}
+	reportArrayValue("direct", direct[0], "ArrayDirectAlpha")
+
+	pointer := &[1]any{arrayPointerRangePayload{
+		ArrayPointerRangeAlpha: "j", ArrayPointerRangeBeta: 10,
+	}}
+	for _, v := range pointer {
+		reportArrayValue("pointer range", v, "ArrayPointerRangeAlpha")
+	}
+
+	reportArrayValue("slice index return", foreignstore.FirstSliceElement([]any{
+		arraySliceIndexPayload{ArraySliceIndexAlpha: "k", ArraySliceIndexBeta: 11},
+	}), "ArraySliceIndexAlpha")
+
+	reportArrayValue("slice range return", foreignstore.RangeFirstSlice([]any{
+		arraySliceRangePayload{ArraySliceRangeAlpha: "l", ArraySliceRangeBeta: 12},
+	}), "ArraySliceRangeAlpha")
+
+	reportArrayValue("local index return", firstArrayElementLocal([1]any{
+		arrayLocalIndexPayload{ArrayLocalIndexAlpha: "m", ArrayLocalIndexBeta: 13},
+	}), "ArrayLocalIndexAlpha")
+
+	sliceCopied := make([]any, 1)
+	copy(sliceCopied, []any{arraySliceCopyPayload{ArraySliceCopyAlpha: "n", ArraySliceCopyBeta: 14}})
+	reportArrayValue("copy slice", sliceCopied[0], "ArraySliceCopyAlpha")
+
+	depCopied := make([]any, 1)
+	foreignstore.CopySlices(depCopied, []any{arrayDepCopyPayload{ArrayDepCopyAlpha: "o", ArrayDepCopyBeta: 15}})
+	reportArrayValue("dep copy", depCopied[0], "ArrayDepCopyAlpha")
+
+	throughCopied := make([]any, 1)
+	foreignstore.CopyThrough(throughCopied, []any{arrayDepThroughPayload{ArrayDepThroughAlpha: "p", ArrayDepThroughBeta: 16}})
+	reportArrayValue("dep through copy", throughCopied[0], "ArrayDepThroughAlpha")
+
+	valueCopied := make([]any, 1)
+	foreignstore.CopyValue(valueCopied, arrayDepValuePayload{ArrayDepValueAlpha: "q", ArrayDepValueBeta: 17})
+	reportArrayValue("dep value copy", valueCopied[0], "ArrayDepValueAlpha")
+
+	ownCopied := make([]any, 1)
+	foreignstore.CopyOwn(ownCopied)
+	reportArrayValue("dep own copy", ownCopied[0], "CopyOwnAlpha")
+
+	var ptrArray [1]any
+	foreignstore.CopyArrayPtr(&ptrArray, []any{arrayDepPtrPayload{ArrayDepPtrAlpha: "s", ArrayDepPtrBeta: 19}})
+	reportArrayValue("dep ptr array copy", ptrArray[0], "ArrayDepPtrAlpha")
+
+	copy(arrayValueGlobalSlice, []any{arrayGlobalSlicePayload{ArrayGlobalSliceAlpha: "t", ArrayGlobalSliceBeta: 20}})
+	reportArrayValue("global slice copy", arrayValueGlobalSlice[0], "ArrayGlobalSliceAlpha")
+
+	copy(arrayValueGlobalArray[:], []any{arrayGlobalArrayPayload{ArrayGlobalArrayAlpha: "u", ArrayGlobalArrayBeta: 21}})
+	reportArrayValue("global array copy", arrayValueGlobalArray[0], "ArrayGlobalArrayAlpha")
 }
 
 -- foreign_store.go --
@@ -3897,6 +4172,27 @@ caller container wrap: type=callerWrapPayload field=CallerWrapAlpha ok=true
 caller container method: type=callerMethodPayload field=CallerMethodAlpha ok=true
 caller container slice same: type=callerSliceSamePayload field=CallerSliceSameAlpha ok=true
 caller container map same: type=callerMapSamePayload field=CallerMapSameAlpha ok=true
+array value range literal: type=arrayRangeLiteralPayload field=ArrayRangeLiteralAlpha ok=true
+array value range variable: type=arrayRangeVariablePayload field=ArrayRangeVariableAlpha ok=true
+array value range named: type=arrayRangeNamedPayload field=ArrayRangeNamedAlpha ok=true
+array value field range: type=arrayFieldRangePayload field=ArrayFieldRangeAlpha ok=true
+array value param range: type=arrayParamRangePayload field=ArrayParamRangeAlpha ok=true
+array value dep index: type=arrayDepIndexPayload field=ArrayDepIndexAlpha ok=true
+array value dep range: type=arrayDepRangePayload field=ArrayDepRangeAlpha ok=true
+array value copy: type=arrayCopyPayload field=ArrayCopyAlpha ok=true
+array value direct: type=arrayDirectPayload field=ArrayDirectAlpha ok=true
+array value pointer range: type=arrayPointerRangePayload field=ArrayPointerRangeAlpha ok=true
+array value slice index return: type=arraySliceIndexPayload field=ArraySliceIndexAlpha ok=true
+array value slice range return: type=arraySliceRangePayload field=ArraySliceRangeAlpha ok=true
+array value local index return: type=arrayLocalIndexPayload field=ArrayLocalIndexAlpha ok=true
+array value copy slice: type=arraySliceCopyPayload field=ArraySliceCopyAlpha ok=true
+array value dep copy: type=arrayDepCopyPayload field=ArrayDepCopyAlpha ok=true
+array value dep through copy: type=arrayDepThroughPayload field=ArrayDepThroughAlpha ok=true
+array value dep value copy: type=arrayDepValuePayload field=ArrayDepValueAlpha ok=true
+array value dep own copy: type=CopyOwnPayload field=CopyOwnAlpha ok=true
+array value dep ptr array copy: type=arrayDepPtrPayload field=ArrayDepPtrAlpha ok=true
+array value global slice copy: type=arrayGlobalSlicePayload field=ArrayGlobalSliceAlpha ok=true
+array value global array copy: type=arrayGlobalArrayPayload field=ArrayGlobalArrayAlpha ok=true
 hides promoted value: 0 []
 hides promoted pointer: 0 []
 keeps promoted value: 1 [HiddenMethod]
