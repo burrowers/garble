@@ -232,6 +232,13 @@ func main() {
    on the next line. */include "split_amd64.h"
 #include /* and between the word and the quoted file name */"between_amd64.h"
 
+// Ordinary include guards stop a mutual include in cmd/asm's preprocessor, so
+// Garble must not reject the guarded recursion before the assembler sees it.
+#include "guarded_left_amd64.h"
+#ifdef GARBLE_NEVER_DEFINED
+#include "disabled_cycle_amd64.h"
+#endif
+
 // A comment may include many·special∕asm·runes and it's okay.
 //No space: many·special∕asm·runes.
 	// Indented: many·special∕asm·runes.
@@ -412,6 +419,21 @@ GLOBL ·quotedCommentData(SB), RODATA|NOPTR, $8
 
 -- between_amd64.h --
 #define BETWEEN_OFFSET Args__size
+
+-- guarded_left_amd64.h --
+#ifndef GUARDED_LEFT_H
+#define GUARDED_LEFT_H
+#include "guarded_right_amd64.h"
+#endif
+
+-- guarded_right_amd64.h --
+#ifndef GUARDED_RIGHT_H
+#define GUARDED_RIGHT_H
+#include "guarded_left_amd64.h"
+#endif
+
+-- disabled_cycle_amd64.h --
+#include "disabled_cycle_amd64.h"
 
 -- inc_local_amd64.h --
 // This local header includes a header found only through the assembler include
