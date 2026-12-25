@@ -268,20 +268,7 @@ func ObfuscateWithGlobalInits(rand *mathrand.Rand, file *ast.File, info *types.I
 				// as array lengths or keyed indexes, from compiling.
 				return false
 			}
-			byteStringArg := false
-			if typeAndValue.Type == types.Typ[types.UntypedString] {
-				if call, ok := cursor.Parent().(*ast.CallExpr); ok && len(call.Args) == 2 && call.Args[1] == node {
-					if ident, ok := call.Fun.(*ast.Ident); ok {
-						if builtin, ok := info.Uses[ident].(*types.Builtin); ok &&
-							(builtin.Name() == "copy" || builtin.Name() == "append" && call.Ellipsis.IsValid()) {
-							if slice := conversionSlice(info.TypeOf(call.Args[0])); slice != nil && byteElemType(slice.Elem()) {
-								byteStringArg = true
-							}
-						}
-					}
-				}
-			}
-			if isPlainString(typeAndValue.Type) || byteStringArg {
+			if isPlainString(typeAndValue.Type) {
 				value := constant.StringVal(typeAndValue.Value)
 				if len(value) >= MinSize {
 					cursor.Replace(withPos(obfuscateString(or, value), node.Pos()))
@@ -419,13 +406,16 @@ func skipLiteralInit(spec *ast.ValueSpec, info *types.Info, staticInits map[*typ
 }
 
 // isPlainString reports whether t is the predeclared string type, directly or
-// through an alias. `type S = string` records a *types.Alias whose Unalias
-// result is the basic string type, so comparing only with
-// types.Typ[types.String] left every literal that names the alias in plaintext,
-// while a defined string type records a *types.Named and keeps the
-// conversion-wrapping rewrite.
+// through an alias, or an untyped string constant. `type S = string` records a
+// *types.Alias whose Unalias result is the basic string type, so comparing only
+// with types.Typ[types.String] left every literal that names the alias in
+// plaintext, while a defined string type records a *types.Named and keeps the
+// conversion-wrapping rewrite. go/types also keeps untyped string for literal
+// operands that no typed context converts, such as a string range expression or
+// the operand of a string slice or index expression with a runtime bound.
 func isPlainString(t types.Type) bool {
-	return types.Unalias(t) == types.Typ[types.String]
+	t = types.Unalias(t)
+	return t == types.Typ[types.String] || t == types.Typ[types.UntypedString]
 }
 
 // typeParamSpellings maps a type parameter to the spelling its declaration has
