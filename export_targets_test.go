@@ -262,9 +262,9 @@ func TestExportTags(t *testing.T) {
 	dir := t.TempDir()
 	module := &packages.Module{Dir: dir, Path: "example.com/m"}
 	root := &packages.Package{Module: module, IgnoredFiles: []string{
-		writeTestFileIn(t, dir, "root.go", "//go:build alpha && !cgo && go1.27 && !race && (linux || unix)\n\npackage p\n"),
+		writeTestFileIn(t, dir, "root.go", "//go:build alpha && go1.27 && !gccgo && (linux || unix) && gc\n\npackage p\n"),
 		writeTestFileIn(t, dir, "ignored_test.go", "//go:build testonly\n\npackage p\n"),
-		writeTestFileIn(t, dir, "tool.go", "//go:build ignore || goexperiment.foo || amd64.v3 || gccgo || asan || msan\n\npackage p\n"),
+		writeTestFileIn(t, dir, "tool.go", "//go:build ignore || amd64.v3 || gccgo\n\npackage p\n"),
 	}}
 	dep := &packages.Package{Module: module, GoFiles: []string{writeTestFileIn(t, dir, "dep.go", "//go:build !beta\n\npackage p\n")}}
 	tags, err := newExportTags([]string{"linux/amd64"})
@@ -284,6 +284,43 @@ func TestExportTags(t *testing.T) {
 	}
 	if want := []string{"", "alpha", "beta", "alpha,beta"}; !slices.Equal(got, want) {
 		t.Fatalf("tag combinations = %q, want %q", got, want)
+	}
+}
+
+func TestExportRejectsUnsupportedBuildMode(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		file   string
+		body   string
+		reason string
+	}{
+		{"cgo", "cgo.go", "//go:build cgo\n\npackage p\n", `build tag "cgo" is not supported`},
+		{"nocgo", "nocgo.go", "//go:build !cgo\n\npackage p\n", `build tag "cgo" is not supported`},
+		{"race", "race.go", "//go:build race\n\npackage p\n", `build tag "race" is not supported`},
+		{"msan", "msan.go", "//go:build msan\n\npackage p\n", `build tag "msan" is not supported`},
+		{"asan", "asan.go", "//go:build asan\n\npackage p\n", `build tag "asan" is not supported`},
+		{"cgo after platform", "cgo.go", "//go:build linux && cgo\n\npackage p\n", `build tag "cgo" is not supported`},
+		{"cgo in alternative", "cgo.go", "//go:build custom || !cgo\n\npackage p\n", `build tag "cgo" is not supported`},
+		{"experiment", "experiment.go", "//go:build goexperiment.foo\n\npackage p\n", `build tag "goexperiment.foo" is not supported`},
+		{"boringcrypto", "boring.go", "//go:build boringcrypto\n\npackage p\n", `build tag "boringcrypto" is not supported`},
+		{"cgo import", "cgo.go", "package p\n\nimport \"C\"\n", `imports "C"`},
+		{"tagged cgo import", "cgo.go", "//go:build custom\n\npackage p\n\nimport \"C\"\n", `imports "C"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			module := &packages.Module{Dir: dir, Path: "example.com/m"}
+			root := &packages.Package{Module: module, IgnoredFiles: []string{
+				writeTestFileIn(t, dir, tt.file, tt.body),
+			}}
+			tags, err := newExportTags([]string{"linux/amd64"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = tags.discover([]*packages.Package{root})
+			if err == nil || !strings.Contains(err.Error(), tt.reason) {
+				t.Fatalf("discover error = %v, want containing %q", err, tt.reason)
+			}
+		})
 	}
 }
 

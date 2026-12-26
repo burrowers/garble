@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"go/build"
 	"go/build/constraint"
+	"go/parser"
+	"go/token"
 	"go/version"
 	"maps"
 	"os"
@@ -136,7 +138,21 @@ func (tags *exportTags) scan(name string, local bool) error {
 		return nil // Leave diagnostics for excluded dependencies to the Go command.
 	}
 	if err != nil || expr == nil {
+		if err == nil && local && exportImportsC(data) {
+			return fmt.Errorf("imports \"C\"; cgo is not supported")
+		}
 		return err
+	}
+	if local {
+		// Files marked //go:build ignore are always skipped by Go.
+		if expr.String() != "ignore" {
+			if tag := exportUnsupportedConsumerTag(expr); tag != "" {
+				return fmt.Errorf("build tag %q is not supported", tag)
+			}
+			if exportImportsC(data) {
+				return fmt.Errorf("imports \"C\"; cgo is not supported")
+			}
+		}
 	}
 	if !local {
 		expr.Eval(func(tag string) bool {
@@ -147,6 +163,57 @@ func (tags *exportTags) scan(name string, local bool) error {
 		tags.addGuard(expr)
 	}
 	return nil
+}
+
+// exportUnsupportedConsumerTag reports a build-mode tag export cannot reproduce
+// for consumers: export fixes CGO_ENABLED=0, cannot select race, msan or asan
+// without changing standard-library constraints, and cannot toggle
+// GOEXPERIMENT-dependent tags through -tags.
+func exportUnsupportedConsumerTag(expr constraint.Expr) string {
+	var found string
+	var walk func(constraint.Expr)
+	walk = func(expr constraint.Expr) {
+		switch x := expr.(type) {
+		case *constraint.TagExpr:
+			if exportUnsupportedTag(x.Tag) && (found == "" || x.Tag < found) {
+				found = x.Tag
+			}
+		case *constraint.NotExpr:
+			walk(x.X)
+		case *constraint.AndExpr:
+			walk(x.X)
+			walk(x.Y)
+		case *constraint.OrExpr:
+			walk(x.X)
+			walk(x.Y)
+		}
+	}
+	walk(expr)
+	return found
+}
+
+func exportUnsupportedTag(tag string) bool {
+	base, _, _ := strings.Cut(tag, ".")
+	switch tag {
+	case "cgo", "race", "msan", "asan", "boringcrypto":
+		return true
+	}
+	return base == "goexperiment"
+}
+
+// exportImportsC reports whether a local Go file imports "C". Such files stay
+// ignored under CGO_ENABLED=0 instead of reaching the cgo check on loaded packages.
+func exportImportsC(data []byte) bool {
+	file, err := parser.ParseFile(token.NewFileSet(), "", data, parser.ImportsOnly)
+	if err != nil {
+		return false
+	}
+	for _, spec := range file.Imports {
+		if spec.Path.Value == `"C"` {
+			return true
+		}
+	}
+	return false
 }
 
 // Extract maximal custom-only subexpressions, leaving platform and
