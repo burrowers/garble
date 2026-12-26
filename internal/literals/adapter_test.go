@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"go/ast"
 	"go/parser"
-	"go/printer"
 	"go/token"
 	"go/types"
 	"math/rand"
@@ -102,12 +101,9 @@ func TestSharedStringAdapterBehavior(t *testing.T) {
 			if _, err := new(types.Config).Check("main", fset, []*ast.File{file}, nil); err != nil {
 				t.Fatal(err)
 			}
-			var text strings.Builder
-			if err := printer.Fprint(&text, fset, file); err != nil {
-				t.Fatal(err)
-			}
+			text := printNode(t, fset, file)
 			want := strings.Repeat("first literal second longer literal named literal mutable bytes literal 日本語のliteral global literal secret\n", 3)
-			buildAndRunProbe(t, []byte(text.String()), want)
+			buildAndRunProbe(t, []byte(text), want)
 		})
 	}
 }
