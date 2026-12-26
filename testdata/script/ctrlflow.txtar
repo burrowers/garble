@@ -107,6 +107,7 @@ exec ./writable-bin$exe
 stderr '^2 kept also kept 2 -2$'
 stderr 'alias signature 4 16 21'
 stderr 'alias cross 8 8 6 4'
+stderr '^generic instantiations 15 vdone$'
 
 # The trash generator synthesizes arguments for dependency functions it picks.
 # It must skip a function whose parameter type the generated file cannot write:
@@ -1677,6 +1678,8 @@ func main() {
 	println(int(r*2), collisionMarker, secondCollisionMarker, collideDelta(1), collideDelta(-1))
 	println("alias signature", aliasParam(other.MakeBlob(1)), aliasVariadic(other.MakeBlob(2), other.MakeBlob(3)), aliasNested(other.MakeBlob(4)))
 	println("alias cross", aliasLocal(true), aliasLocal(false), aliasPointer(true), aliasPointer(false))
+	total, text := genericInstantiations()
+	println("generic instantiations", total, text)
 }
 
 // An exported alias of another package's unexported named type is a name the
@@ -1742,6 +1745,38 @@ func aliasPointer(cond bool) int {
 	}
 	p.Inc()
 	return p.X
+}
+
+type methodBox struct{}
+
+func (methodBox) Map[U any](x U) U { return x }
+func (methodBox) Make[U any]() U   { var zero U; return zero }
+
+type genericMethodBox[T any] struct{ V T }
+
+func (b *genericMethodBox[T]) Echo[U any](x U) T { return b.V }
+
+type plainMethod struct{}
+
+func (plainMethod) Value(x int) int { return x + 1 }
+
+// A generic method instantiated inside a flattened function must spell its
+// method type arguments on the selected method: a bound method value with an
+// explicit argument, one inferred from the target function type, one on a
+// generic receiver, a direct call whose argument cannot be inferred from its
+// parameters, and a method expression value.
+//
+//garble:controlflow flatten_passes=1
+func genericInstantiations() (int, string) {
+	var explicit func(int) int = methodBox{}.Map[int]
+	var inferred func(int) int = methodBox{}.Map
+	box := &genericMethodBox[string]{V: "v"}
+	var receiver func(int) string = box.Echo
+	direct := methodBox{}.Make[string]()
+	var methodExpr func(methodBox, int) int = methodBox.Map
+	var control func(int) int = plainMethod{}.Value
+	total := explicit(2) + inferred(3) + methodExpr(methodBox{}, 5) + control(4)
+	return total, receiver(4) + direct + "done"
 }
 -- writable/GARBLE_controlflow.go --
 package main
@@ -1940,7 +1975,6 @@ type purse struct {
 
 func Make() purse       { return purse{} }
 func Total(p purse) int { return int(p.L) + p.N }
-
 -- foreigncall/main.go --
 package main
 
@@ -1973,7 +2007,6 @@ func Make(n int) hidden { return hidden{n: n} }
 func (h hidden) Value() int { return h.n }
 
 func (h hidden) Echo[T any](v T) T { return v }
-
 -- foreignvalue/main.go --
 package main
 
@@ -2041,7 +2074,6 @@ func Sum(b blob) int {
 	}
 	return s
 }
-
 -- nilcmp/main.go --
 package main
 
@@ -2062,7 +2094,6 @@ func work(cond bool) (int, bool, bool) {
 }
 
 func main() { println(work(true)); println(work(false)) }
-
 -- nilcmp/other/other.go --
 package other
 
