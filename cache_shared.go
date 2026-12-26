@@ -333,10 +333,12 @@ type listedPackage struct {
 }
 
 // listedModule holds the 'go list' module fields which decide how the go
-// command trims the compiled file names of a package's module.
+// command trims the compiled file names of a package's module, and the module's
+// Go version, which decides the language version of its files.
 type listedModule struct {
-	Path    string
-	Version string
+	Path      string
+	Version   string
+	GoVersion string
 }
 
 // baseImportPath returns the package's import path without the " [pkg.test]"
@@ -348,8 +350,21 @@ func (p *listedPackage) baseImportPath() string {
 	return path
 }
 
+// languageVersion returns the language version for the package as
+// [types.Config.GoVersion]. The go command compiles a package with the go
+// directive of its module, while packages outside a module (the standard
+// library) use the toolchain's own version, which an empty GoVersion selects.
+// go/types records the effective version of every file from this and from
+// file-level //go:build go1.N lines, and go/ssa rebuilds loops according to it.
+func (p *listedPackage) languageVersion() string {
+	if m := p.Module; m != nil && m.GoVersion != "" {
+		return "go" + m.GoVersion
+	}
+	return ""
+}
+
 // trimpathDir returns the directory which the go command's -trimpath rewriting
-// gives the compiled files of the package, or an empty string when that is the
+// gives the compiled files of the package, or an empty string when it is the
 // import path itself. Command line compiler diagnostics and runtime tracebacks
 // carry the trimmed name, so reversing a position means reproducing it: see
 // [Action.trimpath] in cmd/go, which replaces the module directory with the
