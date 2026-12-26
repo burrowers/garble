@@ -130,6 +130,8 @@ stderr 'select sends 8 seven true'
 stderr 'badge total 11 12'
 stderr 'collide p:a r:ok 3 42 global:OK9 IMP3'
 stderr 'promoted foreign 91'
+stderr 'boxed constants true true true true'
+stderr 'constant operands true false true 1 4'
 
 # An unexported foreign type with an exported generic method still crosses a
 # block boundary through its ordinary methods: an emulated interface cannot
@@ -1295,6 +1297,7 @@ func (b Box[T]) Get() T {
 package main
 
 import (
+	"fmt"
 	"os"
 
 	"test/main/stores/other"
@@ -1347,6 +1350,34 @@ func main() {
 	s, n := collideResult(2)
 	println("collide", collideParam("a", 1), s, n, collideAnon(41), collidePackage(1), collideImportName(3))
 	println("promoted foreign", promotedForeign())
+	println("boxed constants", boxedConstants())
+	println("constant operands", constantOperands())
+}
+
+// A constant of another package's unexported named basic type keeps its
+// declared dynamic type when boxed into any. The generated file anchors the
+// constant through an exported alias of the type or an exported constant of
+// that exact type instead of converting it to the emulated interface.
+//
+//garble:controlflow flatten_passes=1
+func boxedConstants() string {
+	var r any = other.RankSeven
+	var s any = other.LabelText
+	var b any = other.FlagOn
+	f := any(other.FlaggedThree)
+	return fmt.Sprint(other.IsRank(r), other.IsLabel(s), other.IsFlag(b), other.IsFlagged(f))
+}
+
+// A constant of another package's unexported named basic type in a binary
+// operation or slice bound takes the type of the other operand or the
+// context. The package has no exported constant of tick, so the constant has
+// no anchor spelling and must stay untyped.
+//
+//garble:controlflow flatten_passes=1
+func constantOperands() string {
+	t := other.MakeTick(2)
+	bs := []byte{0, 1, 2, 3}
+	return fmt.Sprint(t+1 == 3, t < 2, t == 2, len(bs[other.RankSeven%4:]), other.TickTotal(t*2))
 }
 
 // promotedForeign selects promoted fields and methods of foreign types whose
@@ -1474,6 +1505,13 @@ package other
 // package cannot write it.
 type rank int
 
+// Blob is an exported alias identical to rank, so a constant of rank can be
+// converted through this name in another package.
+type Blob = rank
+
+// RankSeven is an exported constant whose type is the unexported rank.
+const RankSeven rank = 7
+
 // Purse carries the type in an exported field.
 type Purse struct{ L rank }
 
@@ -1505,9 +1543,39 @@ func init() { Full <- 0 }
 // label is an unexported named string type carried by a channel.
 type label string
 
+// LabelText is an exported constant whose type is the unexported label.
+const LabelText label = "lbl"
+
 var Labels = make(chan label, 1)
 
 func LabelsTotal() string { return string(<-Labels) }
+
+// flag is an unexported named boolean type.
+type flag bool
+
+// FlagOn is an exported constant whose type is the unexported flag.
+const FlagOn flag = true
+
+// flagged is an unexported named integer type with an exported method.
+type flagged int
+
+// FlaggedThree is an exported constant whose type is the unexported flagged.
+const FlaggedThree flagged = 3
+
+func (flagged) Tag() string { return "tagged" }
+
+func IsRank(v any) bool    { _, ok := v.(rank); return ok }
+func IsLabel(v any) bool   { _, ok := v.(label); return ok }
+func IsFlag(v any) bool    { _, ok := v.(flag); return ok }
+func IsFlagged(v any) bool { _, ok := v.(flagged); return ok }
+
+// tick is an unexported named integer type with no exported constant, so the
+// generated file cannot anchor a constant of it and binary operations must
+// leave their constants untyped for the other operand to type.
+type tick int
+
+func MakeTick(n int) tick { return tick(n) }
+func TickTotal(t tick) int { return int(t) }
 
 // hiddenPtr is an unexported pointer element type carried by a channel.
 type hiddenPtr struct{ n int }
