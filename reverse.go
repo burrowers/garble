@@ -247,6 +247,16 @@ func newReverser() (*strings.Replacer, map[string]string, error) {
 						addPosition(node.Sel.Pos())
 					}
 				}
+				// A runtime-raised panic can sit at an expression start,
+				// at its operator or delimiter token, or at a send's arrow.
+				// Literal decoding compresses a multi-line string to a
+				// shorter call, so a later expression in the same statement
+				// needs its own marker.
+				for _, pos := range appendExprPositions(nil, node) {
+					if pos.IsValid() {
+						addPosition(pos)
+					}
+				}
 				switch node := node.(type) {
 
 				// Replace names.
@@ -311,21 +321,7 @@ func newReverser() (*strings.Replacer, map[string]string, error) {
 					// both reported at the statement itself, so printFile marks
 					// statement positions.
 					addPosition(node.Pos())
-					if send, ok := node.(*ast.SendStmt); ok {
-						// The compiler positions a send at its arrow token.
-						addPosition(send.Arrow)
-					}
 				case ast.Expr:
-					// A runtime-raised panic can sit at an expression start
-					// or at its operator or delimiter token. Literal decoding
-					// compresses a multi-line string to a shorter call, so a
-					// later expression in the same statement needs its own
-					// marker.
-					for _, pos := range appendExprPositions(nil, node) {
-						if pos.IsValid() {
-							addPosition(pos)
-						}
-					}
 					// Literal obfuscation turns a string constant expression into
 					// a decoder call at the expression's position. That call can
 					// set the position of a following call on the same line.
