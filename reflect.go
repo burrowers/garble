@@ -2603,9 +2603,38 @@ func (ri *reflectInspector) recordUsedForReflect(obj types.Object, parent *types
 		return
 	}
 	ri.recordReflectName(obfName, obj.Name())
+	if fn, ok := obj.(*types.Func); ok && fn.Signature().Recv() != nil && !fn.Exported() {
+		ri.recordMethodPackageOrder(fn.Pkg())
+	}
 	if flagDebug {
 		log.Printf("reflect: preserving object %s as %q -> %q", obj, obfName, obj.Name())
 	}
+}
+
+// recordMethodPackageOrder records the order-preserving encoding of an
+// unexported method's declaring package path, so reflection can rank
+// same-spelled methods of different packages as Object.Id does.
+func (ri *reflectInspector) recordMethodPackageOrder(pkg *types.Package) {
+	if pkg == nil {
+		return
+	}
+	lpkg := ri.lpkg
+	if pkg != ri.pkg {
+		var ok bool
+		lpkg, ok = sharedCache.ListedPackages.get(pkg.Path())
+		if !ok {
+			if variantPath := ri.lpkg.testVariantPath(pkg.Path()); variantPath != "" {
+				lpkg, ok = sharedCache.ListedPackages.get(variantPath)
+			}
+		}
+		if !ok {
+			return
+		}
+	}
+	salt := packageOrderSalt()
+	jitters := packageOrderJitters(salt)
+	ri.result.ReflectObjectNames[reflectOrderTableKey] = packageOrderTable(jitters)
+	ri.result.ReflectObjectNames[reflectPkgOrderPrefix+lpkg.obfuscatedImportPath()] = packageOrderPathKey(lpkg.baseImportPath(), jitters)
 }
 
 func (ri *reflectInspector) recordReflectName(obfName, name string) {

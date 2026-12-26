@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -149,5 +150,53 @@ func (t *abiType) MethodByName(name string) (Method, bool) {
 	}
 	if _, err := parser.ParseFile(token.NewFileSet(), path, got, 0); err != nil {
 		t.Fatalf("patched covered source does not parse: %v\n%s", err, got)
+	}
+}
+
+func TestPackageOrderKeyPreservesObjectIDOrder(t *testing.T) {
+	oldCache, oldSeed := sharedCache, flagSeed
+	t.Cleanup(func() { sharedCache, flagSeed = oldCache, oldSeed })
+	sharedCache = &sharedCacheType{BinaryContentID: []byte("package order test")}
+	for _, seed := range []string{"", "FX4AAAAAAAA"} {
+		flagSeed.bytes = nil
+		if seed != "" {
+			if err := flagSeed.Set(seed); err != nil {
+				t.Fatal(err)
+			}
+		}
+		salt := packageOrderSalt()
+		jitters := packageOrderJitters(salt)
+		if got := len(packageOrderTable(jitters)); got != 256*3 {
+			t.Fatalf("seed %q: order table has %d bytes, want %d", seed, got, 256*3)
+		}
+		encode := func(s string) string {
+			var b strings.Builder
+			for i := 0; i < len(s); i++ {
+				fmt.Fprintf(&b, "%06x", (uint32(s[i])+1)*4096+jitters[s[i]])
+			}
+			return b.String()
+		}
+		type entry struct{ id, key string }
+		var entries []entry
+		for _, path := range []string{"a", "a.b", "a.m", "b", "example.com/x", "example.com/x/y"} {
+			if strings.ContainsAny(path, "./") && strings.Contains(packageOrderPathKey(path, jitters), path) {
+				t.Fatalf("seed %q: order key leaks path %q", seed, path)
+			}
+			for _, name := range []string{"m", "n"} {
+				entries = append(entries, entry{
+					id:  path + "." + name,
+					key: packageOrderPathKey(path, jitters) + encode(name) + "000000",
+				})
+			}
+		}
+		for i := range entries {
+			for j := range entries {
+				rawCmp := strings.Compare(entries[i].id, entries[j].id)
+				keyCmp := strings.Compare(entries[i].key, entries[j].key)
+				if (rawCmp < 0) != (keyCmp < 0) || (rawCmp > 0) != (keyCmp > 0) {
+					t.Fatalf("seed %q: order keys disagree for %q and %q", seed, entries[i].id, entries[j].id)
+				}
+			}
+		}
 	}
 }
