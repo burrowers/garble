@@ -430,7 +430,7 @@ func loadListedPkgCache(fsCache *cache.Cache, lpkg *listedPackage) (pkgCache, er
 		return pkgCache{}, err
 	}
 	origImporter := importerForPkg(lpkg)
-	pkg, info, err := typecheck(lpkg.ImportPath, files, origImporter, true)
+	pkg, info, err := typecheck(lpkg, files, origImporter, true)
 	if err != nil {
 		return pkgCache{}, err
 	}
