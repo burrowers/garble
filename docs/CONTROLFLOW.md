@@ -611,6 +611,10 @@ _s2a_l4:
   boundaries. When the declaration cannot be written, the build fails with an error naming the
   function, the variable and the type; keep that value inside one block, or remove the directive
   from the function.
+* A constant of an unexported named basic type from another package keeps its declared type
+  when it is boxed or converted. The generated file carries the type through an exported
+  alias identical to it or an exported constant of that exact type in its declaring package;
+  a constant of such a type with neither fails the build with an error naming its type.
 * A `defer` inside a range-over-func loop body keeps its function as written, and the build prints
   a warning naming it. go/ssa lowers such a loop with a synthetic `ssa:deferstack()` call in the
   enclosing function and attaches the load of that cell to the deferred call, so the loop body runs
