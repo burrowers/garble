@@ -137,7 +137,7 @@ func linknamedVariableTargets(files []*ast.File) map[string]string {
 // are only read by the go/ssa builder, so they are requested via withSSAInfo for
 // the packages that build SSA (control flow obfuscation and reflect detection).
 // Scopes is deliberately omitted, as nothing reads it.
-func typecheck(pkgPath string, files []*ast.File, origImporter importerWithMap, withSSAInfo bool) (*types.Package, *types.Info, error) {
+func typecheck(lpkg *listedPackage, files []*ast.File, origImporter importerWithMap, withSSAInfo bool) (*types.Package, *types.Info, error) {
 	info := &types.Info{
 		Types:     make(map[ast.Expr]types.TypeAndValue),
 		Defs:      make(map[*ast.Ident]types.Object),
@@ -147,14 +147,20 @@ func typecheck(pkgPath string, files []*ast.File, origImporter importerWithMap, 
 	if withSSAInfo {
 		info.Selections = make(map[*ast.SelectorExpr]*types.Selection)
 		info.Instances = make(map[*ast.Ident]types.Instance)
+		// go/types fills this map with each file's effective language version
+		// from GoVersion and file-level //go:build go1.N lines. go/ssa reads it
+		// to rebuild loops with the language version the compiler used.
+		info.FileVersions = make(map[*ast.File]string)
 	}
 	origTypesConfig := types.Config{
-		// Note that we don't set GoVersion here. Any Go language version checks
-		// are performed by the upfront `go list -json -compiled` call.
-		Importer: origImporter,
-		Sizes:    types.SizesFor("gc", sharedCache.GoEnv.GOARCH),
+		// Language version checks themselves are performed by the upfront
+		// `go list -json -compiled` call, but go/ssa needs the version to
+		// reproduce the loop variable semantics of the package's module.
+		GoVersion: lpkg.languageVersion(),
+		Importer:  origImporter,
+		Sizes:     types.SizesFor("gc", sharedCache.GoEnv.GOARCH),
 	}
-	pkg, err := origTypesConfig.Check(pkgPath, fset, files, info)
+	pkg, err := origTypesConfig.Check(lpkg.ImportPath, fset, files, info)
 	if err != nil {
 		return nil, nil, fmt.Errorf("typecheck error: %v", err)
 	}
@@ -189,7 +195,7 @@ func transformerForListedPackage(lpkg *listedPackage) (*transformer, []*ast.File
 		return nil, nil, err
 	}
 	origImporter := importerForPkg(lpkg)
-	pkg, info, err := typecheck(lpkg.ImportPath, files, origImporter, false)
+	pkg, info, err := typecheck(lpkg, files, origImporter, false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1563,7 +1569,7 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 	// flow obfuscation, reflection, and non-standard packages whose calls may
 	// forward values to a reflected interface implementation downstream.
 	withSSAInfo := flagControlFlow || flagLiterals || tf.curPkg.hasDep("reflect") || !tf.curPkg.Standard
-	if tf.pkg, tf.info, err = typecheck(tf.curPkg.ImportPath, files, tf.origImporter, withSSAInfo); err != nil {
+	if tf.pkg, tf.info, err = typecheck(tf.curPkg, files, tf.origImporter, withSSAInfo); err != nil {
 		return nil, err
 	}
 	if flagLiterals && tf.curPkg.baseImportPath() == "embed" {
@@ -1579,7 +1585,7 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 		if !patched {
 			return nil, fmt.Errorf("could not patch embed package: embed.go not found")
 		}
-		if tf.pkg, tf.info, err = typecheck(tf.curPkg.ImportPath, files, tf.origImporter, withSSAInfo); err != nil {
+		if tf.pkg, tf.info, err = typecheck(tf.curPkg, files, tf.origImporter, withSSAInfo); err != nil {
 			return nil, err
 		}
 	}
@@ -1602,7 +1608,7 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 			for _, file := range affectedFiles {
 				tf.useAllImports(file)
 			}
-			if tf.pkg, tf.info, err = typecheck(tf.curPkg.ImportPath, files, tf.origImporter, flagLiterals); err != nil {
+			if tf.pkg, tf.info, err = typecheck(tf.curPkg, files, tf.origImporter, flagLiterals); err != nil {
 				return nil, err
 			}
 
