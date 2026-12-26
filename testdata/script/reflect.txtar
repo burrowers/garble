@@ -47,7 +47,11 @@ cmp stdout main.stdout
 -- method_order.go --
 package main
 
-import "reflect"
+import (
+	"reflect"
+
+	"test/main/ifacemethods/group"
+)
 
 type orderedMethods struct{}
 
@@ -69,7 +73,45 @@ func (genericTypeForReceiver) TypeForGenericMethod() {}
 
 func genericReflectedType[T any]() reflect.Type { return reflect.TypeFor[T]() }
 
+func checkCrossPackageInterfaceOrder() {
+	for _, check := range []struct {
+		name  string
+		typ   reflect.Type
+		first string
+		want  []string
+	}{
+		{"both", reflect.TypeFor[group.Both](), "func(int)", []string{"func(int)", "func(string)"}},
+		{"reverse", reflect.TypeFor[group.Reverse](), "func(int)", []string{"func(int)", "func(string)"}},
+		{"nested", reflect.TypeFor[group.Nested](), "func(int)", []string{"func(int)", "func(string)"}},
+		{"triple", reflect.TypeFor[group.Triple](), "func(int)", []string{"func(int)", "func(string)", "func(bool)"}},
+	} {
+		var sigs []string
+		for i := 0; i < check.typ.NumMethod(); i++ {
+			method := check.typ.Method(i)
+			if method.Name != "m" || method.Index != i {
+				panic("cross-package method identity: " + check.name)
+			}
+			sigs = append(sigs, method.Type.String())
+		}
+		if !reflect.DeepEqual(sigs, check.want) {
+			panic("cross-package method order: " + check.name)
+		}
+		var iterated []string
+		for method := range check.typ.Methods() {
+			iterated = append(iterated, method.Type.String())
+		}
+		if !reflect.DeepEqual(iterated, check.want) {
+			panic("cross-package method iterator order: " + check.name)
+		}
+		method, ok := check.typ.MethodByName("m")
+		if !ok || method.Type.String() != check.first {
+			panic("cross-package MethodByName: " + check.name)
+		}
+	}
+}
+
 func checkMethodOrder() {
+	checkCrossPackageInterfaceOrder()
 	for _, test := range []struct {
 		typ  reflect.Type
 		name string
@@ -3696,6 +3738,45 @@ func checkEmbeddedRecords() {
 		field, ok := typ.FieldByName(name)
 		fmt.Printf("embedded record %s: %t %q\n", name, ok, field.Name)
 	}
+}
+
+-- ifacemethods/a/a.go --
+package a
+
+type A interface{ m(int) }
+-- ifacemethods/b/b.go --
+package b
+
+type B interface{ m(string) }
+-- ifacemethods/c/c.go --
+package c
+
+type C interface{ m(bool) }
+-- ifacemethods/group/group.go --
+package group
+
+import (
+	"test/main/ifacemethods/a"
+	"test/main/ifacemethods/b"
+	"test/main/ifacemethods/c"
+)
+
+type Both interface {
+	a.A
+	b.B
+}
+
+type Reverse interface {
+	b.B
+	a.A
+}
+
+type Nested interface{ Both }
+
+type Triple interface {
+	a.A
+	b.B
+	c.C
 }
 
 -- main.stdout --
