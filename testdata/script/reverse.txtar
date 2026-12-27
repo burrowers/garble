@@ -214,6 +214,48 @@ line6
 line7
 line8`, 1)).(string)
 }
+
+// A selector whose receiver contains a decoded multi-line literal is positioned
+// at its dot token, which must still report plain Go's line after reverse.
+func TestReverseLiteralSelectorPanic(t *testing.T) {
+	pc, _, _, _ := runtime.Caller(0)
+	entry := runtime.FuncForPC(pc).Entry()
+	defer func() {
+		if recover() == nil {
+			t.Fatal("missing test literal selector panic")
+		}
+		var pcs [32]uintptr
+		frames := runtime.CallersFrames(pcs[:runtime.Callers(0, pcs[:])])
+		for {
+			frame, more := frames.Next()
+			if frame.Entry == entry {
+				fmt.Printf("test literal selector panic: %s:%d\n", frame.File, frame.Line)
+				return
+			}
+			if !more {
+				t.Fatal("missing test literal selector panic frame")
+			}
+		}
+	}()
+	_ = testSelectorPtr(`line1
+line2
+line3
+line4
+line5
+line6`).Field
+}
+
+type testSelectorTarget struct {
+	Field int
+}
+
+func testSelectorPtr(s string) *testSelectorTarget {
+	if len(s) > 0 {
+		return nil
+	}
+	return &testSelectorTarget{}
+}
+
 -- reverse_external_test.go --
 package main_test
 
@@ -487,6 +529,31 @@ func oneLineStringControl() {
 	_ = literalTake("one-line literal", lineValues[9])
 }
 
+type literalSelectorTarget struct {
+	Field int
+}
+
+func literalSelectorPtr(s string) *literalSelectorTarget {
+	if len(s) > 0 {
+		return nil
+	}
+	return &literalSelectorTarget{}
+}
+
+// The compiler positions a selector at its dot token, which follows a decoded
+// multi-line literal in the receiver and so needs a marker of its own.
+//
+//go:noinline
+func literalSelectorPanic() {
+	defer recoverProbe("literal selector panic", "missing literal selector panic", "missing literal selector panic frame", panicEntry())
+	_ = literalSelectorPtr(`sel1
+sel2
+sel3
+sel4
+sel5
+sel6`).Field
+}
+
 -- flatten_sites.go --
 package main
 
@@ -590,6 +657,7 @@ func flattenSites() {
 	literalLinePanic()
 	oneLineStringControl()
 	literalSendPanic()
+	literalSelectorPanic()
 }
 
 -- case/goroutine/goroutine_site.go --
@@ -707,6 +775,7 @@ flattened field: test/main/flatten_sites.go:90
 literal line panic: test/main/statement_site.go:32
 one-line string control: test/main/statement_site.go:67
 literal send panic: test/main/statement_site.go:59
+literal selector panic: test/main/statement_site.go:92
 -- case/overlay/main.go --
 package main
 

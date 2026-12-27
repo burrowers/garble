@@ -29,6 +29,39 @@ type origPosition struct {
 	logical bool
 }
 
+// selectorDotOrigin returns the selector's original Sel position when the dot
+// shares its line. go/ast keeps no dot position, so the field identifier is
+// the position printFile uses to mark the dot, and newReverser has already
+// registered it. A selector split after its dot keeps the receiver's line,
+// which the existing positions already cover.
+func selectorDotOrigin(sel *ast.SelectorExpr) token.Pos {
+	if sel.X == nil || sel.Sel == nil || !sel.X.End().IsValid() || !sel.Sel.Pos().IsValid() {
+		return token.NoPos
+	}
+	if fset.Position(sel.X.End()).Line != fset.Position(sel.Sel.Pos()).Line {
+		return token.NoPos
+	}
+	return sel.Sel.Pos()
+}
+
+// selectorDotPosition locates the printed dot between the receiver and the
+// field identifier. The compiler positions a selector at this token, which
+// go/ast does not expose.
+func selectorDotPosition(file *token.File, src []byte, sel *ast.SelectorExpr) token.Pos {
+	if sel.X == nil || sel.Sel == nil || !sel.X.End().IsValid() || !sel.Sel.Pos().IsValid() {
+		return token.NoPos
+	}
+	start := file.Offset(sel.X.End())
+	end := file.Offset(sel.Sel.Pos())
+	if start < 0 || end <= start || end > len(src) {
+		return token.NoPos
+	}
+	if i := bytes.IndexByte(src[start:end], '.'); i >= 0 {
+		return file.Pos(start + i)
+	}
+	return token.NoPos
+}
+
 // appendExprPositions appends the tokens of an expression or send statement
 // that can carry a runtime-raised panic site. Besides the expression start, a
 // multi-line expression can place its operator or delimiter on a later line,
@@ -163,6 +196,10 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 	var origCallPositions []token.Pos
 	var generatedIdent []bool
 	var origStmtPositions []token.Pos
+	// The compiler positions a selector at its dot token, while go/ast keeps
+	// only the receiver and the field identifier. Track the dot separately so
+	// a compressed receiver still marks it.
+	var origSelectorDots []token.Pos
 	// Package-level variable initializers run before any function body, and a
 	// panic they raise is reported at the initializer expression. Such an
 	// expression is neither a statement nor a call, so it needs positions of
@@ -235,6 +272,9 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 		case *ast.Ident:
 			generatedIdent = append(generatedIdent, generatedIdents[node])
 		}
+		if sel, ok := node.(*ast.SelectorExpr); ok {
+			origSelectorDots = append(origSelectorDots, selectorDotOrigin(sel))
+		}
 		origExprPositions = appendExprPositions(origExprPositions, node)
 	}
 	printed, err := parser.ParseFile(fset, "", src, parser.SkipObjectResolution)
@@ -269,8 +309,11 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 	typeEnds := make(map[int]token.Pos, len(origTypeEnds))
 	typeEndIndex := 0
 	var printedExprPositions []token.Pos
+	var printedSelectorDots []token.Pos
 	for node := range ast.Preorder(printed) {
 		switch node := node.(type) {
+		case *ast.SelectorExpr:
+			printedSelectorDots = append(printedSelectorDots, selectorDotPosition(printedFile, src, node))
 		case *ast.StructType:
 			if node.Fields != nil && node.Fields.Closing.IsValid() && typeEndIndex < len(origTypeEnds) {
 				typeEnds[printedFile.Offset(node.Fields.Closing)] = origTypeEnds[typeEndIndex]
@@ -305,6 +348,13 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 			if printedPos.IsValid() {
 				record(exprPositions, origExprPositions, i, printedPos)
 			}
+		}
+	}
+
+	selectorDotPositions := make(map[int]origPosition, len(origSelectorDots))
+	if len(origSelectorDots) == len(printedSelectorDots) {
+		for i, printedPos := range printedSelectorDots {
+			record(selectorDotPositions, origSelectorDots, i, printedPos)
 		}
 	}
 
@@ -431,6 +481,14 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 			// later expression in the same statement, or a send arrow, drifts
 			// unless it marks its own line. Write a marker only when the line
 			// changed.
+			if want := markerLine + (line - markerAtLine); !haveMarker || want != origPos.pos.Line {
+				writeMarker(fsetFile.Position(pos).Offset, line, origPos)
+			}
+		}
+		if origPos, ok := selectorDotPositions[fsetFile.Offset(pos)]; ok && !generated {
+			// The compiler attributes a selector to its dot token, which the
+			// receiver-start and field-identifier markers leave uncovered when
+			// a decoded literal compresses the receiver.
 			if want := markerLine + (line - markerAtLine); !haveMarker || want != origPos.pos.Line {
 				writeMarker(fsetFile.Position(pos).Offset, line, origPos)
 			}
