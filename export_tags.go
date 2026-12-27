@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/mod/modfile"
@@ -209,7 +210,7 @@ func exportImportsC(data []byte) bool {
 		return false
 	}
 	for _, spec := range file.Imports {
-		if spec.Path.Value == `"C"` {
+		if path, err := strconv.Unquote(spec.Path.Value); err == nil && path == "C" {
 			return true
 		}
 	}
