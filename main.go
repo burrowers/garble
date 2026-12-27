@@ -1040,13 +1040,25 @@ func filterForwardBuildFlags(flags []string) (filtered []string, firstUnknown st
 	return filtered, firstUnknown
 }
 
+// coverFlagName returns the name of the flag token arg, without leading dashes
+// or an attached value. An argument which is not flag-shaped is a package
+// argument or another flag's value, such as the build tag in "-tags covermode",
+// and names no flag at all.
+func coverFlagName(arg string) string {
+	if !strings.HasPrefix(arg, "-") {
+		return ""
+	}
+	name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+	return name
+}
+
 // hasCoverProfileFlag reports whether args ask the test binary to write a
 // coverage profile. cmd/go enables coverage for that request on its own, so it
 // changes the imports of the build even when no coverage build flag is passed.
 func hasCoverProfileFlag(args []string) bool {
 	for _, arg := range args {
-		name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "=")
-		if name == "coverprofile" || name == "test.coverprofile" {
+		switch coverFlagName(arg) {
+		case "coverprofile", "test.coverprofile":
 			return true
 		}
 	}
@@ -1054,11 +1066,11 @@ func hasCoverProfileFlag(args []string) bool {
 }
 
 // hasCoverBuildFlag reports whether one of the forwarded build flags already
-// enables coverage, in which case the listing needs no extra -cover.
+// enables coverage, in which case the listing needs no extra -cover. Only flag
+// tokens count: a value of another flag can carry the same spelling.
 func hasCoverBuildFlag(flags []string) bool {
 	for _, arg := range flags {
-		name, _, _ := strings.Cut(arg, "=")
-		switch strings.TrimLeft(name, "-") {
+		switch coverFlagName(arg) {
 		case "cover", "covermode", "coverpkg":
 			return true
 		}
