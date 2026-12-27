@@ -25,7 +25,16 @@ stderr 'export does not support go:linkname directives in example.com/exported/b
 ! exec garble export $WORK/rejected ./badstd
 stderr 'export does not support go:linknamestd directives in example.com/exported/badstd'
 ! exists $WORK/rejected
-rm broken badlink badstd
+! exec garble export $WORK/rejected ./badcgo
+stderr 'imports "C"'
+! exists $WORK/rejected
+! exec garble export $WORK/rejected ./badcgotag
+stderr 'build tag "cgo" is not supported'
+! exists $WORK/rejected
+! exec garble export $WORK/rejected ./badmode
+stderr 'not supported'
+! exists $WORK/rejected
+rm broken badlink badstd badcgo badcgotag badmode
 cp LICENSE internal/a/LICENSE
 exec garble -seed=AAAAAAAAAAA export $WORK/out ./...
 
@@ -417,6 +426,32 @@ import _ "unsafe"
 
 //go:linknamestd Alias runtime.privateLinked
 var Alias int
+
+-- source/badcgo/cgo.go --
+package badcgo
+
+import "C"
+
+-- source/badcgotag/base.go --
+package badcgotag
+
+-- source/badcgotag/cgo.go --
+//go:build cgo
+
+package badcgotag
+
+-- source/badmode/base.go --
+package badmode
+
+-- source/badmode/experiment.go --
+//go:build goexperiment.example
+
+package badmode
+
+-- source/badmode/boring.go --
+//go:build boringcrypto
+
+package badmode
 
 -- source/notag.go --
 // +build !exporttag

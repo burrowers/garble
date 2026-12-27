@@ -108,9 +108,12 @@ seed. Moving the source tree or changing the host platform or CPU feature
 levels leaves the exported paths and file contents unchanged.
 
 Export uses `CGO_ENABLED=0` and fixed architecture feature levels. It skips
-files marked `//go:build ignore`. Assembly, cgo, local module replacements,
-workspace-only dependencies, `//go:linkname`,
-`-tiny`, `-debugdir` and experimental control-flow obfuscation are unsupported.
+files marked `//go:build ignore`. Files guarded by the `cgo`, `race`, `msan`,
+`asan`, `boringcrypto` or `goexperiment.*` build tags, or importing `"C"`, are
+rejected because export cannot reproduce every mode a consumer may select.
+Assembly, local module replacements, workspace-only dependencies,
+`//go:linkname`, `-tiny`, `-debugdir` and experimental control-flow
+obfuscation are unsupported.
 
 ### Word-list naming
 
