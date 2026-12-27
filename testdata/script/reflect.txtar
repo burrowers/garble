@@ -46,6 +46,45 @@ go build
 exec ./main
 cmp stdout main.stdout
 
+-- ifacemethods/a/a.go --
+package a
+
+type A interface{ m(int) }
+-- ifacemethods/b/b.go --
+package b
+
+type B interface{ m(string) }
+-- ifacemethods/c/c.go --
+package c
+
+type C interface{ m(bool) }
+-- ifacemethods/group/group.go --
+package group
+
+import (
+	"test/main/ifacemethods/a"
+	"test/main/ifacemethods/b"
+	"test/main/ifacemethods/c"
+)
+
+type Both interface {
+	a.A
+	b.B
+}
+
+type Reverse interface {
+	b.B
+	a.A
+}
+
+type Nested interface{ Both }
+
+type Triple interface {
+	a.A
+	b.B
+	c.C
+}
+
 -- method_order.go --
 package main
 
@@ -4072,45 +4111,6 @@ func checkEmbeddedRecords() {
 		field, ok := typ.FieldByName(name)
 		fmt.Printf("embedded record %s: %t %q\n", name, ok, field.Name)
 	}
-}
-
--- ifacemethods/a/a.go --
-package a
-
-type A interface{ m(int) }
--- ifacemethods/b/b.go --
-package b
-
-type B interface{ m(string) }
--- ifacemethods/c/c.go --
-package c
-
-type C interface{ m(bool) }
--- ifacemethods/group/group.go --
-package group
-
-import (
-	"test/main/ifacemethods/a"
-	"test/main/ifacemethods/b"
-	"test/main/ifacemethods/c"
-)
-
-type Both interface {
-	a.A
-	b.B
-}
-
-type Reverse interface {
-	b.B
-	a.A
-}
-
-type Nested interface{ Both }
-
-type Triple interface {
-	a.A
-	b.B
-	c.C
 }
 
 -- main.stdout --
