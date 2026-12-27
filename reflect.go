@@ -803,6 +803,9 @@ func (ri *reflectInspector) paramSources(fun *ssa.Function, value ssa.Value) []i
 					}
 				}
 			}
+		case *ssa.SliceToArrayPointer:
+			// The converted pointer reads the elements of the slice.
+			walk(value.X)
 		case *ssa.UnOp:
 			walk(value.X)
 		case *ssa.Phi:
@@ -816,9 +819,16 @@ func (ri *reflectInspector) paramSources(fun *ssa.Function, value ssa.Value) []i
 					walk(arg)
 				}
 			}
+		case *ssa.Index:
+			// An element of an array value a parameter supplied belongs to
+			// the caller's argument, as one read through an address does.
+			walk(value.X)
 		case *ssa.IndexAddr:
-			// A store through the address writes into the container the
-			// address was derived from, as for a slice parameter.
+			// An element read from a container a parameter supplied comes
+			// from the caller's argument, and a store through the address
+			// writes into the container the address was derived from, as
+			// for a slice parameter.
+			walk(value.X)
 			if refs := value.Referrers(); refs != nil {
 				for _, ref := range *refs {
 					if store, ok := ref.(*ssa.Store); ok {
@@ -1707,6 +1717,12 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 			}
 		}
 		return param
+	case *ssa.Index:
+		// Indexing an array value held in a register, as a range over an
+		// array or an array parameter does, yields an element of that
+		// array. Follow the array so the values stored into its elements
+		// are part of what reflection sees.
+		return ri.recordArgReflected(fun, val.X, visited)
 	case *ssa.IndexAddr:
 		for _, ref := range *val.Referrers() {
 			if store, ok := ref.(*ssa.Store); ok {
@@ -1718,6 +1734,12 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 		// Slicing a backing array or another slice keeps the same elements,
 		// and their addresses are derived from this value, so the values
 		// stored through its index are part of what reflection sees.
+		ri.recordReferrersReflected(fun, val, visited)
+		return ri.recordArgReflected(fun, val.X, visited)
+	case *ssa.SliceToArrayPointer:
+		// Converting a slice to a pointer to its backing array keeps the
+		// same elements, and their addresses are derived from the pointer,
+		// so a value stored through it is part of what reflection sees.
 		ri.recordReferrersReflected(fun, val, visited)
 		return ri.recordArgReflected(fun, val.X, visited)
 	case *ssa.Call:
@@ -2222,8 +2244,8 @@ func (ri *reflectInspector) recordReferrersReflected(fun *ssa.Function, val ssa.
 	}
 	for _, ref := range *refs {
 		switch ref := ref.(type) {
-		case *ssa.FieldAddr, *ssa.IndexAddr, *ssa.Slice, *ssa.UnOp,
-			*ssa.Phi, *ssa.ChangeType, *ssa.ChangeInterface, *ssa.MakeInterface:
+		case *ssa.FieldAddr, *ssa.IndexAddr, *ssa.Slice, *ssa.SliceToArrayPointer,
+			*ssa.UnOp, *ssa.Phi, *ssa.ChangeType, *ssa.ChangeInterface, *ssa.MakeInterface:
 			ri.recordArgReflected(fun, ref.(ssa.Value), visited)
 		case *ssa.MakeClosure:
 			// A closure captures a cell as a FreeVar, so the stores and loads
