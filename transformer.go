@@ -167,6 +167,86 @@ func typecheck(lpkg *listedPackage, files []*ast.File, origImporter importerWith
 	return pkg, info, err
 }
 
+// renameShadowedPredeclaredDecls renames package-level declarations whose name
+// is a predeclared identifier in packages that carry a controlflow directive.
+// Controlflow conversion moves a function into a generated file that is type
+// checked before obfuscation, where unqualified predeclared names such as int,
+// bool, new, nil or len must resolve in the universe. Such a package-level
+// declaration shadows every generated reference to that name, so it gets a
+// fresh package-scope spelling and its uses follow. A declaration named by a
+// linkname directive keeps its spelling because other packages may link to
+// that symbol by name. It reports whether any declaration was renamed.
+func renameShadowedPredeclaredDecls(files []*ast.File, pkg *types.Package, info *types.Info) bool {
+	scope := pkg.Scope()
+	protected := make(map[string]bool)
+	for _, file := range files {
+		for _, group := range file.Comments {
+			for _, comment := range group.List {
+				fields := ah.LinknameFields(comment.Text)
+				if len(fields) < 2 {
+					continue
+				}
+				protected[fields[1]] = true
+				if len(fields) == 3 {
+					target := fields[2]
+					if i := strings.LastIndexByte(target, '.'); i >= 0 {
+						target = target[i+1:]
+					}
+					protected[target] = true
+				}
+			}
+		}
+	}
+	var shadowing []string
+	for _, name := range scope.Names() {
+		if types.Universe.Lookup(name) != nil && !protected[name] {
+			shadowing = append(shadowing, name)
+		}
+	}
+	if len(shadowing) == 0 {
+		return false
+	}
+	used := make(map[string]bool, len(shadowing))
+	for _, name := range scope.Names() {
+		used[name] = true
+	}
+	for _, file := range files {
+		for node := range ast.Preorder(file) {
+			if id, ok := node.(*ast.Ident); ok {
+				used[id.Name] = true
+			}
+		}
+	}
+	renames := make(map[string]string, len(shadowing))
+	for next := 0; len(renames) < len(shadowing); next++ {
+		candidate := fmt.Sprintf("_s2a_pkg%d", next)
+		if used[candidate] {
+			continue
+		}
+		renames[shadowing[len(renames)]] = candidate
+		used[candidate] = true
+	}
+	for _, file := range files {
+		for node := range ast.Preorder(file) {
+			id, ok := node.(*ast.Ident)
+			if !ok {
+				continue
+			}
+			obj := info.Defs[id]
+			if obj == nil {
+				obj = info.Uses[id]
+			}
+			if obj == nil || obj.Pkg() != pkg || obj.Parent() != scope {
+				continue
+			}
+			if renamed := renames[obj.Name()]; renamed != "" {
+				id.Name = renamed
+			}
+		}
+	}
+	return true
+}
+
 // computeFieldToStruct visits every reachable type after typechecking a package
 // to map from a struct field back to its containing struct type.
 // We only record uninstantiated or "origin" fields and types,
@@ -1617,6 +1697,18 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 		requiredPkgs []string
 	)
 	if flagControlFlow {
+		if len(tf.curPkg.SFiles) == 0 && ctrlflow.HasDirective(files) {
+			if renameShadowedPredeclaredDecls(files, tf.pkg, tf.info) {
+				// The generated file is type checked before obfuscation with
+				// the user scope still in place. A package-level declaration
+				// named like a predeclared identifier shadows every generated
+				// reference to it, so rename it and refresh the type info
+				// before SSA and conversion use the names.
+				if tf.pkg, tf.info, err = typecheck(tf.curPkg, files, tf.origImporter, withSSAInfo); err != nil {
+					return nil, err
+				}
+			}
+		}
 		ssaPkg = ssaBuildPkg(tf.pkg, files, tf.info)
 
 		newFileName, newFile, affectedFiles, err := ctrlflow.Obfuscate(fset, ssaPkg, files, paths, tf.obfRand)
