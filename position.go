@@ -128,10 +128,12 @@ func appendExprPositions(dst []token.Pos, node ast.Node) []token.Pos {
 		return append(dst, expr.Pos(), expr.Lbrack)
 	case *ast.TypeAssertExpr:
 		// The compiler positions a failed assertion at the dot, which has no
-		// field of its own in go/ast and directly precedes the opening
-		// parenthesis in printed code.
-		dot := token.NoPos
-		if expr.Lparen.IsValid() && expr.Lparen > 1 {
+		// field of its own in go/ast. The dot directly follows the receiver's
+		// final token, so anchor it there: Lparen-1 drifts to the opening
+		// parenthesis's line when a newline or comment separates the two, and
+		// a renamed receiver's End is computed from its longer spelling.
+		dot := exprLastTokenPos(expr.X)
+		if !dot.IsValid() && expr.Lparen.IsValid() && expr.Lparen > 1 {
 			dot = expr.Lparen - 1
 		}
 		return append(dst, expr.Pos(), dot)
