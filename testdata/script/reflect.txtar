@@ -774,6 +774,7 @@ func main() {
 	checkAnyTable()
 	checkCrossPackageAny()
 	checkMapAndChanAny()
+	checkFieldReadAny()
 	checkCommaOkAny()
 	checkSelectSendAny()
 	checkChanTransportAny()
@@ -2373,6 +2374,62 @@ func checkCallbacks() {
 			reportCallbackField("callback slice", v, "CallbackSliceAlpha")
 		},
 	})
+}
+
+-- fieldread.go --
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"reflect"
+)
+
+// A field read from a non-addressable struct value is *ssa.Field rather than
+// *ssa.FieldAddr: a map element, a composite literal or a function result.
+// Each route has its own struct type, since reflection records a field by the
+// identity of its struct.
+type fieldReadMapRow struct {
+	FieldReadMapAlpha string
+	FieldReadMapBeta  int
+}
+
+type fieldReadMapHolder struct{ Any any }
+
+type fieldReadConvRow struct {
+	FieldReadConvAlpha string
+	FieldReadConvBeta  int
+}
+
+type fieldReadConvHolder struct{ Any any }
+
+type fieldReadRetRow struct {
+	FieldReadRetAlpha string
+	FieldReadRetBeta  int
+}
+
+type fieldReadRetHolder struct{ Any any }
+
+func fieldReadFromMap(m map[string]fieldReadMapHolder) {
+	fieldReadReport("field read map", m["k"].Any, "FieldReadMapAlpha")
+}
+
+func fieldReadReturning() fieldReadRetHolder {
+	return fieldReadRetHolder{Any: &fieldReadRetRow{FieldReadRetAlpha: "r", FieldReadRetBeta: 3}}
+}
+
+func fieldReadReport(label string, v any, name string) {
+	field := reflect.ValueOf(v).Elem().FieldByName(name)
+	out, _ := json.Marshal(v)
+	fmt.Printf("%s: %s %v %q\n", label, out, field.IsValid(), field.String())
+}
+
+func checkFieldReadAny() {
+	fieldReadFromMap(map[string]fieldReadMapHolder{
+		"k": {Any: &fieldReadMapRow{FieldReadMapAlpha: "m", FieldReadMapBeta: 1}},
+	})
+	fieldReadReport("field read conv", fieldReadConvHolder{Any: &fieldReadConvRow{FieldReadConvAlpha: "c", FieldReadConvBeta: 2}}.Any, "FieldReadConvAlpha")
+	fieldReadReport("field read ret", fieldReadReturning().Any, "FieldReadRetAlpha")
 }
 
 -- importedpkg/imported.go --
@@ -4055,6 +4112,9 @@ any table pointer: {"Alpha":"a","Beta":1} <nil>
 cross-package any: {"CrossAlpha":"a","CrossBeta":1} <nil> true "a"
 map any: {"MapAnyAlpha":"a","MapAnyBeta":1} <nil> true "a"
 chan any: {"ChanAnyAlpha":"a","ChanAnyBeta":1} <nil> true "a"
+field read map: {"FieldReadMapAlpha":"m","FieldReadMapBeta":1} true "m"
+field read conv: {"FieldReadConvAlpha":"c","FieldReadConvBeta":2} true "c"
+field read ret: {"FieldReadRetAlpha":"r","FieldReadRetBeta":3} true "r"
 map comma any: ok=true {"MapCommaAlpha":"a","MapCommaBeta":1} <nil> true "a"
 map comma global any: ok=true {"MapCommaGlobalAlpha":"a","MapCommaGlobalBeta":1} <nil> true "a"
 map comma field any: ok=true {"MapCommaFieldAlpha":"a","MapCommaFieldBeta":1} <nil> true "a"
