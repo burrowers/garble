@@ -1,11 +1,9 @@
 package literals
 
 import (
-	"bytes"
 	"fmt"
 	"go/ast"
 	"go/parser"
-	"go/printer"
 	"go/token"
 	"go/types"
 	"math/rand"
@@ -212,14 +210,14 @@ func generic[S ~string]() {}
 			expr := namedTypeExpr(file, info, tc.typ)
 			if tc.want == "" {
 				if expr != nil {
-					t.Fatalf("got %s, want no spelling", spell(t, fset, expr))
+					t.Fatalf("got %s, want no spelling", printNode(t, fset, expr))
 				}
 				return
 			}
 			if expr == nil {
 				t.Fatalf("no spelling, want %s", tc.want)
 			}
-			if got := spell(t, fset, expr); got != tc.want {
+			if got := printNode(t, fset, expr); got != tc.want {
 				t.Fatalf("got %s, want %s", got, tc.want)
 			}
 			ast.Inspect(expr, func(n ast.Node) bool {
@@ -232,16 +230,6 @@ func generic[S ~string]() {}
 			})
 		})
 	}
-}
-
-// spell prints a generated type expression without line breaks.
-func spell(t *testing.T, fset *token.FileSet, expr ast.Expr) string {
-	t.Helper()
-	var buf bytes.Buffer
-	if err := printer.Fprint(&buf, fset, expr); err != nil {
-		t.Fatal(err)
-	}
-	return buf.String()
 }
 
 func TestGlobalLiteralProxyOwnership(t *testing.T) {
