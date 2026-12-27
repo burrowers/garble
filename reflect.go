@@ -1824,6 +1824,12 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 			}
 		}
 		return ri.recordArgReflected(fun, val.X, visited)
+	case *ssa.Field:
+		// A field read from a non-addressable struct value, such as an
+		// element of a map or a composite literal, is a Field rather than
+		// a FieldAddr. The concrete type behind an interface-typed field is
+		// only reachable through the struct value the field was read from.
+		return ri.recordArgReflected(fun, val.X, visited)
 
 	case *ssa.Alloc:
 		/* fmt.Printf("recording val %v \n", *val.Referrers()) */
