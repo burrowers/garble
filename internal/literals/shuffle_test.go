@@ -4,15 +4,14 @@
 package literals
 
 import (
-	"bytes"
 	"fmt"
 	"go/ast"
 	"go/parser"
-	"go/printer"
 	"go/token"
 	"go/types"
 	"math/rand"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -33,15 +32,9 @@ func TestShuffleBoundedOperations(t *testing.T) {
 		counts := []int{}
 		for _, size := range []int{8, MaxSizeExpensive} {
 			body, _, keys := shuffleProbe(t, seed, size)
-			var first, repeated bytes.Buffer
-			if err := printer.Fprint(&first, token.NewFileSet(), body); err != nil {
-				t.Fatal(err)
-			}
+			first := printNode(t, token.NewFileSet(), body)
 			again, _, _ := shuffleProbe(t, seed, size)
-			if err := printer.Fprint(&repeated, token.NewFileSet(), again); err != nil {
-				t.Fatal(err)
-			}
-			if !bytes.Equal(first.Bytes(), repeated.Bytes()) {
+			if first != printNode(t, token.NewFileSet(), again) {
 				t.Fatal("operation encoding is not deterministic")
 			}
 			count, loops, indirect := 0, 0, 0
@@ -94,12 +87,9 @@ func main() {
 	file, fset := CheckSource(t, "main", "probe.go", text, parser.SkipObjectResolution, info)
 	useObfuscator(t, file.Name.Name, shuffle{})
 	Obfuscate(rand.New(rand.NewSource(123)), file, info, nil, nil, nil, func(r *rand.Rand, base string) string { return fmt.Sprintf("hidden_%s_%d", base, r.Uint64()) })
-	var source bytes.Buffer
-	if err := printer.Fprint(&source, fset, file); err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Contains(source.Bytes(), []byte(marker)) {
+	source := printNode(t, fset, file)
+	if strings.Contains(source, marker) {
 		t.Fatal("plaintext literal survived")
 	}
-	buildAndRunProbe(t, source.Bytes(), marker+" "+marker+" "+marker+" "+marker+" "+marker+"\n")
+	buildAndRunProbe(t, []byte(source), marker+" "+marker+" "+marker+" "+marker+" "+marker+"\n")
 }

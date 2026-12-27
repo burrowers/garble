@@ -654,22 +654,68 @@ func (fc *funcConverter) convertFunction(val *ssa.Function, call *ssa.CallCommon
 		if val.Signature.Recv() == nil {
 			// For better readability of generated code and to avoid ambiguities,
 			// we explicitly specify generic function types (e.g.
-			// "someFunc[int, string](0, "str")"). A method call cannot be
-			// instantiated and does not need the list: the receiver's type
-			// already determines the type arguments, and indexing a selected
-			// method is invalid Go.
-			indexed := &ast.IndexListExpr{X: funcExpr}
-			for _, typArg := range typeArgs {
-				typeExpr, err := fc.tc.Convert(typArg)
-				if err != nil {
-					return nil, 0, err
-				}
-				indexed.Indices = append(indexed.Indices, typeExpr)
+			// "someFunc[int, string](0, "str")").
+			var err error
+			funcExpr, err = fc.indexWithTypeArgs(funcExpr, typeArgs)
+			if err != nil {
+				return nil, 0, err
 			}
-			funcExpr = indexed
+		} else if call != nil {
+			// Go 1.27 generic methods can instantiate their own type
+			// parameters, so a selected method may need its type arguments
+			// spelled too. They cannot always be inferred from the arguments
+			// (for example when only the result mentions them).
+			var err error
+			funcExpr, err = fc.indexWithTypeArgs(funcExpr, methodTypeArgs(val))
+			if err != nil {
+				return nil, 0, err
+			}
 		}
 	}
 	return funcExpr, argsOffset, nil
+}
+
+// methodTypeArgs returns the method's own type arguments from an SSA method
+// instantiation or wrapper. A direct call instantiation can list receiver type
+// arguments before the method's own while a bound or thunk wrapper carries only
+// the method's own arguments, so the suffix matching the declared method type
+// parameters is the part a source selector has to spell.
+func methodTypeArgs(val *ssa.Function) []types.Type {
+	obj, ok := val.Object().(*types.Func)
+	if !ok || obj == nil {
+		return nil
+	}
+	sig, ok := obj.Type().Underlying().(*types.Signature)
+	if !ok {
+		return nil
+	}
+	params := sig.TypeParams()
+	if params == nil || params.Len() == 0 {
+		return nil
+	}
+	n := params.Len()
+	typeArgs := val.TypeArgs()
+	if len(typeArgs) < n {
+		return nil
+	}
+	return typeArgs[len(typeArgs)-n:]
+}
+
+// indexWithTypeArgs wraps expr in an instantiation index with the converted
+// type arguments, leaving it unchanged when there are none.
+func (fc *funcConverter) indexWithTypeArgs(expr ast.Expr, typeArgs []types.Type) (ast.Expr, error) {
+	if len(typeArgs) == 0 {
+		return expr, nil
+	}
+	indexed := &ast.IndexListExpr{X: expr}
+	for _, typArg := range typeArgs {
+		typeExpr, err := fc.tc.Convert(typArg)
+		if err != nil {
+			return nil, err
+		}
+		indexed.Indices = append(indexed.Indices, typeExpr)
+	}
+	return indexed, nil
 }
 
 func (fc *funcConverter) convertCall(callCommon ssa.CallCommon) (*ast.CallExpr, error) {
@@ -780,8 +826,10 @@ func (fc *funcConverter) getThunkMethodCall(val *ssa.Function) (ast.Expr, error)
 	if err != nil {
 		return nil, err
 	}
-	trimmedName := ast.NewIdent(strings.TrimSuffix(val.Name(), thunkPrefix))
-	return ah.SelectExpr(&ast.ParenExpr{X: thunkTypeAst}, trimmedName), nil
+	methodName := strings.TrimSuffix(val.Name(), thunkPrefix)
+	methodName, _, _ = strings.Cut(methodName, "[")
+	sel := ah.SelectExpr(&ast.ParenExpr{X: thunkTypeAst}, ast.NewIdent(methodName))
+	return fc.indexWithTypeArgs(sel, methodTypeArgs(val))
 }
 
 func (fc *funcConverter) ssaValue(ssaValue ssa.Value, explicitNil bool) (expr ast.Expr, err error) {
@@ -852,6 +900,21 @@ func (fc *funcConverter) ssaValue(ssaValue ssa.Value, explicitNil bool) (expr as
 			}
 		}
 
+		if val.Value != nil {
+			if named, ok := types.Unalias(val.Type()).(*types.Named); ok && !fc.tc.Writable(fc.pkg, val.Type()) {
+				obj := named.Obj()
+				if obj.Pkg() != nil && obj.Pkg() != fc.pkg && obj.Parent() == obj.Pkg().Scope() && !obj.Exported() {
+					expr, ok, err := fc.anchoredConstExpr(val.Type(), constExpr)
+					if err != nil {
+						return nil, err
+					}
+					if ok {
+						return expr, nil
+					}
+					return nil, fmt.Errorf("constant of type %s: %w", val.Type(), ErrUnwritableVarType)
+				}
+			}
+		}
 		castExpr, err := fc.tc.Convert(val.Type())
 		if err != nil {
 			return nil, err
@@ -1104,6 +1167,73 @@ func (fc *funcConverter) constOperand(val ssa.Value) (ast.Expr, error) {
 	return ast.NewIdent(name), nil
 }
 
+// anchoredConstExpr writes a constant whose named type is not writable from
+// the converted file, so converting it through TypeConverter would substitute
+// the emulated interface of an unexported foreign type and change the
+// constant's dynamic type or fail its typecheck. Go has no way to spell an
+// unexported type name, but an exported alias identical to the type, or an
+// exported constant of that exact type in the declaring package, carries the
+// type into the generated expression: the constant's own value is combined
+// with that type without changing it.
+func (fc *funcConverter) anchoredConstExpr(typ types.Type, constExpr ast.Expr) (ast.Expr, bool, error) {
+	if alias := exportedAlias(typ); alias != nil && fc.tc.Writable(fc.pkg, alias) {
+		castExpr, err := fc.tc.Convert(alias)
+		if err != nil {
+			return nil, false, err
+		}
+		return ah.CallExpr(&ast.ParenExpr{X: castExpr}, constExpr), true, nil
+	}
+	named, ok := types.Unalias(typ).(*types.Named)
+	if !ok {
+		return nil, false, nil
+	}
+	obj := named.Obj()
+	pkg := obj.Pkg()
+	if pkg == nil || obj.Parent() != pkg.Scope() || pkg == fc.pkg {
+		return nil, false, nil
+	}
+	basic, ok := typ.Underlying().(*types.Basic)
+	if !ok {
+		return nil, false, nil
+	}
+	for _, name := range pkg.Scope().Names() {
+		c, ok := pkg.Scope().Lookup(name).(*types.Const)
+		if !ok || !c.Exported() || !types.Identical(c.Type(), typ) {
+			continue
+		}
+		pkgIdent := fc.tc.resolver(pkg)
+		if pkgIdent == nil {
+			return nil, false, nil
+		}
+		anchor := func() ast.Expr {
+			return &ast.SelectorExpr{X: pkgIdent, Sel: ast.NewIdent(name)}
+		}
+		switch {
+		case basic.Info()&types.IsBoolean != 0:
+			// (anchor && !anchor) has the constant type and value false.
+			zero := &ast.BinaryExpr{
+				X:  anchor(),
+				Op: token.LAND,
+				Y:  &ast.UnaryExpr{Op: token.NOT, X: anchor()},
+			}
+			return &ast.BinaryExpr{X: zero, Op: token.LOR, Y: constExpr}, true, nil
+		case basic.Info()&types.IsString != 0:
+			// anchor[:0] has the constant type and value "".
+			zero := &ast.SliceExpr{X: anchor(), High: &ast.BasicLit{Kind: token.INT, Value: "0"}}
+			return &ast.BinaryExpr{X: zero, Op: token.ADD, Y: constExpr}, true, nil
+		default:
+			// anchor*0 has the constant type and value zero.
+			zero := &ast.BinaryExpr{
+				X:  anchor(),
+				Op: token.MUL,
+				Y:  &ast.BasicLit{Kind: token.INT, Value: "0"},
+			}
+			return &ast.BinaryExpr{X: zero, Op: token.ADD, Y: constExpr}, true, nil
+		}
+	}
+	return nil, false, nil
+}
+
 // binOpOperands renders the operands of a binary operation. An operation on two
 // constants would be a constant expression in the generated source, so both
 // operands are quoted in variables to keep it a run-time operation.
@@ -1121,7 +1251,10 @@ func (fc *funcConverter) binOpOperands(instr *ssa.BinOp) (ast.Expr, ast.Expr, er
 		}
 		return xExpr, yExpr, nil
 	}
-	xExpr, err := fc.convertSsaValueNonExplicitNil(instr.X)
+	// A constant operand types from the other operand, so the generated source
+	// must leave an untyped constant untyped instead of converting it to the
+	// emulated interface of an unexported foreign named type.
+	xExpr, err := fc.convertAssignable(instr.X)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1130,7 +1263,7 @@ func (fc *funcConverter) binOpOperands(instr *ssa.BinOp) (ast.Expr, ast.Expr, er
 		yExpr, err := fc.convertSsaValue(instr.Y)
 		return xExpr, yExpr, err
 	}
-	yExpr, err := fc.convertSsaValueNonExplicitNil(instr.Y)
+	yExpr, err := fc.convertAssignable(instr.Y)
 	return xExpr, yExpr, err
 }
 
@@ -1882,7 +2015,11 @@ func (fc *funcConverter) convertBlock(astFunc *AstFunc, ssaBlock *ssa.BasicBlock
 				}
 				methodName := strings.TrimSuffix(anonFunc.Name(), "$bound")
 				methodName, _, _ = strings.Cut(methodName, "[")
-				stmt = defineVar(instr, ah.SelectExpr(recvExpr, ast.NewIdent(methodName)))
+				methodExpr, err := fc.indexWithTypeArgs(ah.SelectExpr(recvExpr, ast.NewIdent(methodName)), methodTypeArgs(anonFunc))
+				if err != nil {
+					return err
+				}
+				stmt = defineVar(instr, methodExpr)
 				break
 			}
 

@@ -64,11 +64,33 @@ cp stderr panic-chain.stderr
 cp stderr panic-wrap.stderr
 ! exec ./main$exe paren
 cp stderr panic-paren.stderr
-exec garble -tiny -seed=AAAAAAAAAAA reverse . panic.stderr panic-chain.stderr panic-wrap.stderr panic-paren.stderr
+# Boxing a constant string into an interface keeps its runtime type string, so
+# the printed token reverses just like a direct string argument. A named string
+# dynamic type still prints "hidden" and has no token to reverse.
+! exec ./main$exe anybox
+cp stderr panic-anybox.stderr
+! exec ./main$exe ifacebox
+cp stderr panic-ifacebox.stderr
+! exec ./main$exe aliasbox
+cp stderr panic-aliasbox.stderr
+! exec ./main$exe nestedbox
+cp stderr panic-nestedbox.stderr
+! exec ./main$exe namedbox
+stderr '^panic: hidden$'
+! exec ./main$exe genericbox
+cp stderr panic-genericbox.stderr
+! exec ./main$exe genericnamedbox
+stderr '^panic: hidden$'
+exec garble -tiny -seed=AAAAAAAAAAA reverse . panic.stderr panic-chain.stderr panic-wrap.stderr panic-paren.stderr panic-anybox.stderr panic-ifacebox.stderr panic-aliasbox.stderr panic-nestedbox.stderr panic-genericbox.stderr
 stdout '^panic: ya like jazz\?$'
 stdout '^panic: original message 1111$'
 stdout '^panic: original message 5555$'
 stdout '^panic: parenthesized paren panic$'
+stdout '^panic: boxed any panic$'
+stdout '^panic: boxed iface panic$'
+stdout '^panic: boxed alias panic$'
+stdout '^panic: boxed nested panic$'
+stdout '^panic: boxed generic panic$'
 
 # Panics in imported packages reverse as well, including messages which the
 # compiler folds together from constant expressions.
@@ -84,9 +106,18 @@ exec garble -tiny -literals -seed=AAAAAAAAAAA build -o literals$exe
 cp stderr panic-literals.stderr
 ! exec ./literals$exe paren
 cp stderr panic-literals-paren.stderr
-exec garble -tiny -literals -seed=AAAAAAAAAAA reverse . panic-literals.stderr panic-literals-paren.stderr
+! exec ./literals$exe anybox
+cp stderr panic-literals-anybox.stderr
+! exec ./literals$exe nestedbox
+cp stderr panic-literals-nestedbox.stderr
+! exec ./literals$exe genericbox
+cp stderr panic-literals-genericbox.stderr
+exec garble -tiny -literals -seed=AAAAAAAAAAA reverse . panic-literals.stderr panic-literals-paren.stderr panic-literals-anybox.stderr panic-literals-nestedbox.stderr panic-literals-genericbox.stderr
 stdout '^panic: ya like jazz\?$'
 stdout '^panic: parenthesized paren panic$'
+stdout '^panic: boxed any panic$'
+stdout '^panic: boxed nested panic$'
+stdout '^panic: boxed generic panic$'
 
 # The literal build decodes its message before the panic, and asks for the init
 # trace through the same name table, so it must behave the same way.
@@ -283,6 +314,39 @@ func panicParen() {
 	(panic)("parenthesized paren panic")
 }
 
+// namedPanic is a defined string type, so a panic carrying it has a dynamic
+// type other than string and tiny mode reports it as hidden.
+type namedPanic string
+
+func panicAnyBox() {
+	panic(any("boxed any panic"))
+}
+
+func panicIfaceBox() {
+	const msg = "boxed iface panic"
+	panic(interface{}(msg))
+}
+
+func panicAliasBox() {
+	type Any = any
+	panic(Any("boxed alias panic"))
+}
+
+func panicNestedBox() {
+	panic(any(string(namedPanic("boxed nested panic"))))
+}
+
+func panicNamedBox() {
+	panic(any(namedPanic("boxed named panic")))
+}
+
+// panicGenericBox converts a constant to a type parameter before boxing it;
+// the string instantiation prints a token while the named string instantiation
+// keeps the "hidden" diagnostic.
+func panicGenericBox[T ~string]() {
+	panic(any(T("boxed generic panic")))
+}
+
 // wrapPanic is an error, so the panic raised by panicWrap during unwinding is
 // not a plain string while the original panic is.
 type wrapPanic struct{ msg string }
@@ -336,6 +400,27 @@ func main() {
 		}
 		if os.Args[1] == "paren" {
 			panicParen()
+		}
+		if os.Args[1] == "anybox" {
+			panicAnyBox()
+		}
+		if os.Args[1] == "ifacebox" {
+			panicIfaceBox()
+		}
+		if os.Args[1] == "aliasbox" {
+			panicAliasBox()
+		}
+		if os.Args[1] == "nestedbox" {
+			panicNestedBox()
+		}
+		if os.Args[1] == "namedbox" {
+			panicNamedBox()
+		}
+		if os.Args[1] == "genericbox" {
+			panicGenericBox[string]()
+		}
+		if os.Args[1] == "genericnamedbox" {
+			panicGenericBox[namedPanic]()
 		}
 		debug.SetTraceback(os.Args[1])
 		println(*nilPtr)

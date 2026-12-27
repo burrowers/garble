@@ -621,18 +621,25 @@ This command wraps "go %s". Below is its help:
 	sharedCache.ForwardBuildFlags, _ = filterForwardBuildFlags(allFlags)
 	if command == "test" {
 		sharedCache.ForwardBuildFlags = append(sharedCache.ForwardBuildFlags, "-test")
+	}
+
+	if err := fetchGoEnv(); err != nil {
+		return nil, err
+	}
+
+	if command == "test" {
 		// cmd/go enables coverage for -coverprofile by itself, without -cover,
 		// and then instruments the package and links runtime/coverage. The
 		// listing has to request that same coverage import graph; otherwise
 		// runtime/coverage is compiled without any listing entry and the build
 		// fails with "TOOLEXEC_IMPORTPATH package not found in listed packages".
-		if hasCoverProfileFlag(allFlags) && !hasCoverBuildFlag(sharedCache.ForwardBuildFlags) {
+		// The request can also come from GOFLAGS, which cmd/go applies on its
+		// own; the forwarded flags drop -coverprofile, so check both the
+		// command-line flags and the effective ones including GOFLAGS.
+		effective := effectiveBuildFlags(sharedCache.GoEnv.GOFLAGS, sharedCache.ForwardBuildFlags)
+		if (hasCoverProfileFlag(allFlags) || hasCoverProfileFlag(effective)) && !hasCoverBuildFlag(effective) {
 			sharedCache.ForwardBuildFlags = append(sharedCache.ForwardBuildFlags, "-cover")
 		}
-	}
-
-	if err := fetchGoEnv(); err != nil {
-		return nil, err
 	}
 
 	if flagLiterals {

@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"fmt"
 	"go/ast"
-	"go/printer"
 	"go/types"
 	mathrand "math/rand"
 	"strings"
@@ -19,11 +18,8 @@ func TestLargeLiteral(t *testing.T) {
 	info := &types.Info{Types: make(map[ast.Expr]types.TypeAndValue), Defs: make(map[*ast.Ident]types.Object)}
 	file, fset := CheckSource(t, "p", "large.go", "package p; var s = "+fmt.Sprintf("%q", value), 0, info)
 	file = Obfuscate(mathrand.New(mathrand.NewSource(123)), file, info, nil, nil, nil, func(r *mathrand.Rand, base string) string { return fmt.Sprintf("%s%d", base, r.Uint64()) })
-	var src bytes.Buffer
-	if err := printer.Fprint(&src, fset, file); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(src.String(), "LARGE_LITERAL_SECRET_194") {
+	src := printNode(t, fset, file)
+	if strings.Contains(src, "LARGE_LITERAL_SECRET_194") {
 		t.Fatal("large literal left in plaintext")
 	}
 	count := 0
