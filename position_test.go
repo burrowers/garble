@@ -14,10 +14,7 @@ import (
 func TestGeneratedHeaderPreservesOriginalBodyPositions(t *testing.T) {
 	restoreOnCleanup(t, &fset)
 	fset = token.NewFileSet()
-	file, err := parser.ParseFile(fset, "original.go", "package p\nfunc original() { println(1) }\n", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	file := parseTestFile(t, fset, "original.go", "package p\nfunc original() { println(1) }\n", 0)
 	fn := file.Decls[0].(*ast.FuncDecl)
 	fn.Name.NamePos = token.NoPos
 	fn.Type.Func = token.NoPos
@@ -52,14 +49,8 @@ func TestGeneratedHeaderPreservesOriginalBodyPositions(t *testing.T) {
 func TestGeneratedFunctionPositions(t *testing.T) {
 	restoreOnCleanup(t, &fset)
 	fset = token.NewFileSet()
-	file, err := parser.ParseFile(fset, "original.go", "package p\nfunc original() { println(1) }\nfunc following() { println(2) }\n", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	generated, err := parser.ParseFile(token.NewFileSet(), "", "package p\nfunc opaque(x []byte) string {\n y := string(x)\n return y\n}\n", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	file := parseTestFile(t, fset, "original.go", "package p\nfunc original() { println(1) }\nfunc following() { println(2) }\n", 0)
+	generated := parseTestFile(t, token.NewFileSet(), "", "package p\nfunc opaque(x []byte) string {\n y := string(x)\n return y\n}\n", 0)
 	// Match the positionless AST emitted by the literal helper generator.
 	decl := generated.Decls[0].(*ast.FuncDecl)
 	for node := range ast.Preorder(decl) {

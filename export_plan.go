@@ -202,6 +202,16 @@ func (w *apiReachability) walkType(t types.Type) {
 			w.walkType(params.At(i).Constraint())
 		}
 		w.walkType(t.Underlying())
+		if origin := t.Origin(); origin != t {
+			// An instantiated generic type expands each generic method
+			// with fresh method type parameters on every call, so a
+			// signature mentioning the type instantiated with one of them
+			// can never repeat a pointer and defeats the seen set. The
+			// origin carries the method signatures, while the concrete
+			// type arguments were already walked above.
+			w.walkType(origin)
+			return
+		}
 		for i := range t.NumMethods() {
 			if method := t.Method(i); method.Exported() {
 				w.walkType(method.Type())

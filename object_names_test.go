@@ -6,7 +6,6 @@ package main
 import (
 	"encoding/json"
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"go/types"
 	"os"
@@ -26,10 +25,7 @@ func objectNamesTransformer(t *testing.T, path, source string) *transformer {
 func objectNamesFile(t *testing.T, path, source string) (*transformer, *ast.File) {
 	t.Helper()
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "names.go", source, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	file := parseTestFile(t, fset, "names.go", source, 0)
 	info := &types.Info{
 		Types: make(map[ast.Expr]types.TypeAndValue),
 		Defs:  make(map[*ast.Ident]types.Object),

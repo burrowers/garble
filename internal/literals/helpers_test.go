@@ -3,8 +3,10 @@ package literals
 import (
 	"go/ast"
 	"go/parser"
+	"go/printer"
 	"go/token"
 	"go/types"
+	"strings"
 	"testing"
 )
 
@@ -22,6 +24,17 @@ func CheckSource(t *testing.T, path, filename, src string, mode parser.Mode, inf
 		t.Fatal(err)
 	}
 	return file, fset
+}
+
+// printNode prints an AST node with go/printer's default formatting and fails
+// the test on a print error.
+func printNode(t *testing.T, fset *token.FileSet, node ast.Node) string {
+	t.Helper()
+	var buf strings.Builder
+	if err := printer.Fprint(&buf, fset, node); err != nil {
+		t.Fatal(err)
+	}
+	return buf.String()
 }
 
 // useObfuscator forces obf for the package named pkgName until the test ends,

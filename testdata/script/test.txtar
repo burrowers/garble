@@ -75,6 +75,16 @@ exec garble test -count=1 -short -test.coverprofile=$WORK/cover2.out -run '^Test
 stdout 'ok\s+path'
 grep 'path/match.go:' $WORK/cover2.out
 
+# The same request through GOFLAGS, which cmd/go applies to the build and to
+# the preliminary listing alike.
+env GOFLAGS=-coverprofile=$WORK/cover3.out
+exec garble test -count=1 -short -run '^TestBase$' path
+stdout 'ok\s+path'
+stdout 'coverage: .* of statements'
+grep '^mode: set' $WORK/cover3.out
+grep 'path/match.go:' $WORK/cover3.out
+env GOFLAGS=
+
 # A test binary counts the statements of every covered package of the
 # invocation, including one it does not import: the go command writes that
 # package's meta-data into metafiles.txt and internal/coverage/cfile decodes the

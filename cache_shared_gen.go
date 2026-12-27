@@ -11,10 +11,11 @@ import (
 // MarshalMsg implements msgp.Marshaler
 func (z listedModule) MarshalMsg(b []byte) (o []byte, err error) {
 	o = msgp.Require(b, z.Msgsize())
-	// array header, size 2
-	o = append(o, 0x92)
+	// array header, size 3
+	o = append(o, 0x93)
 	o = msgp.AppendString(o, z.Path)
 	o = msgp.AppendString(o, z.Version)
+	o = msgp.AppendString(o, z.GoVersion)
 	return
 }
 
@@ -26,8 +27,8 @@ func (z *listedModule) UnmarshalMsg(bts []byte) (o []byte, err error) {
 		err = msgp.WrapError(err)
 		return
 	}
-	if zb0001 != 2 {
-		err = msgp.ArrayError{Wanted: 2, Got: zb0001}
+	if zb0001 != 3 {
+		err = msgp.ArrayError{Wanted: 3, Got: zb0001}
 		return
 	}
 	z.Path, bts, err = msgp.ReadStringBytes(bts)
@@ -40,13 +41,18 @@ func (z *listedModule) UnmarshalMsg(bts []byte) (o []byte, err error) {
 		err = msgp.WrapError(err, "Version")
 		return
 	}
+	z.GoVersion, bts, err = msgp.ReadStringBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "GoVersion")
+		return
+	}
 	o = bts
 	return
 }
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z listedModule) Msgsize() (s int) {
-	s = 1 + msgp.StringPrefixSize + len(z.Path) + msgp.StringPrefixSize + len(z.Version)
+	s = 1 + msgp.StringPrefixSize + len(z.Path) + msgp.StringPrefixSize + len(z.Version) + msgp.StringPrefixSize + len(z.GoVersion)
 	return
 }
 
@@ -69,10 +75,11 @@ func (z *listedPackage) MarshalMsg(b []byte) (o []byte, err error) {
 	if z.Module == nil {
 		o = msgp.AppendNil(o)
 	} else {
-		// array header, size 2
-		o = append(o, 0x92)
+		// array header, size 3
+		o = append(o, 0x93)
 		o = msgp.AppendString(o, z.Module.Path)
 		o = msgp.AppendString(o, z.Module.Version)
+		o = msgp.AppendString(o, z.Module.GoVersion)
 	}
 	o = msgp.AppendString(o, z.Dir)
 	o = msgp.AppendArrayHeader(o, uint32(len(z.CompiledGoFiles)))
@@ -186,8 +193,8 @@ func (z *listedPackage) UnmarshalMsg(bts []byte) (o []byte, err error) {
 			err = msgp.WrapError(err, "Module")
 			return
 		}
-		if zb0003 != 2 {
-			err = msgp.ArrayError{Wanted: 2, Got: zb0003}
+		if zb0003 != 3 {
+			err = msgp.ArrayError{Wanted: 3, Got: zb0003}
 			return
 		}
 		z.Module.Path, bts, err = msgp.ReadStringBytes(bts)
@@ -198,6 +205,11 @@ func (z *listedPackage) UnmarshalMsg(bts []byte) (o []byte, err error) {
 		z.Module.Version, bts, err = msgp.ReadStringBytes(bts)
 		if err != nil {
 			err = msgp.WrapError(err, "Module", "Version")
+			return
+		}
+		z.Module.GoVersion, bts, err = msgp.ReadStringBytes(bts)
+		if err != nil {
+			err = msgp.WrapError(err, "Module", "GoVersion")
 			return
 		}
 	}
@@ -313,7 +325,7 @@ func (z *listedPackage) Msgsize() (s int) {
 	if z.Module == nil {
 		s += msgp.NilSize
 	} else {
-		s += 1 + msgp.StringPrefixSize + len(z.Module.Path) + msgp.StringPrefixSize + len(z.Module.Version)
+		s += 1 + msgp.StringPrefixSize + len(z.Module.Path) + msgp.StringPrefixSize + len(z.Module.Version) + msgp.StringPrefixSize + len(z.Module.GoVersion)
 	}
 	s += msgp.StringPrefixSize + len(z.Dir) + msgp.ArrayHeaderSize
 	for za0003 := range z.CompiledGoFiles {

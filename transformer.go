@@ -137,7 +137,7 @@ func linknamedVariableTargets(files []*ast.File) map[string]string {
 // are only read by the go/ssa builder, so they are requested via withSSAInfo for
 // the packages that build SSA (control flow obfuscation and reflect detection).
 // Scopes is deliberately omitted, as nothing reads it.
-func typecheck(pkgPath string, files []*ast.File, origImporter importerWithMap, withSSAInfo bool) (*types.Package, *types.Info, error) {
+func typecheck(lpkg *listedPackage, files []*ast.File, origImporter importerWithMap, withSSAInfo bool) (*types.Package, *types.Info, error) {
 	info := &types.Info{
 		Types:     make(map[ast.Expr]types.TypeAndValue),
 		Defs:      make(map[*ast.Ident]types.Object),
@@ -147,14 +147,20 @@ func typecheck(pkgPath string, files []*ast.File, origImporter importerWithMap, 
 	if withSSAInfo {
 		info.Selections = make(map[*ast.SelectorExpr]*types.Selection)
 		info.Instances = make(map[*ast.Ident]types.Instance)
+		// go/types fills this map with each file's effective language version
+		// from GoVersion and file-level //go:build go1.N lines. go/ssa reads it
+		// to rebuild loops with the language version the compiler used.
+		info.FileVersions = make(map[*ast.File]string)
 	}
 	origTypesConfig := types.Config{
-		// Note that we don't set GoVersion here. Any Go language version checks
-		// are performed by the upfront `go list -json -compiled` call.
-		Importer: origImporter,
-		Sizes:    types.SizesFor("gc", sharedCache.GoEnv.GOARCH),
+		// Language version checks themselves are performed by the upfront
+		// `go list -json -compiled` call, but go/ssa needs the version to
+		// reproduce the loop variable semantics of the package's module.
+		GoVersion: lpkg.languageVersion(),
+		Importer:  origImporter,
+		Sizes:     types.SizesFor("gc", sharedCache.GoEnv.GOARCH),
 	}
-	pkg, err := origTypesConfig.Check(pkgPath, fset, files, info)
+	pkg, err := origTypesConfig.Check(lpkg.ImportPath, fset, files, info)
 	if err != nil {
 		return nil, nil, fmt.Errorf("typecheck error: %v", err)
 	}
@@ -189,7 +195,7 @@ func transformerForListedPackage(lpkg *listedPackage) (*transformer, []*ast.File
 		return nil, nil, err
 	}
 	origImporter := importerForPkg(lpkg)
-	pkg, info, err := typecheck(lpkg.ImportPath, files, origImporter, false)
+	pkg, info, err := typecheck(lpkg, files, origImporter, false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -473,7 +479,7 @@ func (tf *transformer) transformAsm(args []string) ([]string, error) {
 		pkgDir:         filepath.Join(sharedTempDir, tf.curPkg.obfuscatedSourceDir()),
 		includeDirs:    asmIncludeDirs(flags),
 		names:          make(map[string]string),
-		visiting:       make(map[string]bool),
+		reserved:       make(map[string]bool),
 		debugArtifacts: debugArtifacts,
 	}
 	for _, path := range paths {
@@ -1053,7 +1059,7 @@ type asmIncludes struct {
 	sourceDir      string            // directory of the assembly input
 	includeDirs    []string          // assembler -I directories, in search order
 	names          map[string]string // include path to copied name, or missingHeader
-	visiting       map[string]bool   // include paths being processed, to reject cycles
+	reserved       map[string]bool   // copy names chosen for headers being rewritten
 	debugArtifacts *cachedDebugArtifacts
 }
 
@@ -1118,9 +1124,6 @@ const copiedNameFile = "garbled_include_names.txt"
 // name to use in the #include line. A missing file is reported as missing, so
 // the caller can leave a header provided by Go or the system alone.
 func (ai *asmIncludes) copy(includePath string) (string, bool, error) {
-	if ai.visiting[includePath] {
-		return "", false, fmt.Errorf("assembly include cycle at %q", includePath)
-	}
 	content, err := ai.readInclude(includePath)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", true, nil
@@ -1128,21 +1131,26 @@ func (ai *asmIncludes) copy(includePath string) (string, bool, error) {
 		return "", false, err
 	}
 
-	ai.visiting[includePath] = true
-	defer delete(ai.visiting, includePath)
-
 	basename := filepath.Base(includePath)
 	if err := ai.debugArtifacts.recordSource(ai.tf.curPkg, basename, content); err != nil {
 		return "", false, err
 	}
+
+	name, err := ai.planCopyName(includePath)
+	if err != nil {
+		return "", false, err
+	}
+	// A guarded header may include itself again before the assembler skips
+	// the second include. The recursive include line still has to name this
+	// copy, and cmd/asm decides whether the recursion is valid.
+	ai.names[includePath] = name
 
 	out, err := ai.rewrite(content)
 	if err != nil {
 		return "", false, err
 	}
 
-	name, err := ai.writeCopy(includePath, out)
-	if err != nil {
+	if err := ai.writeCopy(includePath, name, out); err != nil {
 		return "", false, err
 	}
 	if ai.debugArtifacts != nil {
@@ -1416,49 +1424,69 @@ func (ai *asmIncludes) include(quoted string) (string, bool, error) {
 	return name, name != missingHeader, nil
 }
 
-// writeCopy writes a rewritten header under a name derived from its basename,
-// falling back to a name derived from the whole include path when another header
-// of the same package already took the flat name with different content.
-func (ai *asmIncludes) writeCopy(includePath string, content []byte) (string, error) {
+// planCopyName chooses the name a rewritten header will use. The different
+// name ensures we don't use the unobfuscated file, and a name derived from the
+// whole include path is used when another header already took the flat name.
+// A name chosen here is fixed before the header is rewritten so a guarded
+// recursive include can name the copy while it is still in progress.
+func (ai *asmIncludes) planCopyName(includePath string) (string, error) {
+	basename := filepath.Base(includePath)
+	candidates := []string{
+		"garbled_" + basename,
+		"garbled_" + hashWithPackage(ai.tf.curPkg, includePath) + "_" + basename,
+	}
+	for i, name := range candidates {
+		if ai.reserved[name] {
+			continue
+		}
+		if i == 0 {
+			// A file with the flat name may belong to another header or an
+			// earlier pass; reserve the hashed name so this copy's name cannot
+			// change after a recursive include has already named it.
+			if _, err := os.Stat(filepath.Join(ai.pkgDir, name)); err == nil {
+				continue
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return "", err
+			}
+		}
+		ai.reserved[name] = true
+		return name, nil
+	}
+	return "", fmt.Errorf("assembly include %q: no free name for %q", includePath, basename)
+}
+
+func (ai *asmIncludes) writeCopy(includePath, name string, content []byte) error {
 	basename := filepath.Base(includePath)
 	// The assembler's first pass runs before the compiler, so the package's
 	// directory may not exist yet; [transformer.writeSourceFile] creates it for
 	// the assembly file itself and this is the same directory.
 	if err := os.MkdirAll(ai.pkgDir, 0o777); err != nil {
-		return "", err
+		return err
 	}
-	// The different name ensures we don't use the unobfuscated file.
-	candidates := []string{
-		"garbled_" + basename,
-		"garbled_" + hashWithPackage(ai.tf.curPkg, includePath) + "_" + basename,
+	path := filepath.Join(ai.pkgDir, name)
+	switch old, err := os.ReadFile(path); {
+	case err == nil && bytes.Equal(old, content):
+		return nil // an earlier assembly file of this package copied it
+	case err == nil:
+		return fmt.Errorf("assembly include %q: copy %q already holds different content", includePath, name)
+	case !errors.Is(err, fs.ErrNotExist):
+		return err
 	}
-	for _, name := range candidates {
-		path := filepath.Join(ai.pkgDir, name)
-		switch old, err := os.ReadFile(path); {
-		case err == nil && bytes.Equal(old, content):
-			return name, nil // an earlier assembly file of this package copied it
-		case err == nil:
-			continue // a different header owns this name
-		case !errors.Is(err, fs.ErrNotExist):
-			return "", err
-		}
-		if err := writeFileExclusive(path, content); err != nil {
-			return "", err
-		}
-		if flagDebugDir != "" {
-			// The debug tree archives an include under its basename.
-			if err := writeDebugDirFile(debugDirGarbledSubdir, ai.tf.curPkg, basename, content); err != nil {
-				return "", err
-			}
-		}
-		if name != "garbled_"+basename {
-			if err := ai.recordCopiedName(name, basename); err != nil {
-				return "", err
-			}
-		}
-		return name, nil
+	if err := writeFileExclusive(path, content); err != nil {
+		return err
 	}
-	return "", fmt.Errorf("assembly include %q: no free name for %q", includePath, basename)
+	if flagDebugDir != "" {
+		// The debug tree archives an include under its basename.
+		if err := writeDebugDirFile(debugDirGarbledSubdir, ai.tf.curPkg, basename, content); err != nil {
+			return err
+		}
+	}
+	if name != "garbled_"+basename {
+		if err := ai.recordCopiedName(name, basename); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (ai *asmIncludes) recordCopiedName(name, basename string) error {
@@ -1563,7 +1591,7 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 	// flow obfuscation, reflection, and non-standard packages whose calls may
 	// forward values to a reflected interface implementation downstream.
 	withSSAInfo := flagControlFlow || flagLiterals || tf.curPkg.hasDep("reflect") || !tf.curPkg.Standard
-	if tf.pkg, tf.info, err = typecheck(tf.curPkg.ImportPath, files, tf.origImporter, withSSAInfo); err != nil {
+	if tf.pkg, tf.info, err = typecheck(tf.curPkg, files, tf.origImporter, withSSAInfo); err != nil {
 		return nil, err
 	}
 	if flagLiterals && tf.curPkg.baseImportPath() == "embed" {
@@ -1579,7 +1607,7 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 		if !patched {
 			return nil, fmt.Errorf("could not patch embed package: embed.go not found")
 		}
-		if tf.pkg, tf.info, err = typecheck(tf.curPkg.ImportPath, files, tf.origImporter, withSSAInfo); err != nil {
+		if tf.pkg, tf.info, err = typecheck(tf.curPkg, files, tf.origImporter, withSSAInfo); err != nil {
 			return nil, err
 		}
 	}
@@ -1602,7 +1630,7 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 			for _, file := range affectedFiles {
 				tf.useAllImports(file)
 			}
-			if tf.pkg, tf.info, err = typecheck(tf.curPkg.ImportPath, files, tf.origImporter, flagLiterals); err != nil {
+			if tf.pkg, tf.info, err = typecheck(tf.curPkg, files, tf.origImporter, flagLiterals); err != nil {
 				return nil, err
 			}
 

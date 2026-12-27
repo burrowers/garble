@@ -72,10 +72,7 @@ func TestExportMergedConstraints(t *testing.T) {
 				source := test.header + packageDoc.text + "package placement\nfunc Public() {}\n"
 				writeTestFile(t, name, []byte(source), 0o666)
 				fset := token.NewFileSet()
-				file, err := parser.ParseFile(fset, name, source, parser.ParseComments)
-				if err != nil {
-					t.Fatal(err)
-				}
+				file := parseTestFile(t, fset, name, source, parser.ParseComments)
 				docs, err := doc.NewFromFiles(fset, []*ast.File{file}, module.Path, doc.PreserveAST)
 				if err != nil {
 					t.Fatal(err)
@@ -89,10 +86,7 @@ func TestExportMergedConstraints(t *testing.T) {
 				}
 				dir := filepath.Join(stage, filepath.FromSlash(module.Path))
 				outputSet := token.NewFileSet()
-				output, err := parser.ParseFile(outputSet, filepath.Join(dir, "placement.go"), nil, parser.ParseComments)
-				if err != nil {
-					t.Fatal(err)
-				}
+				output := parseTestFile(t, outputSet, filepath.Join(dir, "placement.go"), nil, parser.ParseComments)
 				outputDocs, err := doc.NewFromFiles(outputSet, []*ast.File{output}, module.Path)
 				if err != nil {
 					t.Fatal(err)
@@ -136,10 +130,7 @@ func TestExportMergedFileOrder(t *testing.T) {
 			name := filepath.Join(sourceDir, item.name)
 			source := "// Package order keeps file initialization order.\npackage order\nfunc init() { _ = \"" + item.value + "\" }\n"
 			writeTestFile(t, name, []byte(source), 0o666)
-			file, err := parser.ParseFile(fset, name, source, parser.ParseComments)
-			if err != nil {
-				t.Fatal(err)
-			}
+			file := parseTestFile(t, fset, name, source, parser.ParseComments)
 			files, names = append(files, file), append(names, name)
 		}
 		pkg := &packages.Package{PkgPath: module.Path, Name: "order", Dir: sourceDir, Module: module, Fset: fset, Syntax: files, CompiledGoFiles: names, TypesInfo: &types.Info{}}
@@ -178,10 +169,7 @@ func TestExportMergedFileOrder(t *testing.T) {
 		if !strings.Contains(string(data), "\""+goos+"\"") {
 			t.Fatalf("%s selected wrong body:\n%s", goos, data)
 		}
-		file, err := parser.ParseFile(token.NewFileSet(), selected[0], data, parser.ParseComments)
-		if err != nil {
-			t.Fatal(err)
-		}
+		file := parseTestFile(t, token.NewFileSet(), selected[0], data, parser.ParseComments)
 		if file.Doc == nil || file.Doc.Text() != "Package order keeps file initialization order.\n" {
 			t.Fatalf("%s: variant constraints changed package documentation: %#v", goos, file.Doc)
 		}
