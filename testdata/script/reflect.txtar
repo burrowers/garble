@@ -15,8 +15,8 @@ stdout '^dynamic interface: dynamic-call$'
 ! stderr '^relationship lookup failed$'
 stderr '^main.FirstOnly main.SecondOnly main.MergeFirst main.MergeSecond$'
 ! binsubstr main$exe 'UnusedFirst' 'UnusedSecond'
-# TODO: replace the reversible path encoding with linker-assigned ranks.
-binsubstr main$exe 'garble-pkg-order-table:'
+binsubstr main$exe 'garble-pkg-order:'
+! binsubstr main$exe 'garble-pkg-order-table:'
 
 # A constant MethodByName must not retain unrelated exported methods.
 exec garble build -o methods-bin$exe ./methods

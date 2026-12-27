@@ -4,8 +4,6 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"go/constant"
@@ -77,58 +75,8 @@ func writeCompilerMethodNames(info *types.Info) (string, error) {
 	return file.Name(), nil
 }
 
-// Object.Id sorts unexported methods by their declaring package path and name,
-// but obfuscated package paths are hash-salted. Reflection therefore carries an
-// order-preserving encoding of the original path, keyed by the obfuscated path,
-// plus the per-build byte mapping needed to encode method names the same way.
-const (
-	reflectPkgOrderPrefix = "garble-pkg-order:"
-	reflectOrderTableKey  = "garble-pkg-order-table:"
-)
-
-func packageOrderSalt() []byte {
-	salt := []byte("garble package order")
-	if !flagSeed.present() {
-		withGarble := addGarbleToHash(salt)
-		salt = withGarble[:]
-	}
-	return salt
-}
-
-func packageOrderJitters(salt []byte) [256]uint32 {
-	var jitters [256]uint32
-	for i := range 256 {
-		var buf [64]byte
-		n := copy(buf[:], salt)
-		n += copy(buf[n:], flagSeed.bytes)
-		n += copy(buf[n:], "jitter ")
-		buf[n] = byte(i)
-		n++
-		sum := sha256.Sum256(buf[:n])
-		jitters[i] = uint32(binary.BigEndian.Uint16(sum[:2])) & 0xfff
-	}
-	return jitters
-}
-
-func packageOrderTable(jitters [256]uint32) string {
-	var b strings.Builder
-	b.Grow(256 * 3)
-	for _, jitter := range jitters {
-		fmt.Fprintf(&b, "%03x", jitter)
-	}
-	return b.String()
-}
-
-// packageOrderPathKey encodes path and the '.' that joins it to a method name.
-func packageOrderPathKey(path string, jitters [256]uint32) string {
-	var b strings.Builder
-	b.Grow((len(path) + 1) * 6)
-	for i := 0; i < len(path); i++ {
-		fmt.Fprintf(&b, "%06x", (uint32(path[i])+1)*4096+jitters[path[i]])
-	}
-	fmt.Fprintf(&b, "%06x", (uint32('.')+1)*4096+jitters['.'])
-	return b.String()
-}
+// The linker replaces original method IDs with their lexical ranks.
+const reflectPkgOrderPrefix = "garble-pkg-order:"
 
 // Reflection exposes original names in lexical order, while the ABI method
 // tables must stay in hashed order for interface dispatch. Translate indexes
@@ -192,12 +140,9 @@ const reflectMethodIndexCode = `
 var _garbleReflectNames string
 
 const _garblePkgOrderPrefix = "garble-pkg-order:"
-const _garbleOrderTableKey = "garble-pkg-order-table:"
 
 var _garbleReflectMetaOnce sync.Once
 var _garbleReflectPkgOrder map[string]string
-var _garbleOrderJitters [256]uint32
-var _garbleOrderTableOK bool
 
 func _garbleMethodCount(t *rtype) int {
 	if t.Kind() == Interface { return len((*interfaceType)(unsafe.Pointer(t)).Methods) }
@@ -216,22 +161,6 @@ func _garbleCutLine(s string) (string, string, bool) {
 	return s, "", false
 }
 
-func _garbleHex3(s string) (uint32, bool) {
-	if len(s) < 3 { return 0, false }
-	var v uint32
-	for i := 0; i < 3; i++ {
-		c := s[i]
-		var d uint32
-		switch {
-		case '0' <= c && c <= '9': d = uint32(c - '0')
-		case 'a' <= c && c <= 'f': d = uint32(c-'a') + 10
-		default: return 0, false
-		}
-		v = v<<4 | d
-	}
-	return v, true
-}
-
 func _garbleInitReflectMeta() {
 	_garbleReflectPkgOrder = make(map[string]string)
 	rest := _garbleReflectNames
@@ -243,54 +172,24 @@ func _garbleInitReflectMeta() {
 		rest = r2
 		if len(key) > len(_garblePkgOrderPrefix) && key[:len(_garblePkgOrderPrefix)] == _garblePkgOrderPrefix {
 			_garbleReflectPkgOrder[key[len(_garblePkgOrderPrefix):]] = value
-		} else if key == _garbleOrderTableKey && len(value) == 256*3 {
-			good := true
-			for i := 0; i < 256; i++ {
-				v, ok := _garbleHex3(value[i*3:])
-				if !ok { good = false; break }
-				_garbleOrderJitters[i] = v
-			}
-			_garbleOrderTableOK = good
 		}
 	}
 }
 
-func _garbleAppendOrderBlocks(out []byte, s string) []byte {
-	const digits = "0123456789abcdef"
-	for i := 0; i < len(s); i++ {
-		v := (uint32(s[i])+1)*4096 + _garbleOrderJitters[s[i]]
-		out = append(out,
-			digits[(v>>20)&0xf], digits[(v>>16)&0xf], digits[(v>>12)&0xf],
-			digits[(v>>8)&0xf], digits[(v>>4)&0xf], digits[v&0xf])
-	}
-	return out
-}
-
-func _garbleInterfaceMethodOrderKey(t *rtype, raw int) (string, bool) {
-	_garbleReflectMetaOnce.Do(_garbleInitReflectMeta)
-	if !_garbleOrderTableOK { return "", false }
-	p := (*interfaceType)(unsafe.Pointer(t)).Methods[raw]
-	n := t.nameOff(p.Name)
-	name := n.Name()
-	var out []byte
-	if !n.IsExported() {
-		prefix, ok := _garbleReflectPkgOrder[pkgPath(n)]
-		if !ok { return "", false }
-		out = append(out, prefix...)
-	}
-	out = _garbleAppendOrderBlocks(out, name)
-	out = append(out, '0', '0', '0', '0', '0', '0')
-	return string(out), true
+func _garbleInterfaceMethodOrderKey(t *rtype, raw int) string {
+	it := (*interfaceType)(unsafe.Pointer(t))
+	n := t.nameOff(it.Methods[raw].Name)
+	path := pkgPath(n)
+	if path == "" { path = it.PkgPath.Name() }
+	return _garbleReflectPkgOrder[path + ":" + n.Name()]
 }
 
 func _garbleMethodBefore(t *rtype, a, b int) bool {
-	if t.Kind() == Interface {
-		ka, oka := _garbleInterfaceMethodOrderKey(t, a)
-		kb, okb := _garbleInterfaceMethodOrderKey(t, b)
-		if oka && okb {
-			if ka != kb { return ka < kb }
-			return a < b
-		}
+	if t.Kind() == Interface && a != b {
+		_garbleReflectMetaOnce.Do(_garbleInitReflectMeta)
+		ka := _garbleInterfaceMethodOrderKey(t, a)
+		kb := _garbleInterfaceMethodOrderKey(t, b)
+		if ka != kb { return ka < kb }
 	}
 	return a < b
 }
