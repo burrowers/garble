@@ -32,10 +32,7 @@ func TestExportHeaderDocs(t *testing.T) {
 			readDocs := func(source []byte) *doc.Package {
 				t.Helper()
 				fset := token.NewFileSet()
-				file, err := parser.ParseFile(fset, "library.go", source, parser.ParseComments)
-				if err != nil {
-					t.Fatal(err)
-				}
+				file := parseTestFile(t, fset, "library.go", source, parser.ParseComments)
 				pkg, err := doc.NewFromFiles(fset, []*ast.File{file}, "example.com/library")
 				if err != nil {
 					t.Fatal(err)

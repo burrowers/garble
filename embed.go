@@ -65,14 +65,16 @@ func (tf *transformer) obfuscateEmbeds(files []*ast.File, flags []string) error 
 				// Go attaches //go:embed directives to the next declaration
 				// even across blank lines and //-line comments, while go/ast
 				// only records a comment group in Doc when it ends immediately
-				// before the declaration. Take the whole leading region.
-				lower, upper := prevEnd, gen.Pos()
+				// before the declaration. A non-parenthesized var declaration
+				// also takes a directive written between its var keyword and
+				// its name, where cmd/compile reads the pragma. Take the whole
+				// leading region.
+				lower, upper := prevEnd, spec.Pos()
 				if gen.Lparen.IsValid() {
 					lower = gen.Pos()
 					if i > 0 {
 						lower = gen.Specs[i-1].End()
 					}
-					upper = spec.Pos()
 				}
 				var comments []*ast.Comment
 				for _, group := range f.Comments {

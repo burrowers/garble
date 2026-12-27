@@ -34,17 +34,14 @@ func TestProxyRootPreservesFirstDirectiveWithoutImports(t *testing.T) {
 	}}}
 	pinGenerated(root, declGapPos(file))
 	file.Decls = append([]ast.Decl{root}, file.Decls...)
-	var out strings.Builder
-	if err := printer.Fprint(&out, fset, file); err != nil {
-		t.Fatal(err)
-	}
-	printed, err := parser.ParseFile(token.NewFileSet(), "printed.go", out.String(), parser.ParseComments)
+	out := printNode(t, fset, file)
+	printed, err := parser.ParseFile(token.NewFileSet(), "printed.go", out, parser.ParseComments)
 	if err != nil {
 		t.Fatal(err)
 	}
 	doc := printed.Decls[1].(*ast.FuncDecl).Doc
 	if doc == nil || doc.List[0].Text != "//go:noinline" {
-		t.Fatalf("directive moved away from first:\n%s", out.String())
+		t.Fatalf("directive moved away from first:\n%s", out)
 	}
 }
 
@@ -135,14 +132,11 @@ func TestProxyClonedPlaceholderPaths(t *testing.T) {
 	seen := make(map[ast.Node]bool)
 	var expected string
 	for i, path := range paths {
-		var printed strings.Builder
-		if err := printer.Fprint(&printed, token.NewFileSet(), path); err != nil {
-			t.Fatal(err)
-		}
+		printed := printNode(t, token.NewFileSet(), path)
 		if i == 0 {
-			expected = printed.String()
-		} else if printed.String() != expected {
-			t.Fatalf("clone path %s differs from %s", &printed, expected)
+			expected = printed
+		} else if printed != expected {
+			t.Fatalf("clone path %s differs from %s", printed, expected)
 		}
 		for node := range ast.Preorder(path) {
 			if seen[node] {
@@ -202,7 +196,7 @@ func TestProxyRandomLayout(t *testing.T) {
 			}
 			file := &ast.File{Name: ast.NewIdent("p")}
 			d.AddToFile(file)
-			var shape, source strings.Builder
+			var shape strings.Builder
 			for _, s := range d.roots[0].flattenStructs {
 				fmt.Fprintf(&shape, "%t/%d/%d;", s.isPointer, len(s.children), len(s.values))
 			}
@@ -213,10 +207,7 @@ func TestProxyRandomLayout(t *testing.T) {
 				}
 				fmt.Fprintf(&shape, "%d,", depth)
 			}
-			if err := printer.Fprint(&source, token.NewFileSet(), file); err != nil {
-				t.Fatal(err)
-			}
-			return shape.String(), source.String()
+			return shape.String(), printNode(t, token.NewFileSet(), file)
 		}
 		shape, source := build()
 		againShape, againSource := build()

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"go/ast"
 	"go/parser"
-	"go/printer"
 	"go/types"
 	"math/rand"
 	"slices"
@@ -77,11 +76,7 @@ var callback = func() string { return "repeated literal secret" }
 					if _, ok := call.Fun.(*ast.SelectorExpr); !ok || checked.TypeOf(call) != types.Typ[types.String] {
 						return true
 					}
-					var text strings.Builder
-					if err := printer.Fprint(&text, fset, call); err != nil {
-						t.Fatal(err)
-					}
-					key := text.String()
+					key := printNode(t, fset, call)
 					calls = append(calls, key)
 					if previous, ok := claimed[key]; ok && (previous != owner || owner == "package") {
 						t.Errorf("decoder shared between %s and %s", previous, owner)

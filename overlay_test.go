@@ -2,6 +2,8 @@ package main
 
 import (
 	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"testing"
@@ -83,6 +85,16 @@ func TestAsmOverlayBasename(t *testing.T) {
 func restoreOnCleanup[T any](tb testing.TB, ptr *T) {
 	old := *ptr
 	tb.Cleanup(func() { *ptr = old })
+}
+
+// parseTestFile parses src with fset, failing the test on a syntax error.
+func parseTestFile(tb testing.TB, fset *token.FileSet, filename string, src any, mode parser.Mode) *ast.File {
+	tb.Helper()
+	file, err := parser.ParseFile(fset, filename, src, mode)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return file
 }
 
 // writeTestFile writes data to path, failing the test on error.
