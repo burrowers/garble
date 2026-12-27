@@ -835,6 +835,9 @@ func (ri *reflectInspector) paramSources(fun *ssa.Function, value ssa.Value) []i
 					}
 				}
 			}
+		case *ssa.SliceToArrayPointer:
+			// The converted pointer reads the elements of the slice.
+			walk(value.X)
 		case *ssa.UnOp:
 			walk(value.X)
 		case *ssa.Phi:
@@ -1767,6 +1770,12 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 		// stored through its index are part of what reflection sees.
 		ri.recordReferrersReflected(fun, val, visited)
 		return ri.recordArgReflected(fun, val.X, visited)
+	case *ssa.SliceToArrayPointer:
+		// Converting a slice to a pointer to its backing array keeps the
+		// same elements, and their addresses are derived from the pointer,
+		// so a value stored through it is part of what reflection sees.
+		ri.recordReferrersReflected(fun, val, visited)
+		return ri.recordArgReflected(fun, val.X, visited)
 	case *ssa.Call:
 		// A container whose body belongs to another package keeps the
 		// interface values it was given, and whoever reflects on one of them
@@ -2275,8 +2284,8 @@ func (ri *reflectInspector) recordReferrersReflected(fun *ssa.Function, val ssa.
 	}
 	for _, ref := range *refs {
 		switch ref := ref.(type) {
-		case *ssa.FieldAddr, *ssa.IndexAddr, *ssa.Slice, *ssa.UnOp,
-			*ssa.Phi, *ssa.ChangeType, *ssa.ChangeInterface, *ssa.MakeInterface:
+		case *ssa.FieldAddr, *ssa.IndexAddr, *ssa.Slice, *ssa.SliceToArrayPointer,
+			*ssa.UnOp, *ssa.Phi, *ssa.ChangeType, *ssa.ChangeInterface, *ssa.MakeInterface:
 			ri.recordArgReflected(fun, ref.(ssa.Value), visited)
 		case *ssa.MakeClosure:
 			// A closure captures a cell as a FreeVar, so the stores and loads

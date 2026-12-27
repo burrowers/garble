@@ -793,6 +793,9 @@ func main() {
 	// An embedded field is named after the type or alias it embeds.
 	checkEmbeddedRecords()
 	checkCallbacks()
+
+	// A slice-to-array pointer conversion keeps the elements it converts.
+	checkSliceArrayReflect()
 }
 
 func rangeFuncSequence(yield func(int) bool) {
@@ -4030,6 +4033,153 @@ func checkEmbeddedRecords() {
 	}
 }
 
+-- slice_array.go --
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"reflect"
+)
+
+// Reading an element through a slice-to-array pointer conversion must keep
+// the concrete type stored in the slice, as a direct index or an array does.
+// Each route uses its own struct type, since reflection records fields by the
+// identity of their struct.
+type sliceArrayDirect struct {
+	SliceArrayDirectA string
+	SliceArrayDirectB int
+}
+
+type sliceArrayPointer struct {
+	SliceArrayPointerA string
+	SliceArrayPointerB int
+}
+
+type sliceArrayHelper struct {
+	SliceArrayHelperA string
+	SliceArrayHelperB int
+}
+
+type sliceArrayRange struct {
+	SliceArrayRangeA string
+	SliceArrayRangeB int
+}
+
+type sliceArrayValue struct {
+	SliceArrayValueA string
+	SliceArrayValueB int
+}
+
+type sliceArrayStore struct {
+	SliceArrayStoreA string
+	SliceArrayStoreB int
+}
+
+type sliceArrayClosure struct {
+	SliceArrayClosureA string
+	SliceArrayClosureB int
+}
+
+type sliceArrayDeref struct {
+	SliceArrayDerefA string
+	SliceArrayDerefB int
+}
+
+type sliceArrayReturnedElement struct {
+	SliceArrayReturnedElementA string
+	SliceArrayReturnedElementB int
+}
+
+type sliceArrayReturnedPtr struct {
+	SliceArrayReturnedPtrA string
+	SliceArrayReturnedPtrB int
+}
+
+type sliceArraySliceControl struct {
+	SliceArraySliceControlA string
+	SliceArraySliceControlB int
+}
+
+type sliceArrayPtrControl struct {
+	SliceArrayPtrControlA string
+	SliceArrayPtrControlB int
+}
+
+func sliceArrayEmit(label string, v any, field string) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		fmt.Printf("%s error %v\n", label, err)
+		return
+	}
+	_, ok := reflect.TypeOf(v).FieldByName(field)
+	fmt.Printf("%s %s %v\n", label, data, ok)
+}
+
+func takeSliceArray(s []any) {
+	p := (*[1]any)(s)
+	sliceArrayEmit("slice array helper", p[0], "SliceArrayHelperA")
+}
+
+func sliceArrayReturnElement(s []any) any {
+	p := (*[1]any)(s)
+	return p[0]
+}
+
+func sliceArrayToPtr(s []any) *[1]any {
+	return (*[1]any)(s)
+}
+
+func checkSliceArrayReflect() {
+	s1 := []any{sliceArrayDirect{"direct-a", 1}}
+	sliceArrayEmit("slice array direct", (*[1]any)(s1)[0], "SliceArrayDirectA")
+
+	s2 := []any{sliceArrayPointer{"pointer-b", 2}}
+	p2 := (*[1]any)(s2)
+	sliceArrayEmit("slice array pointer", p2[0], "SliceArrayPointerA")
+
+	s3 := []any{sliceArrayHelper{"helper-c", 3}}
+	takeSliceArray(s3)
+
+	s4 := []any{sliceArrayRange{"range-d", 4}}
+	p4 := (*[1]any)(s4)
+	for _, v := range *p4 {
+		sliceArrayEmit("slice array range", v, "SliceArrayRangeA")
+	}
+
+	s5 := []any{sliceArrayValue{"value-e", 5}}
+	a5 := [1]any(s5)
+	sliceArrayEmit("slice array value", a5[0], "SliceArrayValueA")
+
+	p6 := (*[1]any)(make([]any, 1))
+	p6[0] = sliceArrayStore{"store-f", 6}
+	sliceArrayEmit("slice array store", p6[0], "SliceArrayStoreA")
+
+	s7 := []any{sliceArrayClosure{"closure-g", 7}}
+	func() {
+		p := (*[1]any)(s7)
+		sliceArrayEmit("slice array closure", p[0], "SliceArrayClosureA")
+	}()
+
+	s8 := []any{sliceArrayDeref{"deref-h", 8}}
+	p8 := (*[1]any)(s8)
+	a8 := *p8
+	sliceArrayEmit("slice array deref", a8[0], "SliceArrayDerefA")
+
+	s11 := []any{sliceArrayReturnedElement{"returned-element-k", 11}}
+	sliceArrayEmit("slice array returned element", sliceArrayReturnElement(s11), "SliceArrayReturnedElementA")
+
+	s12 := []any{sliceArrayReturnedPtr{"returned-ptr-l", 12}}
+	sliceArrayEmit("slice array returned ptr", sliceArrayToPtr(s12)[0], "SliceArrayReturnedPtrA")
+
+	s9 := []any{sliceArraySliceControl{"control-slice-i", 9}}
+	sliceArrayEmit("slice array slice control", s9[0], "SliceArraySliceControlA")
+
+	a10 := [1]any{sliceArrayPtrControl{"control-ptr-j", 10}}
+	p10 := &a10
+	sliceArrayEmit("slice array pointer control", p10[0], "SliceArrayPtrControlA")
+}
+
 -- main.stdout --
 M called
 ok MakeFunc
@@ -4294,6 +4444,18 @@ callback box: {"Item":{"CallbackBoxAlpha":"box","CallbackBoxBeta":6},"CallbackBo
 callback field: {"CallbackFieldAlpha":"field","CallbackFieldBeta":7} <nil> true "field"
 callback map: {"CallbackMapAlpha":"map","CallbackMapBeta":8} <nil> true "map"
 callback slice: {"CallbackSliceAlpha":"slice","CallbackSliceBeta":9} <nil> true "slice"
+slice array direct {"SliceArrayDirectA":"direct-a","SliceArrayDirectB":1} true
+slice array pointer {"SliceArrayPointerA":"pointer-b","SliceArrayPointerB":2} true
+slice array helper {"SliceArrayHelperA":"helper-c","SliceArrayHelperB":3} true
+slice array range {"SliceArrayRangeA":"range-d","SliceArrayRangeB":4} true
+slice array value {"SliceArrayValueA":"value-e","SliceArrayValueB":5} true
+slice array store {"SliceArrayStoreA":"store-f","SliceArrayStoreB":6} true
+slice array closure {"SliceArrayClosureA":"closure-g","SliceArrayClosureB":7} true
+slice array deref {"SliceArrayDerefA":"deref-h","SliceArrayDerefB":8} true
+slice array returned element {"SliceArrayReturnedElementA":"returned-element-k","SliceArrayReturnedElementB":11} true
+slice array returned ptr {"SliceArrayReturnedPtrA":"returned-ptr-l","SliceArrayReturnedPtrB":12} true
+slice array slice control {"SliceArraySliceControlA":"control-slice-i","SliceArraySliceControlB":9} true
+slice array pointer control {"SliceArrayPtrControlA":"control-ptr-j","SliceArrayPtrControlB":10} true
 range defer 2
 range defer 1
 range defer 0
