@@ -3390,62 +3390,59 @@ func storeCallerMapSame(m map[string]any, v any) {
 	m["k"] = v
 }
 
-func reportCallerContainer(route string, value any, field string) {
+func reportTypeField(kind, route string, value any, field string) {
 	t := reflect.TypeOf(value)
 	f, ok := t.FieldByName(field)
-	fmt.Printf("caller container %s: type=%s field=%s ok=%v\n", route, t.Name(), f.Name, ok)
+	fmt.Printf("%s %s: type=%s field=%s ok=%v\n", kind, route, t.Name(), f.Name, ok)
 }
 
 func checkCallerContainers() {
 	slice := make([]any, 1)
 	foreignstore.StoreCallerSlice(slice, callerSlicePayload{CallerSliceAlpha: "a", CallerSliceBeta: 1})
-	reportCallerContainer("slice", slice[0], "CallerSliceAlpha")
+	reportTypeField("caller container", "slice", slice[0], "CallerSliceAlpha")
 
 	byMap := map[string]any{}
 	foreignstore.StoreCallerMap(byMap, callerMapPayload{CallerMapAlpha: "b", CallerMapBeta: 2})
-	reportCallerContainer("map", byMap["k"], "CallerMapAlpha")
+	reportTypeField("caller container", "map", byMap["k"], "CallerMapAlpha")
 
 	var array [1]any
 	foreignstore.StoreCallerArrayPtr(&array, callerArrayPtrPayload{CallerArrayPtrAlpha: "c", CallerArrayPtrBeta: 3})
-	reportCallerContainer("array ptr", array[0], "CallerArrayPtrAlpha")
+	reportTypeField("caller container", "array ptr", array[0], "CallerArrayPtrAlpha")
 
 	var syncMap sync.Map
 	foreignstore.CallerSyncMapPut(&syncMap, callerSyncMapPayload{CallerSyncMapAlpha: "d", CallerSyncMapBeta: 4})
 	fv, _ := syncMap.Load("k")
-	reportCallerContainer("sync map", fv, "CallerSyncMapAlpha")
+	reportTypeField("caller container", "sync map", fv, "CallerSyncMapAlpha")
 
 	var atomicValue atomic.Value
 	foreignstore.CallerAtomicValuePut(&atomicValue, callerAtomicValuePayload{CallerAtomicValueAlpha: "e", CallerAtomicValueBeta: 5})
-	reportCallerContainer("atomic value", atomicValue.Load(), "CallerAtomicValueAlpha")
+	reportTypeField("caller container", "atomic value", atomicValue.Load(), "CallerAtomicValueAlpha")
 
 	generic := make([]any, 1)
 	foreignstore.StoreCallerGenericSlice(generic, callerGenericSlicePayload{CallerGenericSliceAlpha: "g", CallerGenericSliceBeta: 7})
-	reportCallerContainer("generic slice", generic[0], "CallerGenericSliceAlpha")
+	reportTypeField("caller container", "generic slice", generic[0], "CallerGenericSliceAlpha")
 
 	wrapped := make([]any, 1)
 	foreignstore.WrapCallerSlice(wrapped, callerWrapPayload{CallerWrapAlpha: "h", CallerWrapBeta: 8})
-	reportCallerContainer("wrap", wrapped[0], "CallerWrapAlpha")
+	reportTypeField("caller container", "wrap", wrapped[0], "CallerWrapAlpha")
 
 	holder := &foreignstore.CallerHolder{Items: make([]any, 1)}
 	holder.Add(callerMethodPayload{CallerMethodAlpha: "i", CallerMethodBeta: 9})
-	reportCallerContainer("method", holder.Items[0], "CallerMethodAlpha")
+	reportTypeField("caller container", "method", holder.Items[0], "CallerMethodAlpha")
 
 	sameSlice := make([]any, 1)
 	storeCallerSliceSame(sameSlice, callerSliceSamePayload{CallerSliceSameAlpha: "j", CallerSliceSameBeta: 10})
-	reportCallerContainer("slice same", sameSlice[0], "CallerSliceSameAlpha")
+	reportTypeField("caller container", "slice same", sameSlice[0], "CallerSliceSameAlpha")
 
 	sameMap := map[string]any{}
 	storeCallerMapSame(sameMap, callerMapSamePayload{CallerMapSameAlpha: "k", CallerMapSameBeta: 11})
-	reportCallerContainer("map same", sameMap["k"], "CallerMapSameAlpha")
+	reportTypeField("caller container", "map same", sameMap["k"], "CallerMapSameAlpha")
 }
 
 -- array_value.go --
 package main
 
 import (
-	"fmt"
-	"reflect"
-
 	"test/main/foreignstore"
 )
 
@@ -3556,15 +3553,9 @@ var arrayValueGlobalArray [1]any
 
 func firstArrayElementLocal(a [1]any) any { return a[0] }
 
-func reportArrayValue(route string, value any, field string) {
-	t := reflect.TypeOf(value)
-	f, ok := t.FieldByName(field)
-	fmt.Printf("array value %s: type=%s field=%s ok=%v\n", route, t.Name(), f.Name, ok)
-}
-
 func reportArrayParamRange(a [1]any) {
 	for _, v := range a {
-		reportArrayValue("param range", v, "ArrayParamRangeAlpha")
+		reportTypeField("array value", "param range", v, "ArrayParamRangeAlpha")
 	}
 }
 
@@ -3572,106 +3563,103 @@ func checkArrayValueAny() {
 	for _, v := range [1]any{arrayRangeLiteralPayload{
 		ArrayRangeLiteralAlpha: "a", ArrayRangeLiteralBeta: 1,
 	}} {
-		reportArrayValue("range literal", v, "ArrayRangeLiteralAlpha")
+		reportTypeField("array value", "range literal", v, "ArrayRangeLiteralAlpha")
 	}
 
 	var variable = [1]any{arrayRangeVariablePayload{
 		ArrayRangeVariableAlpha: "b", ArrayRangeVariableBeta: 2,
 	}}
 	for _, v := range variable {
-		reportArrayValue("range variable", v, "ArrayRangeVariableAlpha")
+		reportTypeField("array value", "range variable", v, "ArrayRangeVariableAlpha")
 	}
 
 	named := arrayNamed{arrayRangeNamedPayload{
 		ArrayRangeNamedAlpha: "c", ArrayRangeNamedBeta: 3,
 	}}
 	for _, v := range named {
-		reportArrayValue("range named", v, "ArrayRangeNamedAlpha")
+		reportTypeField("array value", "range named", v, "ArrayRangeNamedAlpha")
 	}
 
 	holder := struct{ Items [1]any }{Items: [1]any{arrayFieldRangePayload{
 		ArrayFieldRangeAlpha: "d", ArrayFieldRangeBeta: 4,
 	}}}
 	for _, v := range holder.Items {
-		reportArrayValue("field range", v, "ArrayFieldRangeAlpha")
+		reportTypeField("array value", "field range", v, "ArrayFieldRangeAlpha")
 	}
 
 	reportArrayParamRange([1]any{arrayParamRangePayload{
 		ArrayParamRangeAlpha: "e", ArrayParamRangeBeta: 5,
 	}})
 
-	reportArrayValue("dep index", foreignstore.FirstArrayElement([1]any{
+	reportTypeField("array value", "dep index", foreignstore.FirstArrayElement([1]any{
 		arrayDepIndexPayload{ArrayDepIndexAlpha: "f", ArrayDepIndexBeta: 6},
 	}), "ArrayDepIndexAlpha")
 
-	reportArrayValue("dep range", foreignstore.RangeFirstArray([1]any{
+	reportTypeField("array value", "dep range", foreignstore.RangeFirstArray([1]any{
 		arrayDepRangePayload{ArrayDepRangeAlpha: "g", ArrayDepRangeBeta: 7},
 	}), "ArrayDepRangeAlpha")
 
 	var copied [1]any
 	copy(copied[:], []any{arrayCopyPayload{ArrayCopyAlpha: "h", ArrayCopyBeta: 8}})
-	reportArrayValue("copy", copied[0], "ArrayCopyAlpha")
+	reportTypeField("array value", "copy", copied[0], "ArrayCopyAlpha")
 
 	direct := [1]any{arrayDirectPayload{ArrayDirectAlpha: "i", ArrayDirectBeta: 9}}
-	reportArrayValue("direct", direct[0], "ArrayDirectAlpha")
+	reportTypeField("array value", "direct", direct[0], "ArrayDirectAlpha")
 
 	pointer := &[1]any{arrayPointerRangePayload{
 		ArrayPointerRangeAlpha: "j", ArrayPointerRangeBeta: 10,
 	}}
 	for _, v := range pointer {
-		reportArrayValue("pointer range", v, "ArrayPointerRangeAlpha")
+		reportTypeField("array value", "pointer range", v, "ArrayPointerRangeAlpha")
 	}
 
-	reportArrayValue("slice index return", foreignstore.FirstSliceElement([]any{
+	reportTypeField("array value", "slice index return", foreignstore.FirstSliceElement([]any{
 		arraySliceIndexPayload{ArraySliceIndexAlpha: "k", ArraySliceIndexBeta: 11},
 	}), "ArraySliceIndexAlpha")
 
-	reportArrayValue("slice range return", foreignstore.RangeFirstSlice([]any{
+	reportTypeField("array value", "slice range return", foreignstore.RangeFirstSlice([]any{
 		arraySliceRangePayload{ArraySliceRangeAlpha: "l", ArraySliceRangeBeta: 12},
 	}), "ArraySliceRangeAlpha")
 
-	reportArrayValue("local index return", firstArrayElementLocal([1]any{
+	reportTypeField("array value", "local index return", firstArrayElementLocal([1]any{
 		arrayLocalIndexPayload{ArrayLocalIndexAlpha: "m", ArrayLocalIndexBeta: 13},
 	}), "ArrayLocalIndexAlpha")
 
 	sliceCopied := make([]any, 1)
 	copy(sliceCopied, []any{arraySliceCopyPayload{ArraySliceCopyAlpha: "n", ArraySliceCopyBeta: 14}})
-	reportArrayValue("copy slice", sliceCopied[0], "ArraySliceCopyAlpha")
+	reportTypeField("array value", "copy slice", sliceCopied[0], "ArraySliceCopyAlpha")
 
 	depCopied := make([]any, 1)
 	foreignstore.CopySlices(depCopied, []any{arrayDepCopyPayload{ArrayDepCopyAlpha: "o", ArrayDepCopyBeta: 15}})
-	reportArrayValue("dep copy", depCopied[0], "ArrayDepCopyAlpha")
+	reportTypeField("array value", "dep copy", depCopied[0], "ArrayDepCopyAlpha")
 
 	throughCopied := make([]any, 1)
 	foreignstore.CopyThrough(throughCopied, []any{arrayDepThroughPayload{ArrayDepThroughAlpha: "p", ArrayDepThroughBeta: 16}})
-	reportArrayValue("dep through copy", throughCopied[0], "ArrayDepThroughAlpha")
+	reportTypeField("array value", "dep through copy", throughCopied[0], "ArrayDepThroughAlpha")
 
 	valueCopied := make([]any, 1)
 	foreignstore.CopyValue(valueCopied, arrayDepValuePayload{ArrayDepValueAlpha: "q", ArrayDepValueBeta: 17})
-	reportArrayValue("dep value copy", valueCopied[0], "ArrayDepValueAlpha")
+	reportTypeField("array value", "dep value copy", valueCopied[0], "ArrayDepValueAlpha")
 
 	ownCopied := make([]any, 1)
 	foreignstore.CopyOwn(ownCopied)
-	reportArrayValue("dep own copy", ownCopied[0], "CopyOwnAlpha")
+	reportTypeField("array value", "dep own copy", ownCopied[0], "CopyOwnAlpha")
 
 	var ptrArray [1]any
 	foreignstore.CopyArrayPtr(&ptrArray, []any{arrayDepPtrPayload{ArrayDepPtrAlpha: "s", ArrayDepPtrBeta: 19}})
-	reportArrayValue("dep ptr array copy", ptrArray[0], "ArrayDepPtrAlpha")
+	reportTypeField("array value", "dep ptr array copy", ptrArray[0], "ArrayDepPtrAlpha")
 
 	copy(arrayValueGlobalSlice, []any{arrayGlobalSlicePayload{ArrayGlobalSliceAlpha: "t", ArrayGlobalSliceBeta: 20}})
-	reportArrayValue("global slice copy", arrayValueGlobalSlice[0], "ArrayGlobalSliceAlpha")
+	reportTypeField("array value", "global slice copy", arrayValueGlobalSlice[0], "ArrayGlobalSliceAlpha")
 
 	copy(arrayValueGlobalArray[:], []any{arrayGlobalArrayPayload{ArrayGlobalArrayAlpha: "u", ArrayGlobalArrayBeta: 21}})
-	reportArrayValue("global array copy", arrayValueGlobalArray[0], "ArrayGlobalArrayAlpha")
+	reportTypeField("array value", "global array copy", arrayValueGlobalArray[0], "ArrayGlobalArrayAlpha")
 }
 
 -- foreign_store.go --
 package main
 
 import (
-	"fmt"
-	"reflect"
-
 	"test/main/foreignstore"
 )
 
@@ -3711,20 +3699,20 @@ type foreignHolderPayload struct {
 func checkForeignStores() {
 	box := &foreignstore.Box{}
 	box.Set(foreignFieldPayload{ForeignAlpha: "a", ForeignBeta: 1})
-	reportForeign("field", box.Value, "ForeignAlpha")
+	reportTypeField("foreign store", "field", box.Value, "ForeignAlpha")
 
 	foreignstore.Push(foreignSlicePayload{ForeignGamma: "g", ForeignDelta: 2})
-	reportForeign("slice", foreignstore.Cache[0], "ForeignGamma")
+	reportTypeField("foreign store", "slice", foreignstore.Cache[0], "ForeignGamma")
 
 	foreignstore.Put(foreignMapPayload{ForeignEpsilon: "e", ForeignZeta: 3})
-	reportForeign("map", foreignstore.Index["k"], "ForeignEpsilon")
+	reportTypeField("foreign store", "map", foreignstore.Index["k"], "ForeignEpsilon")
 
-	reportForeign("pass", foreignstore.Identity(foreignPassPayload{ForeignIota: "i", ForeignKappa: 4}), "ForeignIota")
+	reportTypeField("foreign store", "pass", foreignstore.Identity(foreignPassPayload{ForeignIota: "i", ForeignKappa: 4}), "ForeignIota")
 
-	reportForeign("wrap", foreignstore.Wrap(foreignWrapPayload{ForeignWrapAlpha: "w", ForeignWrapBeta: 5}).Value, "ForeignWrapAlpha")
+	reportTypeField("foreign store", "wrap", foreignstore.Wrap(foreignWrapPayload{ForeignWrapAlpha: "w", ForeignWrapBeta: 5}).Value, "ForeignWrapAlpha")
 
 	foreignstore.SetHolder(foreignHolderPayload{ForeignHolderAlpha: "h", ForeignHolderBeta: 6})
-	reportForeign("holder", foreignstore.Holder.Value, "ForeignHolderAlpha")
+	reportTypeField("foreign store", "holder", foreignstore.Holder.Value, "ForeignHolderAlpha")
 }
 
 // The foreign package sends these values into an interface-typed channel, so
@@ -3792,62 +3780,56 @@ type foreignSelectSendPayload struct {
 func checkForeignChan() {
 	direct := make(chan any, 1)
 	foreignstore.SendChan(direct, foreignSendPayload{ForeignSendAlpha: "a", ForeignSendBeta: 1})
-	reportForeign("chan send", <-direct, "ForeignSendAlpha")
+	reportTypeField("foreign store", "chan send", <-direct, "ForeignSendAlpha")
 
 	only := make(chan any, 1)
 	foreignstore.SendChanOnly(only, foreignSendOnlyPayload{ForeignSendOnlyAlpha: "b", ForeignSendOnlyBeta: 2})
-	reportForeign("chan send-only", <-only, "ForeignSendOnlyAlpha")
+	reportTypeField("foreign store", "chan send-only", <-only, "ForeignSendOnlyAlpha")
 
 	ptr := make(chan any, 1)
 	foreignstore.SendChanPtr(&ptr, foreignSendPtrPayload{ForeignSendPtrAlpha: "c", ForeignSendPtrBeta: 3})
-	reportForeign("chan ptr", <-ptr, "ForeignSendPtrAlpha")
+	reportTypeField("foreign store", "chan ptr", <-ptr, "ForeignSendPtrAlpha")
 
 	method := make(chan any, 1)
 	foreignstore.ChanCarrier{Ch: method}.SendChan(foreignMethodPayload{ForeignMethodAlpha: "d", ForeignMethodBeta: 4})
-	reportForeign("chan method", <-method, "ForeignMethodAlpha")
+	reportTypeField("foreign store", "chan method", <-method, "ForeignMethodAlpha")
 
 	boxField := make(chan any, 1)
 	foreignstore.SendChanBox(&foreignstore.ChanBox{Ch: boxField}, foreignBoxPayload{ForeignBoxAlpha: "e", ForeignBoxBeta: 5})
-	reportForeign("chan box", <-boxField, "ForeignBoxAlpha")
+	reportTypeField("foreign store", "chan box", <-boxField, "ForeignBoxAlpha")
 
 	in := make(chan any, 1)
 	out := make(chan any, 1)
 	in <- foreignRelayPayload{ForeignRelayAlpha: "f", ForeignRelayBeta: 6}
 	foreignstore.RelayChan(in, out)
-	reportForeign("chan relay", <-out, "ForeignRelayAlpha")
+	reportTypeField("foreign store", "chan relay", <-out, "ForeignRelayAlpha")
 
 	foreignstore.SendGlobal(foreignGlobalPayload{ForeignGlobalAlpha: "g", ForeignGlobalBeta: 7})
-	reportForeign("chan global", <-foreignstore.GlobalChan, "ForeignGlobalAlpha")
+	reportTypeField("foreign store", "chan global", <-foreignstore.GlobalChan, "ForeignGlobalAlpha")
 
 	byMap := map[string]chan any{"k": make(chan any, 1)}
 	foreignstore.SendMap(byMap, foreignChanMapPayload{ForeignChanMapAlpha: "h", ForeignChanMapBeta: 8})
-	reportForeign("chan map", <-byMap["k"], "ForeignChanMapAlpha")
+	reportTypeField("foreign store", "chan map", <-byMap["k"], "ForeignChanMapAlpha")
 
 	bySlice := []chan any{make(chan any, 1)}
 	foreignstore.SendSlice(bySlice, foreignChanSlicePayload{ForeignChanSliceAlpha: "i", ForeignChanSliceBeta: 9})
-	reportForeign("chan slice", <-bySlice[0], "ForeignChanSliceAlpha")
+	reportTypeField("foreign store", "chan slice", <-bySlice[0], "ForeignChanSliceAlpha")
 
 	wrapped := make(chan any, 1)
 	foreignstore.WrapSend(wrapped, foreignChanWrapPayload{ForeignChanWrapAlpha: "j", ForeignChanWrapBeta: 10})
-	reportForeign("chan wrap", <-wrapped, "ForeignChanWrapAlpha")
+	reportTypeField("foreign store", "chan wrap", <-wrapped, "ForeignChanWrapAlpha")
 
 	ptrCarrier := &foreignstore.PtrCarrier{Ch: make(chan any, 1)}
 	ptrCarrier.SendPtr(foreignPtrMethodPayload{ForeignPtrMethodAlpha: "k", ForeignPtrMethodBeta: 11})
-	reportForeign("chan ptr method", <-ptrCarrier.Ch, "ForeignPtrMethodAlpha")
+	reportTypeField("foreign store", "chan ptr method", <-ptrCarrier.Ch, "ForeignPtrMethodAlpha")
 
 	own := make(chan any, 1)
 	foreignstore.SendOwn(own)
-	reportForeign("chan own", <-own, "OwnSendAlpha")
+	reportTypeField("foreign store", "chan own", <-own, "OwnSendAlpha")
 
 	selectSend := make(chan any, 1)
 	foreignstore.SendSelectChan(selectSend, foreignSelectSendPayload{ForeignSelectSendAlpha: "l", ForeignSelectSendBeta: 12})
-	reportForeign("chan select send", <-selectSend, "ForeignSelectSendAlpha")
-}
-
-func reportForeign(route string, value any, field string) {
-	t := reflect.TypeOf(value)
-	f, ok := t.FieldByName(field)
-	fmt.Printf("foreign store %s: type=%s field=%s ok=%v\n", route, t.Name(), f.Name, ok)
+	reportTypeField("foreign store", "chan select send", <-selectSend, "ForeignSelectSendAlpha")
 }
 
 -- local_return.go --
