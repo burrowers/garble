@@ -428,6 +428,8 @@ func Dependency() int { return 11 }
 const selectedValue = 5
 
 -- source/support/types.go --
+//go:build go1.27
+
 // Package support contains public types used in the exported API.
 package support
 
@@ -437,6 +439,11 @@ type Embedded struct {
 }
 
 type Generic[T any] struct{}
+
+// Convert wraps its new type parameter in the receiver's generic type.
+func (g *Generic[T]) Convert[U any](value U) *Generic[U] {
+	return &Generic[U]{}
+}
 
 // Description is promoted through the embedded field.
 func (value Embedded) Description() string {
