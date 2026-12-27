@@ -304,6 +304,8 @@ func TestExportRejectsUnsupportedBuildMode(t *testing.T) {
 		{"experiment", "experiment.go", "//go:build goexperiment.foo\n\npackage p\n", `build tag "goexperiment.foo" is not supported`},
 		{"boringcrypto", "boring.go", "//go:build boringcrypto\n\npackage p\n", `build tag "boringcrypto" is not supported`},
 		{"cgo import", "cgo.go", "package p\n\nimport \"C\"\n", `imports "C"`},
+		// TODO: reject raw import paths too.
+		// {"raw cgo import", "cgo.go", "package p\n\nimport `C`\n", `imports "C"`},
 		{"tagged cgo import", "cgo.go", "//go:build custom\n\npackage p\n\nimport \"C\"\n", `imports "C"`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
