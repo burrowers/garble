@@ -2675,9 +2675,36 @@ func (ri *reflectInspector) recordUsedForReflect(obj types.Object, parent *types
 		return
 	}
 	ri.recordReflectName(obfName, obj.Name())
+	if fn, ok := obj.(*types.Func); ok && fn.Signature().Recv() != nil && !fn.Exported() {
+		ri.recordMethodPackageOrder(fn)
+	}
 	if flagDebug {
 		log.Printf("reflect: preserving object %s as %q -> %q", obj, obfName, obj.Name())
 	}
+}
+
+// Send the full method ID to the linker so prefix-related paths are sorted
+// with the method name and separator included, just like types.Object.Id.
+func (ri *reflectInspector) recordMethodPackageOrder(fn *types.Func) {
+	pkg := fn.Pkg()
+	if pkg == nil {
+		return
+	}
+	lpkg := ri.lpkg
+	if pkg != ri.pkg {
+		var ok bool
+		lpkg, ok = sharedCache.ListedPackages.get(pkg.Path())
+		if !ok {
+			if variantPath := ri.lpkg.testVariantPath(pkg.Path()); variantPath != "" {
+				lpkg, ok = sharedCache.ListedPackages.get(variantPath)
+			}
+		}
+		if !ok {
+			return
+		}
+	}
+	key := reflectPkgOrderPrefix + lpkg.obfuscatedImportPath() + ":" + fn.Name()
+	ri.result.ReflectObjectNames[key] = lpkg.baseImportPath() + "." + fn.Name()
 }
 
 func (ri *reflectInspector) recordReflectName(obfName, name string) {
