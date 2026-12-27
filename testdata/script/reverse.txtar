@@ -600,6 +600,17 @@ split6`).
 		Field
 }
 
+// A failed type assertion is positioned at its dot token, which stays on the
+// receiver's line even when the opening parenthesis is on a later line.
+//
+//go:noinline
+func splitAssertionPanic() {
+	defer recoverProbe("split assertion panic", "missing split assertion panic", "missing split assertion panic frame", panicEntry())
+	var value any = "wrong"
+	_ = value. /* split after dot */
+		(int)
+}
+
 -- flatten_sites.go --
 package main
 
@@ -705,6 +716,7 @@ func flattenSites() {
 	literalSendPanic()
 	literalSelectorPanic()
 	literalSplitSelectorPanic()
+	splitAssertionPanic()
 }
 
 -- case/goroutine/goroutine_site.go --
@@ -824,6 +836,7 @@ one-line string control: test/main/statement_site.go:67
 literal send panic: test/main/statement_site.go:59
 literal selector panic: test/main/statement_site.go:92
 literal split selector panic: test/main/statement_site.go:106
+split assertion panic: test/main/statement_site.go:117
 -- case/overlay/main.go --
 package main
 

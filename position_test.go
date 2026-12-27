@@ -150,3 +150,54 @@ func TestSelectorDotOriginLine(t *testing.T) {
 		})
 	}
 }
+
+// A type assertion dot is positioned on the receiver's final token line, not
+// on a later opening parenthesis.
+func TestTypeAssertDotPosition(t *testing.T) {
+	restoreOnCleanup(t, &fset)
+	for _, tc := range []struct {
+		name   string
+		src    string
+		want   int
+		rename bool
+	}{
+		{
+			name: "split assertion",
+			src:  "package p\n\nfunc f() {\n\tvar x any\n\t_ = x. /* c */\n\t\t(int)\n}\n",
+			want: 5,
+		},
+		{
+			name:   "renamed receiver",
+			src:    "package p\n\nfunc f() {\n\tvar x any\n\t_ = x.\n\t\t(int)\n}\n",
+			want:   5,
+			rename: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fset = token.NewFileSet()
+			file := parseTestFile(t, fset, "original.go", tc.src, 0)
+			var ta *ast.TypeAssertExpr
+			for node := range ast.Preorder(file) {
+				if a, ok := node.(*ast.TypeAssertExpr); ok {
+					ta = a
+					break
+				}
+			}
+			if ta == nil {
+				t.Fatal("missing type assertion")
+			}
+			if tc.rename {
+				if id, ok := ta.X.(*ast.Ident); ok {
+					id.Name = "abcd"
+				}
+			}
+			positions := appendExprPositions(nil, ta)
+			if len(positions) != 2 {
+				t.Fatalf("got %d positions, want 2", len(positions))
+			}
+			if got := fset.Position(positions[1]).Line; got != tc.want {
+				t.Fatalf("type assertion dot line = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
