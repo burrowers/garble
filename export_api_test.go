@@ -5,7 +5,6 @@ package main
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"go/types"
 	"os"
@@ -23,10 +22,7 @@ func TestExportAPI(t *testing.T) {
 	check := func(t *testing.T, src string) *types.Package {
 		t.Helper()
 		fset := token.NewFileSet()
-		file, err := parser.ParseFile(fset, "lib.go", "package lib\n"+src, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
+		file := parseTestFile(t, fset, "lib.go", "package lib\n"+src, 0)
 		pkg, err := (&types.Config{}).Check(path, fset, []*ast.File{file}, nil)
 		if err != nil {
 			t.Fatal(err)

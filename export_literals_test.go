@@ -20,10 +20,7 @@ import (
 func checkPortableLiteralSource(t *testing.T, source string, wordSize int64, extra ...string) (*token.FileSet, *ast.File, *types.Info) {
 	t.Helper()
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "portable.go", source, parser.SkipObjectResolution)
-	if err != nil {
-		t.Fatal(err)
-	}
+	file := parseTestFile(t, fset, "portable.go", source, parser.SkipObjectResolution)
 	info := &types.Info{
 		Types:     make(map[ast.Expr]types.TypeAndValue),
 		Defs:      make(map[*ast.Ident]types.Object),
@@ -33,10 +30,7 @@ func checkPortableLiteralSource(t *testing.T, source string, wordSize int64, ext
 	}
 	files := []*ast.File{file}
 	for i, source := range extra {
-		file, err := parser.ParseFile(fset, fmt.Sprintf("platform%d.go", i), source, parser.SkipObjectResolution)
-		if err != nil {
-			t.Fatal(err)
-		}
+		file := parseTestFile(t, fset, fmt.Sprintf("platform%d.go", i), source, parser.SkipObjectResolution)
 		files = append(files, file)
 	}
 	conf := types.Config{Importer: importer.Default(), Sizes: &types.StdSizes{WordSize: wordSize, MaxAlign: wordSize}}

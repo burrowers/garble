@@ -2,7 +2,6 @@ package main
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"os/exec"
 	"path/filepath"
@@ -26,10 +25,7 @@ func TestAllocationHelperRegistryMatchesPinnedRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := filepath.Join(strings.TrimSpace(string(out)), "src/runtime/malloc_generated.go")
-	file, err := parser.ParseFile(token.NewFileSet(), source, nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	file := parseTestFile(t, token.NewFileSet(), source, nil, 0)
 	expected := make(map[string]bool)
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
