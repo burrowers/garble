@@ -154,6 +154,13 @@ stderr 'type test/main/foreigncall/other\.hidden: type cannot be written from an
 stderr 'controlflow directive on test/main/foreignvalue\.use: variable _s2a_[0-9]+'
 stderr 'type test/main/foreignvalue/other\.hidden: type cannot be written from another package, and no unnamed equivalent is assignable'
 
+# -gcflags=-lang overrides the compiler language version for that package, so a
+# flattened loop must use the flag's pre-1.22 shared loop-variable semantics
+# instead of the module's go 1.27 per-iteration ones.
+exec garble -seed=0002deadbeef build -gcflags=test/main/langflag=-lang=go1.21 -o=langflag-bin$exe ./langflag
+exec ./langflag-bin$exe
+stdout '^\[3 3 3\]$'
+
 -- go.mod --
 module test/main
 
@@ -2248,3 +2255,22 @@ func oldTagClosures() ([]func() int, []func() string) {
 	}
 	return ints, strings
 }
+-- langflag/main.go --
+package main
+
+import "fmt"
+
+//garble:controlflow
+func work() {
+	var fs []func() int
+	for i := 0; i < 3; i++ {
+		fs = append(fs, func() int { return i })
+	}
+	out := []int{}
+	for _, f := range fs {
+		out = append(out, f())
+	}
+	fmt.Println(out)
+}
+
+func main() { work() }
