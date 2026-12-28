@@ -436,6 +436,7 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 		return
 	}
 	ri.paramStoresDone = true
+	names := make(map[types.Type]string)
 	for first := true; ; first = false {
 		before := len(ri.result.ReflectContainerStores)
 		// The visitor sees a function's instructions together. Resolve its
@@ -450,7 +451,7 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 			if fun != last {
 				last, name = fun, declaredFuncName(fun)
 			}
-			if fun.Signature.Params().Len() == 0 {
+			if fun.Signature.Params().Len() == 0 && fun.Signature.Recv() == nil {
 				return
 			}
 			if name == "" && fun.Parent() == nil {
@@ -462,6 +463,17 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 					return
 				}
 				params := ri.paramSources(fun, inst.Val)
+				// A value the callee constructs itself has no parameter
+				// source at the caller, so the summary carries the names
+				// recorded where its type is declared. A composite that
+				// also carries a parameter has both facts.
+				if container, recv, ok := containerParamSource(fun, inst.Addr); ok {
+					if data := ri.concreteValueNames(inst.Val, names); data != "" {
+						ri.addContainerStore(reflectContainerStore{
+							Func: name, Param: -1, Container: container, Recv: recv, Names: data,
+						})
+					}
+				}
 				if len(params) == 0 {
 					return
 				}
@@ -513,6 +525,11 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 				for _, value := range []ssa.Value{inst.Value, inst.Key} {
 					if !hasInterfaceData(value.Type()) {
 						continue
+					}
+					if data := ri.concreteValueNames(value, names); data != "" {
+						ri.addContainerStore(reflectContainerStore{
+							Func: name, Param: -1, Container: container, Recv: recv, Names: data,
+						})
 					}
 					for _, param := range ri.paramSources(fun, value) {
 						ri.addContainerStore(reflectContainerStore{
@@ -602,9 +619,20 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 					if !ok {
 						continue
 					}
+					if store.Param < 0 {
+						ri.addContainerStore(reflectContainerStore{
+							Func: name, Param: -1, Container: container, Recv: recv, Channel: store.Channel, Names: store.Names,
+						})
+						continue
+					}
 					valPos := callArgPos(call, store.Param, false)
 					if valPos < 0 {
 						continue
+					}
+					if data := ri.concreteValueNames(call.Args[valPos], names); data != "" {
+						ri.addContainerStore(reflectContainerStore{
+							Func: name, Param: -1, Container: container, Recv: recv, Channel: store.Channel, Names: data,
+						})
 					}
 					for _, param := range ri.paramSources(fun, call.Args[valPos]) {
 						ri.addContainerStore(reflectContainerStore{
@@ -2243,6 +2271,10 @@ func (ri *reflectInspector) markContainerStoreArguments(fun *ssa.Function, call 
 		}
 		argPos := callArgPos(call, store.Container, store.Recv)
 		if argPos < 0 || call.Args[argPos] != container {
+			continue
+		}
+		if store.Param < 0 {
+			ri.recordNamePairs(store.Names)
 			continue
 		}
 		ri.markCallArgument(fun, call, store.Param, visited)

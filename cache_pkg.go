@@ -118,13 +118,15 @@ type reflectResultParam struct {
 // one of its parameters into a container reached from another parameter or
 // from its receiver. The caller which reflects on that container is another
 // process and only sees its own call arguments, so the positions have to
-// travel here.
+// travel here. Param is -1 for a concrete value the function constructs
+// itself, whose archived name pairs Names carries instead.
 type reflectContainerStore struct {
 	Func      string
 	Param     int
 	Container int
 	Recv      bool
-	Channel   bool // Only a reflected receive follows sends into the container.
+	Channel   bool   // Only a reflected receive follows sends into the container.
+	Names     string // Name pairs of a value the function constructs itself.
 }
 
 // reflectCallback records a call to parameter Callback of Func, possibly

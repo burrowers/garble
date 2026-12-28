@@ -140,6 +140,7 @@ func TestLiteralInitConstructorCache(t *testing.T) {
 		ReflectContainerStores: []reflectContainerStore{
 			{Func: "example.com/store.Write", Param: 1, Container: 0, Channel: true},
 			{Func: "example.com/store.Write", Param: 1, Container: 0},
+			{Func: "example.com/store.WriteOwn", Param: -1, Container: 0, Names: "hidden\nField\n"},
 		},
 		ReflectCallbacks:   []reflectCallback{{Func: "example.com/store.Invoke", Callback: 1, Path: "0/", Arg: 2, Param: -1, Names: "hidden\nField\n"}},
 		ReflectedObjects:   map[string]bool{"hidden": true},
@@ -173,7 +174,7 @@ func TestLiteralInitConstructorCache(t *testing.T) {
 	if !merged.PureConstructors["another.Constructor"] || !merged.ReflectAPIs["reflect.TypeOf"][0] || !merged.ReflectAPIs["reflect.TypeOf"][1] || len(merged.ReflectCallEdges) != 1 {
 		t.Fatalf("cache merge lost constructor or reflection summaries: %#v", merged)
 	}
-	if len(merged.ReflectParamStores) != 2 || len(merged.ReflectResultParams) != 1 || len(merged.ReflectContainerStores) != 3 || len(merged.ReflectCallbacks) != 1 {
+	if len(merged.ReflectParamStores) != 2 || len(merged.ReflectResultParams) != 1 || len(merged.ReflectContainerStores) != 4 || len(merged.ReflectCallbacks) != 1 {
 		t.Fatalf("cache merge duplicated or lost parameter summaries: %#v", merged)
 	}
 }
