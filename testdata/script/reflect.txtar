@@ -3300,6 +3300,14 @@ func RangeFirstSlice(s []any) any {
 // CopySlices copies the source slice into the caller's destination slice.
 func CopySlices(dst, src []any) { copy(dst, src) }
 
+// CopyRangeMap copies the source map into the caller's destination map
+// through a range over the source parameter.
+func CopyRangeMap(dst, src map[string]any) {
+	for k, v := range src {
+		dst[k] = v
+	}
+}
+
 // CopyThrough forwards its arguments to CopySlices in this package.
 func CopyThrough(dst, src []any) { CopySlices(dst, src) }
 
@@ -3326,7 +3334,9 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -3385,9 +3395,100 @@ type callerMapSamePayload struct {
 	CallerMapSameBeta  int
 }
 
+type callerMapsCopyPayload struct {
+	CallerMapsCopyAlpha string
+	CallerMapsCopyBeta  int
+}
+
+type callerMapsCopyGlobalPayload struct {
+	CallerMapsCopyGlobalAlpha string
+	CallerMapsCopyGlobalBeta  int
+}
+
+type callerMapsCopyNamedPayload struct {
+	CallerMapsCopyNamedAlpha string
+	CallerMapsCopyNamedBeta  int
+}
+
+type callerMapsCopyKeyPayload struct {
+	CallerMapsCopyKeyAlpha string
+	CallerMapsCopyKeyBeta  int
+}
+
+type callerMapsCopyKeyValuePayload struct {
+	CallerMapsCopyKeyValueAlpha string
+	CallerMapsCopyKeyValueBeta  int
+}
+
+type callerMapsCopyHelperPayload struct {
+	CallerMapsCopyHelperAlpha string
+	CallerMapsCopyHelperBeta  int
+}
+
+type callerRangedMapPayload struct {
+	CallerRangedMapAlpha string
+	CallerRangedMapBeta  int
+}
+
+type callerGenericCopyPayload struct {
+	CallerGenericCopyAlpha string
+	CallerGenericCopyBeta  int
+}
+
+type callerForeignRangePayload struct {
+	CallerForeignRangeAlpha string
+	CallerForeignRangeBeta  int
+}
+
+type callerSliceInsertNamedPayload struct {
+	CallerSliceInsertNamedAlpha string
+	CallerSliceInsertNamedBeta  int
+}
+
+type callerSliceReplaceNamedPayload struct {
+	CallerSliceReplaceNamedAlpha string
+	CallerSliceReplaceNamedBeta  int
+}
+
+type callerSliceInsertHelperPayload struct {
+	CallerSliceInsertHelperAlpha string
+	CallerSliceInsertHelperBeta  int
+}
+
 func storeCallerSliceSame(s []any, v any) { s[0] = v }
 func storeCallerMapSame(m map[string]any, v any) {
 	m["k"] = v
+}
+
+type callerAnySlice []any
+
+var callerCopyGlobalMap = map[string]any{}
+
+func copyCallerMap(dst, src map[string]any) { maps.Copy(dst, src) }
+
+func fillCallerMap(dst map[string]any, v any) {
+	copyCallerMap(dst, map[string]any{"k": v})
+}
+
+func copyCallerRange(dst, src map[string]any) {
+	for k, v := range src {
+		dst[k] = v
+	}
+}
+
+func copyCallerGeneric[K comparable, V any](dst, src map[K]V) {
+	for k, v := range src {
+		dst[k] = v
+	}
+}
+
+func insertCallerNamed(s callerAnySlice, v any) callerAnySlice {
+	return slices.Insert[callerAnySlice, any](s, 0, v)
+}
+
+func insertCallerDiscard(s []any, v any) {
+	out := slices.Insert(s, 0, v)
+	_ = out
 }
 
 func reportCallerContainer(route string, value any, field string) {
@@ -3437,6 +3538,55 @@ func checkCallerContainers() {
 	sameMap := map[string]any{}
 	storeCallerMapSame(sameMap, callerMapSamePayload{CallerMapSameAlpha: "k", CallerMapSameBeta: 11})
 	reportCallerContainer("map same", sameMap["k"], "CallerMapSameAlpha")
+
+	mapCopied := map[string]any{}
+	maps.Copy(mapCopied, map[string]any{"k": callerMapsCopyPayload{CallerMapsCopyAlpha: "l", CallerMapsCopyBeta: 12}})
+	reportCallerContainer("maps copy", mapCopied["k"], "CallerMapsCopyAlpha")
+
+	maps.Copy(callerCopyGlobalMap, map[string]any{"k": callerMapsCopyGlobalPayload{CallerMapsCopyGlobalAlpha: "m", CallerMapsCopyGlobalBeta: 13}})
+	reportCallerContainer("maps copy global", callerCopyGlobalMap["k"], "CallerMapsCopyGlobalAlpha")
+
+	type callerNamedMap map[string]any
+	namedCopied := callerNamedMap{}
+	maps.Copy[callerNamedMap, map[string]any](namedCopied, map[string]any{"k": callerMapsCopyNamedPayload{CallerMapsCopyNamedAlpha: "n", CallerMapsCopyNamedBeta: 14}})
+	reportCallerContainer("maps copy named", namedCopied["k"], "CallerMapsCopyNamedAlpha")
+
+	keyCopied := map[any]any{}
+	maps.Copy(keyCopied, map[any]any{
+		callerMapsCopyKeyPayload{CallerMapsCopyKeyAlpha: "o", CallerMapsCopyKeyBeta: 15}: callerMapsCopyKeyValuePayload{CallerMapsCopyKeyValueAlpha: "p", CallerMapsCopyKeyValueBeta: 16},
+	})
+	for k, v := range keyCopied {
+		reportCallerContainer("maps copy key", k, "CallerMapsCopyKeyAlpha")
+		reportCallerContainer("maps copy value", v, "CallerMapsCopyKeyValueAlpha")
+	}
+
+	helperCopied := map[string]any{}
+	fillCallerMap(helperCopied, callerMapsCopyHelperPayload{CallerMapsCopyHelperAlpha: "q", CallerMapsCopyHelperBeta: 17})
+	reportCallerContainer("maps copy helper", helperCopied["k"], "CallerMapsCopyHelperAlpha")
+
+	rangedCopied := map[string]any{}
+	copyCallerRange(rangedCopied, map[string]any{"k": callerRangedMapPayload{CallerRangedMapAlpha: "r", CallerRangedMapBeta: 18}})
+	reportCallerContainer("ranged map", rangedCopied["k"], "CallerRangedMapAlpha")
+
+	genericCopied := map[string]any{}
+	copyCallerGeneric(genericCopied, map[string]any{"k": callerGenericCopyPayload{CallerGenericCopyAlpha: "w", CallerGenericCopyBeta: 23}})
+	reportCallerContainer("generic ranged map", genericCopied["k"], "CallerGenericCopyAlpha")
+
+	foreignRangeCopied := map[string]any{}
+	foreignstore.CopyRangeMap(foreignRangeCopied, map[string]any{"k": callerForeignRangePayload{CallerForeignRangeAlpha: "s", CallerForeignRangeBeta: 19}})
+	reportCallerContainer("foreign ranged map", foreignRangeCopied["k"], "CallerForeignRangeAlpha")
+
+	inserted := callerAnySlice{}
+	inserted = insertCallerNamed(inserted, callerSliceInsertNamedPayload{CallerSliceInsertNamedAlpha: "t", CallerSliceInsertNamedBeta: 20})
+	reportCallerContainer("slices insert named", inserted[0], "CallerSliceInsertNamedAlpha")
+
+	replaced := callerAnySlice{nil}
+	replaced = slices.Replace[callerAnySlice, any](replaced, 0, 1, callerSliceReplaceNamedPayload{CallerSliceReplaceNamedAlpha: "u", CallerSliceReplaceNamedBeta: 21})
+	reportCallerContainer("slices replace named", replaced[0], "CallerSliceReplaceNamedAlpha")
+
+	insertDiscarded := make([]any, 0, 2)
+	insertCallerDiscard(insertDiscarded, callerSliceInsertHelperPayload{CallerSliceInsertHelperAlpha: "v", CallerSliceInsertHelperBeta: 22})
+	reportCallerContainer("slices insert helper", insertDiscarded[:1][0], "CallerSliceInsertHelperAlpha")
 }
 
 -- array_value.go --
@@ -4465,6 +4615,18 @@ caller container wrap: type=callerWrapPayload field=CallerWrapAlpha ok=true
 caller container method: type=callerMethodPayload field=CallerMethodAlpha ok=true
 caller container slice same: type=callerSliceSamePayload field=CallerSliceSameAlpha ok=true
 caller container map same: type=callerMapSamePayload field=CallerMapSameAlpha ok=true
+caller container maps copy: type=callerMapsCopyPayload field=CallerMapsCopyAlpha ok=true
+caller container maps copy global: type=callerMapsCopyGlobalPayload field=CallerMapsCopyGlobalAlpha ok=true
+caller container maps copy named: type=callerMapsCopyNamedPayload field=CallerMapsCopyNamedAlpha ok=true
+caller container maps copy key: type=callerMapsCopyKeyPayload field=CallerMapsCopyKeyAlpha ok=true
+caller container maps copy value: type=callerMapsCopyKeyValuePayload field=CallerMapsCopyKeyValueAlpha ok=true
+caller container maps copy helper: type=callerMapsCopyHelperPayload field=CallerMapsCopyHelperAlpha ok=true
+caller container ranged map: type=callerRangedMapPayload field=CallerRangedMapAlpha ok=true
+caller container generic ranged map: type=callerGenericCopyPayload field=CallerGenericCopyAlpha ok=true
+caller container foreign ranged map: type=callerForeignRangePayload field=CallerForeignRangeAlpha ok=true
+caller container slices insert named: type=callerSliceInsertNamedPayload field=CallerSliceInsertNamedAlpha ok=true
+caller container slices replace named: type=callerSliceReplaceNamedPayload field=CallerSliceReplaceNamedAlpha ok=true
+caller container slices insert helper: type=callerSliceInsertHelperPayload field=CallerSliceInsertHelperAlpha ok=true
 array value range literal: type=arrayRangeLiteralPayload field=ArrayRangeLiteralAlpha ok=true
 array value range variable: type=arrayRangeVariablePayload field=ArrayRangeVariableAlpha ok=true
 array value range named: type=arrayRangeNamedPayload field=ArrayRangeNamedAlpha ok=true
