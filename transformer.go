@@ -2231,10 +2231,15 @@ func (tf *transformer) useAllImports(file *ast.File) {
 
 		nameIdent := ast.NewIdent(nameObj.Name())
 		var nameExpr ast.Expr = nameIdent
-		// PkgNameOf already accounts for an explicit import name.
-		if pkgName.Name() != "." {
+		// PkgNameOf keeps the original package name, while literal obfuscation
+		// may have given a shadowing binding a fresh explicit alias.
+		localName := pkgName.Name()
+		if imp.Name != nil {
+			localName = imp.Name.Name
+		}
+		if localName != "." {
 			nameExpr = &ast.SelectorExpr{
-				X:   ast.NewIdent(pkgName.Name()),
+				X:   ast.NewIdent(localName),
 				Sel: nameIdent,
 			}
 		}
