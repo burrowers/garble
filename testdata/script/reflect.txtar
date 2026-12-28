@@ -3321,6 +3321,67 @@ func CopyOwn(dst []any) {
 // CopyArrayPtr copies the source slice into the caller's array.
 func CopyArrayPtr(a *[1]any, src []any) { copy(a[:], src) }
 
+// Values this package declares and boxes itself before storing them into a
+// container the caller supplied. No call-site argument names the type, so the
+// container-store summary carries the recorded name pairs instead.
+type OwnValSlice struct{ OwnValSliceAlpha string }
+
+func FillOwnSlice(s []any) { s[0] = OwnValSlice{OwnValSliceAlpha: "s"} }
+
+type OwnValMap struct{ OwnValMapAlpha string }
+
+func FillOwnMap(m map[string]any) { m["k"] = OwnValMap{OwnValMapAlpha: "m"} }
+
+type OwnValArrayPtr struct{ OwnValArrayPtrAlpha string }
+
+func FillOwnArrayPtr(a *[1]any) { a[0] = OwnValArrayPtr{OwnValArrayPtrAlpha: "a"} }
+
+type OwnValPtrAny struct{ OwnValPtrAnyAlpha string }
+
+func FillOwnPtrAny(p *any) { *p = OwnValPtrAny{OwnValPtrAnyAlpha: "p"} }
+
+type OwnValSyncMap struct{ OwnValSyncMapAlpha string }
+
+func FillOwnSyncMap(m *sync.Map) { m.Store("k", OwnValSyncMap{OwnValSyncMapAlpha: "y"}) }
+
+type OwnValAtomic struct{ OwnValAtomicAlpha string }
+
+func FillOwnAtomic(v *atomic.Value) { v.Store(OwnValAtomic{OwnValAtomicAlpha: "v"}) }
+
+type OwnValPool struct{ OwnValPoolAlpha string }
+
+func FillOwnPool(p *sync.Pool) { p.Put(OwnValPool{OwnValPoolAlpha: "o"}) }
+
+type OwnValHolder struct{ OwnValHolderAlpha string }
+
+type OwnHolder struct{ Val any }
+
+func (h *OwnHolder) SetOwn() { h.Val = OwnValHolder{OwnValHolderAlpha: "h"} }
+
+type OwnValNested struct{ OwnValNestedAlpha string }
+
+type OwnItems struct{ Items []any }
+
+func (h *OwnItems) SetOwn() { h.Items[0] = OwnValNested{OwnValNestedAlpha: "n"} }
+
+type OwnValWrap struct{ OwnValWrapAlpha string }
+
+func fillOwnWrap(s []any) { s[0] = OwnValWrap{OwnValWrapAlpha: "w"} }
+
+// FillOwnWrap forwards its container to a helper in this package.
+func FillOwnWrap(s []any) { fillOwnWrap(s) }
+
+type OwnValMixed struct {
+	OwnValMixedAlpha string
+	OwnValMixedValue any
+}
+
+// FillOwnMixed stores a value it constructs itself which also carries a
+// caller-supplied parameter.
+func FillOwnMixed(s []any, v any) {
+	s[0] = OwnValMixed{OwnValMixedAlpha: "x", OwnValMixedValue: v}
+}
+
 -- caller_container.go --
 package main
 
@@ -3437,6 +3498,51 @@ func checkCallerContainers() {
 	sameMap := map[string]any{}
 	storeCallerMapSame(sameMap, callerMapSamePayload{CallerMapSameAlpha: "k", CallerMapSameBeta: 11})
 	reportCallerContainer("map same", sameMap["k"], "CallerMapSameAlpha")
+
+	ownSlice := make([]any, 1)
+	foreignstore.FillOwnSlice(ownSlice)
+	reportCallerContainer("own slice", ownSlice[0], "OwnValSliceAlpha")
+
+	ownMap := map[string]any{}
+	foreignstore.FillOwnMap(ownMap)
+	reportCallerContainer("own map", ownMap["k"], "OwnValMapAlpha")
+
+	var ownArray [1]any
+	foreignstore.FillOwnArrayPtr(&ownArray)
+	reportCallerContainer("own array ptr", ownArray[0], "OwnValArrayPtrAlpha")
+
+	var ownPtr any
+	foreignstore.FillOwnPtrAny(&ownPtr)
+	reportCallerContainer("own ptr any", ownPtr, "OwnValPtrAnyAlpha")
+
+	var ownSync sync.Map
+	foreignstore.FillOwnSyncMap(&ownSync)
+	ownSyncValue, _ := ownSync.Load("k")
+	reportCallerContainer("own sync map", ownSyncValue, "OwnValSyncMapAlpha")
+
+	var ownAtomic atomic.Value
+	foreignstore.FillOwnAtomic(&ownAtomic)
+	reportCallerContainer("own atomic value", ownAtomic.Load(), "OwnValAtomicAlpha")
+
+	ownPool := &sync.Pool{}
+	foreignstore.FillOwnPool(ownPool)
+	reportCallerContainer("own pool", ownPool.Get(), "OwnValPoolAlpha")
+
+	ownHolder := &foreignstore.OwnHolder{}
+	ownHolder.SetOwn()
+	reportCallerContainer("own holder", ownHolder.Val, "OwnValHolderAlpha")
+
+	ownItems := &foreignstore.OwnItems{Items: make([]any, 1)}
+	ownItems.SetOwn()
+	reportCallerContainer("own items", ownItems.Items[0], "OwnValNestedAlpha")
+
+	ownWrap := make([]any, 1)
+	foreignstore.FillOwnWrap(ownWrap)
+	reportCallerContainer("own wrap", ownWrap[0], "OwnValWrapAlpha")
+
+	ownMixed := make([]any, 1)
+	foreignstore.FillOwnMixed(ownMixed, callerSlicePayload{CallerSliceAlpha: "m", CallerSliceBeta: 12})
+	reportCallerContainer("own mixed", ownMixed[0], "OwnValMixedAlpha")
 }
 
 -- array_value.go --
@@ -4465,6 +4571,17 @@ caller container wrap: type=callerWrapPayload field=CallerWrapAlpha ok=true
 caller container method: type=callerMethodPayload field=CallerMethodAlpha ok=true
 caller container slice same: type=callerSliceSamePayload field=CallerSliceSameAlpha ok=true
 caller container map same: type=callerMapSamePayload field=CallerMapSameAlpha ok=true
+caller container own slice: type=OwnValSlice field=OwnValSliceAlpha ok=true
+caller container own map: type=OwnValMap field=OwnValMapAlpha ok=true
+caller container own array ptr: type=OwnValArrayPtr field=OwnValArrayPtrAlpha ok=true
+caller container own ptr any: type=OwnValPtrAny field=OwnValPtrAnyAlpha ok=true
+caller container own sync map: type=OwnValSyncMap field=OwnValSyncMapAlpha ok=true
+caller container own atomic value: type=OwnValAtomic field=OwnValAtomicAlpha ok=true
+caller container own pool: type=OwnValPool field=OwnValPoolAlpha ok=true
+caller container own holder: type=OwnValHolder field=OwnValHolderAlpha ok=true
+caller container own items: type=OwnValNested field=OwnValNestedAlpha ok=true
+caller container own wrap: type=OwnValWrap field=OwnValWrapAlpha ok=true
+caller container own mixed: type=OwnValMixed field=OwnValMixedAlpha ok=true
 array value range literal: type=arrayRangeLiteralPayload field=ArrayRangeLiteralAlpha ok=true
 array value range variable: type=arrayRangeVariablePayload field=ArrayRangeVariableAlpha ok=true
 array value range named: type=arrayRangeNamedPayload field=ArrayRangeNamedAlpha ok=true
