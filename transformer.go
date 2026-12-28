@@ -91,40 +91,22 @@ func computeLinkerVariableStrings(pkg *types.Package, files []*ast.File, isMain 
 }
 
 // linknamedVariableTargets reports the target symbol of every two-argument
-// //go:linkname directive attached to a variable declaration, keyed by the
-// directive's local name. Variables without such a directive, or with the
-// one-argument form, keep their own symbol name.
+// //go:linkname directive in the package's files, keyed by the directive's
+// local name. cmd/compile collects these pragmas while scanning comments and
+// applies them by name to a declared function or variable, so a directive
+// separated from its declaration or placed between tokens still counts.
+// Variables without such a directive, or with the one-argument form, keep
+// their own symbol name.
 func linknamedVariableTargets(files []*ast.File) map[string]string {
 	targets := make(map[string]string)
-	record := func(docs []*ast.CommentGroup, names []*ast.Ident) {
-		for _, doc := range docs {
-			if doc == nil {
-				continue
-			}
-			for _, comment := range doc.List {
+	for _, file := range files {
+		for _, group := range file.Comments {
+			for _, comment := range group.List {
 				fields := ah.LinknameFields(comment.Text)
 				if len(fields) != 3 {
 					continue
 				}
-				for _, name := range names {
-					if name.Name == fields[1] {
-						targets[name.Name] = fields[2]
-					}
-				}
-			}
-		}
-	}
-	for _, file := range files {
-		for _, decl := range file.Decls {
-			genDecl, ok := decl.(*ast.GenDecl)
-			if !ok || genDecl.Tok != token.VAR {
-				continue
-			}
-			for _, spec := range genDecl.Specs {
-				valueSpec := spec.(*ast.ValueSpec)
-				// A directive directly above a single-spec declaration is
-				// attached to the GenDecl rather than the ValueSpec.
-				record([]*ast.CommentGroup{valueSpec.Doc, genDecl.Doc}, valueSpec.Names)
+				targets[fields[1]] = fields[2]
 			}
 		}
 	}
