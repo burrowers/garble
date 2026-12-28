@@ -66,6 +66,9 @@ func Obfuscate(rand *mathrand.Rand, file *ast.File, info *types.Info, linkString
 // staticInits holds variables whose initializer must stay a compile-time
 // constant, such as the compiler's read-only coverage metadata variable.
 func ObfuscateWithGlobalInits(rand *mathrand.Rand, file *ast.File, info *types.Info, linkStrings map[*types.Var]string, embeds map[ast.Expr]EmbeddedValue, staticInits map[*types.Var]bool, nameFunc NameProviderFunc, summaries ...map[string]bool) (*ast.File, []ast.Decl, []GlobalInit) {
+	// Generated decoders are appended to this file, where an import binding
+	// named like a predeclared identifier they reference would capture it.
+	renameShadowedImports(file, info, rand, nameFunc)
 	var constructors map[string]bool
 	if len(summaries) != 0 {
 		constructors = summaries[0]
