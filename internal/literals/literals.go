@@ -74,6 +74,7 @@ func ObfuscateWithGlobalInits(rand *mathrand.Rand, file *ast.File, info *types.I
 	}
 	or := newObfRand(rand, file, nameFunc)
 	or.typeParams = newTypeParamSpellings(file, info)
+	nosplitPositions := noSplitDirectivePositions(file)
 	var globalInits []GlobalInit
 	// Package initializers, including their function literals, keep a shared
 	// dispatcher. Each original function declaration gets a separate tree so
@@ -86,13 +87,8 @@ func ObfuscateWithGlobalInits(rand *mathrand.Rand, file *ast.File, info *types.I
 			// Obfuscating literals can push the stack frame over the //go:nosplit limit,
 			// which is just 800 bytes. These funcs are mostly in the runtime,
 			// so obfuscating strings in these is less important in any case.
-			if node.Doc != nil {
-				for _, comment := range node.Doc.List {
-					dir, ok := ast.ParseDirective(token.NoPos, comment.Text)
-					if ok && dir.Tool == "go" && dir.Name == "nosplit" {
-						return false
-					}
-				}
+			if hasNoSplitDirective(node, nosplitPositions) {
+				return false
 			}
 			// Cache decoder recipes only within an original function, including
 			// its nested closures, never across package initializer scopes.
@@ -416,6 +412,47 @@ func skipLiteralInit(spec *ast.ValueSpec, info *types.Info, staticInits map[*typ
 func isPlainString(t types.Type) bool {
 	t = types.Unalias(t)
 	return t == types.Typ[types.String] || t == types.Typ[types.UntypedString]
+}
+
+// noSplitDirectivePositions returns the positions of every //go:nosplit
+// directive in file. go/ast leaves a pragma written between the func keyword
+// and the declared name or receiver out of FuncDecl.Doc, while cmd/compile
+// still attaches and honors it.
+func noSplitDirectivePositions(file *ast.File) []token.Pos {
+	var positions []token.Pos
+	for _, group := range file.Comments {
+		for _, comment := range group.List {
+			dir, ok := ast.ParseDirective(token.NoPos, comment.Text)
+			if ok && dir.Tool == "go" && dir.Name == "nosplit" {
+				positions = append(positions, comment.Pos())
+			}
+		}
+	}
+	return positions
+}
+
+func hasNoSplitDirective(fn *ast.FuncDecl, positions []token.Pos) bool {
+	if fn.Doc != nil {
+		for _, comment := range fn.Doc.List {
+			dir, ok := ast.ParseDirective(token.NoPos, comment.Text)
+			if ok && dir.Tool == "go" && dir.Name == "nosplit" {
+				return true
+			}
+		}
+	}
+	if fn.Name == nil {
+		return false
+	}
+	end := fn.Name.Pos()
+	if fn.Recv != nil && fn.Recv.Opening.IsValid() {
+		end = fn.Recv.Opening
+	}
+	for _, pos := range positions {
+		if pos > fn.Pos() && pos < end {
+			return true
+		}
+	}
+	return false
 }
 
 // typeParamSpellings maps a type parameter to the spelling its declaration has
