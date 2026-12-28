@@ -764,6 +764,8 @@ func containerParamSource(fun *ssa.Function, container ssa.Value) (param int, re
 			return trace(v.X)
 		case *ssa.ChangeInterface:
 			return trace(v.X)
+		case *ssa.Convert:
+			return trace(v.X)
 		case *ssa.Alloc:
 			// A value receiver is copied into a local allocation before its
 			// field is addressed.
@@ -823,6 +825,8 @@ func (ri *reflectInspector) paramSources(fun *ssa.Function, value ssa.Value) []i
 		case *ssa.ChangeInterface:
 			walk(value.X)
 		case *ssa.ChangeType:
+			walk(value.X)
+		case *ssa.Convert:
 			walk(value.X)
 		case *ssa.Slice:
 			walk(value.X)
@@ -1040,6 +1044,8 @@ func globalOfAddr(addr ssa.Value) *ssa.Global {
 	case *ssa.IndexAddr:
 		return globalOfAddr(addr.X)
 	case *ssa.ChangeType:
+		return globalOfAddr(addr.X)
+	case *ssa.Convert:
 		return globalOfAddr(addr.X)
 	case *ssa.Slice:
 		return globalOfAddr(addr.X)
@@ -1759,8 +1765,13 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 		return ri.recordArgReflected(fun, val.X, visited)
 	case *ssa.IndexAddr:
 		for _, ref := range *val.Referrers() {
-			if store, ok := ref.(*ssa.Store); ok {
-				ri.recordArgReflected(fun, store.Val, visited)
+			switch ref := ref.(type) {
+			case *ssa.Store:
+				ri.recordArgReflected(fun, ref.Val, visited)
+			case *ssa.Convert:
+				// An address converted through unsafe.Pointer still points
+				// at the same element, so follow stores through the result.
+				ri.recordArgReflected(fun, ref, visited)
 			}
 		}
 		return ri.recordArgReflected(fun, val.X, visited)
@@ -1858,6 +1869,12 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 		// Converting a value to a wider interface keeps the same concrete
 		// value, so a caller which marks this parameter reflected reaches it.
 		ri.recursivelyRecordUsedForReflect(val.X.Type())
+		return ri.recordArgReflected(fun, val.X, visited)
+	case *ssa.Convert:
+		// Pointer conversions through unsafe.Pointer, and other conversions,
+		// keep the storage or value the converted operand refers to, so a
+		// store reached from the result is part of what reflection sees.
+		ri.recordReferrersReflected(fun, val, visited)
 		return ri.recordArgReflected(fun, val.X, visited)
 	case *ssa.Lookup:
 		// A map lookup returns the map's element type, so the concrete value
@@ -2285,7 +2302,8 @@ func (ri *reflectInspector) recordReferrersReflected(fun *ssa.Function, val ssa.
 	for _, ref := range *refs {
 		switch ref := ref.(type) {
 		case *ssa.FieldAddr, *ssa.IndexAddr, *ssa.Slice, *ssa.SliceToArrayPointer,
-			*ssa.UnOp, *ssa.Phi, *ssa.ChangeType, *ssa.ChangeInterface, *ssa.MakeInterface:
+			*ssa.UnOp, *ssa.Phi, *ssa.ChangeType, *ssa.ChangeInterface,
+			*ssa.MakeInterface, *ssa.Convert:
 			ri.recordArgReflected(fun, ref.(ssa.Value), visited)
 		case *ssa.MakeClosure:
 			// A closure captures a cell as a FreeVar, so the stores and loads
