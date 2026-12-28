@@ -865,6 +865,7 @@ func main() {
 	checkForeignStores()
 	checkClosureCaptureAny()
 	checkClosureLocalAssign()
+	checkClosureParamStores()
 	checkForeignChan()
 	checkLocalReturn()
 	checkCallerContainers()
@@ -2030,6 +2031,69 @@ func closureLocalVariadic() {
 	var args []any
 	func() { args = append(args, closureLocal17{ClosureLocal17Field: "n"}) }()
 	closureLocalSink(args...)
+}
+
+// A concrete value passed through a function literal or callback parameter and
+// stored into a container the caller reflects on later is not stored by the
+// literal itself, so the parameter's call site must be recorded rather than a
+// concrete value in the closure body.
+type closureParamSliceRow struct {
+	ClosureParamSliceAlpha string
+}
+
+type closureParamIndexRow struct {
+	ClosureParamIndexAlpha string
+}
+
+type closureParamMapRow struct {
+	ClosureParamMapAlpha string
+}
+
+type closureParamAnyRow struct {
+	ClosureParamAnyAlpha string
+}
+
+type closureParamArrayRow struct {
+	ClosureParamArrayAlpha string
+}
+
+type closureParamCallbackRow struct {
+	ClosureParamCallbackAlpha string
+}
+
+func invokeClosureParamCallback(fn func(any, int)) {
+	fn(closureParamCallbackRow{ClosureParamCallbackAlpha: "f"}, 1)
+}
+
+func checkClosureParamStores() {
+	var xs []any
+	storeSlice := func(v any) { xs = append(xs, v) }
+	storeSlice(closureParamSliceRow{ClosureParamSliceAlpha: "a"})
+	closureLocalReport("param slice", xs[0], "ClosureParamSliceAlpha")
+
+	index := make([]any, 1)
+	storeIndex := func(v any) { index[0] = v }
+	storeIndex(closureParamIndexRow{ClosureParamIndexAlpha: "b"})
+	closureLocalReport("param index", index[0], "ClosureParamIndexAlpha")
+
+	m := map[string]any{}
+	storeMap := func(v any) { m["k"] = v }
+	storeMap(closureParamMapRow{ClosureParamMapAlpha: "c"})
+	closureLocalReport("param map", m["k"], "ClosureParamMapAlpha")
+
+	var local any
+	storeAny := func(v any) { local = v }
+	storeAny(closureParamAnyRow{ClosureParamAnyAlpha: "d"})
+	closureLocalReport("param any", local, "ClosureParamAnyAlpha")
+
+	var arr [1]any
+	storeArray := func(v any) { arr[0] = v }
+	storeArray(closureParamArrayRow{ClosureParamArrayAlpha: "e"})
+	closureLocalReport("param array", arr[0], "ClosureParamArrayAlpha")
+
+	var callback []any
+	invokeClosureParamCallback(func(v any, _ int) { callback = append(callback, v) })
+	closureLocalReport("param callback", callback[0], "ClosureParamCallbackAlpha")
 }
 
 func checkClosureLocalAssign() {
@@ -4408,6 +4472,12 @@ closure local pointer: {"ClosureLocal12Field":"k"} <nil> true
 closure local returned: {"ClosureLocal13Field":"l"} <nil> true
 closure local goroutine: {"ClosureLocal14Field":"m"} <nil> true
 closure local variadic: {"ClosureLocal17Field":"n"} <nil> true
+closure local param slice: {"ClosureParamSliceAlpha":"a"} <nil> true
+closure local param index: {"ClosureParamIndexAlpha":"b"} <nil> true
+closure local param map: {"ClosureParamMapAlpha":"c"} <nil> true
+closure local param any: {"ClosureParamAnyAlpha":"d"} <nil> true
+closure local param array: {"ClosureParamArrayAlpha":"e"} <nil> true
+closure local param callback: {"ClosureParamCallbackAlpha":"f"} <nil> true
 foreign store chan send: type=foreignSendPayload field=ForeignSendAlpha ok=true
 foreign store chan send-only: type=foreignSendOnlyPayload field=ForeignSendOnlyAlpha ok=true
 foreign store chan ptr: type=foreignSendPtrPayload field=ForeignSendPtrAlpha ok=true
