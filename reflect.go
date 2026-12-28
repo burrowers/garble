@@ -400,14 +400,17 @@ func (ri *reflectInspector) indexParamSummaries() {
 	// path as for ordinary Go containers. Lookup and comparison arguments
 	// never become part of the stored value.
 	ri.containerStores = map[string][]reflectContainerStore{
-		"(*sync.Map).Store":                   {{Recv: true, Param: 0}, {Recv: true, Param: 1}},
-		"(*sync.Map).LoadOrStore":             {{Recv: true, Param: 0}, {Recv: true, Param: 1}},
-		"(*sync.Map).Swap":                    {{Recv: true, Param: 0}, {Recv: true, Param: 1}},
-		"(*sync.Map).CompareAndSwap":          {{Recv: true, Param: 2}},
-		"(*sync.Pool).Put":                    {{Recv: true, Param: 0}},
-		"(*sync/atomic.Value).Store":          {{Recv: true, Param: 0}},
-		"(*sync/atomic.Value).Swap":           {{Recv: true, Param: 0}},
-		"(*sync/atomic.Value).CompareAndSwap": {{Recv: true, Param: 1}},
+		"(*sync.Map).Store":                     {{Recv: true, Param: 0}, {Recv: true, Param: 1}},
+		"(*sync.Map).LoadOrStore":               {{Recv: true, Param: 0}, {Recv: true, Param: 1}},
+		"(*sync.Map).Swap":                      {{Recv: true, Param: 0}, {Recv: true, Param: 1}},
+		"(*sync.Map).CompareAndSwap":            {{Recv: true, Param: 2}},
+		"(*sync.Pool).Put":                      {{Recv: true, Param: 0}},
+		"(*sync/atomic.Value).Store":            {{Recv: true, Param: 0}},
+		"(*sync/atomic.Value).Swap":             {{Recv: true, Param: 0}},
+		"(*sync/atomic.Value).CompareAndSwap":   {{Recv: true, Param: 1}},
+		"(*sync/atomic.Pointer).Store":          {{Recv: true, Param: 0}},
+		"(*sync/atomic.Pointer).Swap":           {{Recv: true, Param: 0}},
+		"(*sync/atomic.Pointer).CompareAndSwap": {{Recv: true, Param: 1}},
 	}
 	for _, store := range ri.result.ReflectParamStores {
 		if store.Global != "" {
