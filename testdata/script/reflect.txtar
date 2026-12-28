@@ -3395,6 +3395,26 @@ type callerMapSamePayload struct {
 	CallerMapSameBeta  int
 }
 
+type callerCloneMapPayload struct {
+	CallerCloneMapAlpha string
+	CallerCloneMapBeta  int
+}
+
+type callerCloneNamedPayload struct {
+	CallerCloneNamedAlpha string
+	CallerCloneNamedBeta  int
+}
+
+type callerConcatPayload struct {
+	CallerConcatAlpha string
+	CallerConcatBeta  int
+}
+
+type callerConcatNamedPayload struct {
+	CallerConcatNamedAlpha string
+	CallerConcatNamedBeta  int
+}
+
 type callerMapsCopyPayload struct {
 	CallerMapsCopyAlpha string
 	CallerMapsCopyBeta  int
@@ -3587,6 +3607,21 @@ func checkCallerContainers() {
 	insertDiscarded := make([]any, 0, 2)
 	insertCallerDiscard(insertDiscarded, callerSliceInsertHelperPayload{CallerSliceInsertHelperAlpha: "v", CallerSliceInsertHelperBeta: 22})
 	reportCallerContainer("slices insert helper", insertDiscarded[:1][0], "CallerSliceInsertHelperAlpha")
+
+	clonedMap := maps.Clone(map[string]any{"k": callerCloneMapPayload{CallerCloneMapAlpha: "y", CallerCloneMapBeta: 24}})
+	reportCallerContainer("maps clone", clonedMap["k"], "CallerCloneMapAlpha")
+
+	type callerNamedMapClone map[string]any
+	namedMapSource := callerNamedMapClone{"k": callerCloneNamedPayload{CallerCloneNamedAlpha: "z", CallerCloneNamedBeta: 25}}
+	namedMapClone := maps.Clone(namedMapSource)
+	reportCallerContainer("maps clone named", namedMapClone["k"], "CallerCloneNamedAlpha")
+
+	concat := slices.Concat([]any{callerConcatPayload{CallerConcatAlpha: "aa", CallerConcatBeta: 26}}, []any{"x"})
+	reportCallerContainer("slices concat", concat[0], "CallerConcatAlpha")
+
+	type callerConcatSlice []any
+	namedConcat := slices.Concat(callerConcatSlice{callerConcatNamedPayload{CallerConcatNamedAlpha: "bb", CallerConcatNamedBeta: 27}}, callerConcatSlice{nil})
+	reportCallerContainer("slices concat named", namedConcat[0], "CallerConcatNamedAlpha")
 }
 
 -- array_value.go --
@@ -4627,6 +4662,10 @@ caller container foreign ranged map: type=callerForeignRangePayload field=Caller
 caller container slices insert named: type=callerSliceInsertNamedPayload field=CallerSliceInsertNamedAlpha ok=true
 caller container slices replace named: type=callerSliceReplaceNamedPayload field=CallerSliceReplaceNamedAlpha ok=true
 caller container slices insert helper: type=callerSliceInsertHelperPayload field=CallerSliceInsertHelperAlpha ok=true
+caller container maps clone: type=callerCloneMapPayload field=CallerCloneMapAlpha ok=true
+caller container maps clone named: type=callerCloneNamedPayload field=CallerCloneNamedAlpha ok=true
+caller container slices concat: type=callerConcatPayload field=CallerConcatAlpha ok=true
+caller container slices concat named: type=callerConcatNamedPayload field=CallerConcatNamedAlpha ok=true
 array value range literal: type=arrayRangeLiteralPayload field=ArrayRangeLiteralAlpha ok=true
 array value range variable: type=arrayRangeVariablePayload field=ArrayRangeVariableAlpha ok=true
 array value range named: type=arrayRangeNamedPayload field=ArrayRangeNamedAlpha ok=true
