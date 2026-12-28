@@ -30,8 +30,12 @@ grep '\_\(\)' $WORK/debug/garbled/test/main/garble_main.go
 # describe. The blanked stub must not keep them.
 grep '^//go:noinline$' $WORK/debug/garbled/test/main/GARBLE_controlflow.go
 grep '^//go:uintptrescapes$' $WORK/debug/garbled/test/main/GARBLE_controlflow.go
+grep '^//go:nosplit$' $WORK/debug/garbled/test/main/GARBLE_controlflow.go
+grep '^//go:nocheckptr$' $WORK/debug/garbled/test/main/GARBLE_controlflow.go
 ! grep '//go:noinline' $WORK/debug/garbled/test/main/garble_main.go
 ! grep '//go:uintptrescapes' $WORK/debug/garbled/test/main/garble_main.go
+! grep '//go:nosplit' $WORK/debug/garbled/test/main/garble_main.go
+! grep '//go:nocheckptr' $WORK/debug/garbled/test/main/garble_main.go
 
 # The generated interface for binary.LittleEndian must use obfuscated method names.
 # Both methods use global method hashes for this fixture's fixed seed.
@@ -274,6 +278,32 @@ func ModifyValue() {
 //garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0
 func keepUintptr(p uintptr) {
 	runtime.KeepAlive(p)
+}
+
+// cmd/compile attaches a pragma written between the func keyword and the name
+// or receiver opening parenthesis to the declaration, though go/ast leaves it
+// outside FuncDecl.Doc. The converted declaration must keep the directive.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0
+func
+//go:nosplit
+betweenDirectives(x int) int {
+	if x > 0 {
+		return x + 1
+	}
+	return x - 1
+}
+
+type betweenDirectivesMethod struct{}
+
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0
+func
+//go:nocheckptr
+(*betweenDirectivesMethod) between(x int) int {
+	if x > 0 {
+		return x + 2
+	}
+	return x - 2
 }
 
 //garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
@@ -1069,6 +1099,12 @@ func main() {
 	println(delegateHardeningTest(0))
 	println(multiHardeningTest(0))
 	ModifyValue()
+	if got := betweenDirectives(3); got != 4 {
+		panic("between-directive function changed")
+	}
+	if got := (&betweenDirectivesMethod{}).between(3); got != 5 {
+		panic("between-directive method changed")
+	}
 	rangeFunction()
 	if early, all := rangeReturnFunction(true), rangeReturnFunction(false); early != 3 || all != 21 {
 		panic("range-over-func explicit return changed")
