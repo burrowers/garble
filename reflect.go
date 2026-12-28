@@ -434,11 +434,13 @@ func (ri *reflectInspector) indexParamSummaries() {
 		ri.containerStores[store.Func] = append(ri.containerStores[store.Func], store)
 	}
 	// maps.Copy writes the source entries through a range over the source
-	// map, and slices.Insert and slices.Replace write the inserted values
-	// through builtin copy and append. The standard library packages which
-	// declare them do not depend on reflect, so their records are not
-	// computed and the transfers are seeded here. A recorded entry for the
-	// same function, from a build which did analyze them, is kept alongside.
+	// map, slices.Insert and slices.Replace write the inserted values through
+	// builtin copy and append, maps.Clone copies the map through a runtime
+	// call, and slices.Concat builds a new slice from the elements of each
+	// input slice. The standard library packages which declare them do not
+	// depend on reflect, so their records are not computed and the transfers
+	// are seeded here. A recorded entry for the same function, from a build
+	// which did analyze them, is kept alongside.
 	for _, store := range []reflectContainerStore{
 		{Func: "maps.Copy", Param: 1, Container: 0},
 		{Func: "slices.Insert", Param: 2, Container: 0},
@@ -449,6 +451,8 @@ func (ri *reflectInspector) indexParamSummaries() {
 		}
 	}
 	for _, result := range []reflectResultParam{
+		{Func: "maps.Clone", Param: 0, Result: 0},
+		{Func: "slices.Concat", Param: 0, Result: 0},
 		{Func: "slices.Insert", Param: 0, Result: 0},
 		{Func: "slices.Insert", Param: 2, Result: 0},
 		{Func: "slices.Replace", Param: 0, Result: 0},
