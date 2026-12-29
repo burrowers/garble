@@ -797,20 +797,17 @@ This command wraps "go %s". Below is its help:
 	//
 	//	-toolexec='/binary dir/garble' -tiny toolexec
 	//
-	// We quote the absolute path to garble if it contains spaces.
-	// We can add extra flags to the end of the same -toolexec argument.
-	var toolexecFlag strings.Builder
-	toolexecFlag.WriteString("-toolexec=")
-	quotedExecPath, err := cmdgoQuotedJoin([]string{execPath})
+	// We quote every argument, including the absolute path to garble and the
+	// values of forwarded flags, if it contains spaces or quotes.
+	toolexecArgs := append([]string{execPath}, garbleFlagArgs(false)...)
+	quotedToolexec, err := cmdgoQuotedJoin(toolexecArgs)
 	if err != nil {
-		// Can only happen if the absolute path to the garble binary contains
-		// both single and double quotes. Seems extremely unlikely.
+		// Can only happen if a forwarded path contains both single and double
+		// quotes. Seems extremely unlikely, except for -debugdir.
 		return nil, err
 	}
-	toolexecFlag.WriteString(quotedExecPath)
-	appendFlags(&toolexecFlag, false)
-	toolexecFlag.WriteString(" toolexec")
-	goArgs = append(goArgs, toolexecFlag.String())
+	toolexecFlag := "-toolexec=" + quotedToolexec + " toolexec"
+	goArgs = append(goArgs, toolexecFlag)
 
 	if flagControlFlow {
 		goArgs = append(goArgs, "-debug-actiongraph", filepath.Join(sharedTempDir, actionGraphFileName))
