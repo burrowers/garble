@@ -499,7 +499,9 @@ func exportLicenses(from, to string) error {
 	for _, entry := range entries {
 		name := strings.ToUpper(entry.Name())
 		ext := filepath.Ext(name)
-		if entry.IsDir() || (ext != "" && ext != ".TXT" && ext != ".MD" && ext != ".RST") {
+		// Legal notices may carry any extension, such as COPYING.LESSER.
+		// Go sources can share a legal basename and are rewritten by export.
+		if entry.IsDir() || ext == ".GO" {
 			continue
 		}
 		base := strings.TrimSuffix(name, ext)
