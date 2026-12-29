@@ -34,7 +34,10 @@ stderr 'build tag "cgo" is not supported'
 ! exec garble export $WORK/rejected ./badmode
 stderr 'not supported'
 ! exists $WORK/rejected
-rm broken badlink badstd badcgo badcgotag badmode
+! exec garble export $WORK/rejected ./badfeature
+stderr 'build tag "amd64.v3" is not supported'
+! exists $WORK/rejected
+rm broken badlink badstd badcgo badcgotag badmode badfeature
 cp LICENSE internal/a/LICENSE
 exec garble -seed=AAAAAAAAAAA export $WORK/out ./...
 
@@ -453,6 +456,14 @@ package badmode
 //go:build boringcrypto
 
 package badmode
+
+-- source/badfeature/base.go --
+package badfeature
+
+-- source/badfeature/advanced.go --
+//go:build amd64.v3
+
+package badfeature
 
 -- source/notag.go --
 // +build !exporttag
