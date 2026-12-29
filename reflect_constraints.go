@@ -10,7 +10,7 @@ type reflectParam struct {
 // solveReflectCallEdges computes the least fixed point of the cached forwarding
 // constraints: if the callee parameter requires reflection, so does the caller
 // parameter forwarded to it. Both positions exclude the receiver.
-func solveReflectCallEdges(apis map[string]map[int]bool, edges []reflectCallEdge) {
+func solveReflectCallEdges(apis map[string]map[int]bool, edges []reflectCallEdge) bool {
 	require := func(param reflectParam) bool {
 		positions := apis[param.funcName]
 		if positions[param.pos] {
@@ -35,7 +35,7 @@ func solveReflectCallEdges(apis map[string]map[int]bool, edges []reflectCallEdge
 	if !changed || !slices.ContainsFunc(edges, func(edge reflectCallEdge) bool {
 		return apis[edge.Callee][edge.CalleeParam] && !apis[edge.Caller][edge.CallerParam]
 	}) {
-		return
+		return changed
 	}
 
 	dependents := make(map[reflectParam][]reflectParam)
@@ -58,4 +58,5 @@ func solveReflectCallEdges(apis map[string]map[int]bool, edges []reflectCallEdge
 			}
 		}
 	}
+	return changed
 }
