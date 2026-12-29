@@ -264,7 +264,8 @@ func TestExportTags(t *testing.T) {
 	root := &packages.Package{Module: module, IgnoredFiles: []string{
 		writeTestFileIn(t, dir, "root.go", "//go:build alpha && go1.27 && !gccgo && (linux || unix) && gc\n\npackage p\n"),
 		writeTestFileIn(t, dir, "ignored_test.go", "//go:build testonly\n\npackage p\n"),
-		writeTestFileIn(t, dir, "tool.go", "//go:build ignore || amd64.v3 || gccgo\n\npackage p\n"),
+		writeTestFileIn(t, dir, "tool.go", "//go:build ignore || amd64.v1 || gccgo\n\npackage p\n"),
+		writeTestFileIn(t, dir, "baseline.go", "//go:build amd64.v1\n\npackage p\n"),
 	}}
 	dep := &packages.Package{Module: module, GoFiles: []string{writeTestFileIn(t, dir, "dep.go", "//go:build !beta\n\npackage p\n")}}
 	tags, err := newExportTags([]string{"linux/amd64"})
@@ -302,6 +303,14 @@ func TestExportRejectsUnsupportedBuildMode(t *testing.T) {
 		{"cgo after platform", "cgo.go", "//go:build linux && cgo\n\npackage p\n", `build tag "cgo" is not supported`},
 		{"cgo in alternative", "cgo.go", "//go:build custom || !cgo\n\npackage p\n", `build tag "cgo" is not supported`},
 		{"experiment", "experiment.go", "//go:build goexperiment.foo\n\npackage p\n", `build tag "goexperiment.foo" is not supported`},
+		{"amd64 feature", "feature.go", "//go:build amd64.v3\n\npackage p\n", `build tag "amd64.v3" is not supported`},
+		{"negated amd64 feature", "feature.go", "//go:build !amd64.v3\n\npackage p\n", `build tag "amd64.v3" is not supported`},
+		{"arm64 feature", "feature.go", "//go:build arm64.v9.0\n\npackage p\n", `build tag "arm64.v9.0" is not supported`},
+		{"arm feature", "feature.go", "//go:build arm.6\n\npackage p\n", `build tag "arm.6" is not supported`},
+		{"ppc64 feature", "feature.go", "//go:build ppc64le.power9\n\npackage p\n", `build tag "ppc64le.power9" is not supported`},
+		{"riscv64 feature", "feature.go", "//go:build riscv64.rva22u64\n\npackage p\n", `build tag "riscv64.rva22u64" is not supported`},
+		{"mips feature", "feature.go", "//go:build mips.hardfloat\n\npackage p\n", `build tag "mips.hardfloat" is not supported`},
+		{"386 feature", "feature.go", "//go:build 386.sse2\n\npackage p\n", `build tag "386.sse2" is not supported`},
 		{"boringcrypto", "boring.go", "//go:build boringcrypto\n\npackage p\n", `build tag "boringcrypto" is not supported`},
 		{"cgo import", "cgo.go", "package p\n\nimport \"C\"\n", `imports "C"`},
 		{"raw cgo import", "cgo.go", "package p\n\nimport `C`\n", `imports "C"`},
@@ -356,5 +365,38 @@ func TestExportTagGroups(t *testing.T) {
 	}
 	if got := slices.Collect(tags.targets); len(got) != 3 {
 		t.Fatalf("expected three selections, got %v", got)
+	}
+}
+
+func TestExportBaselineFeatureTags(t *testing.T) {
+	dir := t.TempDir()
+	module := &packages.Module{Dir: dir, Path: "example.com/m"}
+	var files []string
+	for name, body := range map[string]string{
+		"amd64.go": "//go:build amd64.v1\n\npackage p\n",
+		"arm.go":   "//go:build arm.5\n\npackage p\n",
+		"arm64.go": "//go:build arm64.v8.0\n\npackage p\n",
+		"ppc64.go": "//go:build ppc64.power8\n\npackage p\n",
+		"riscv.go": "//go:build riscv64.rva20u64\n\npackage p\n",
+		"wasm.go":  "//go:build wasm.satconv && wasm.signext\n\npackage p\n",
+	} {
+		files = append(files, writeTestFileIn(t, dir, name, body))
+	}
+	slices.Sort(files)
+	root := &packages.Package{Module: module, IgnoredFiles: files}
+	tags, err := newExportTags([]string{
+		"linux/amd64", "linux/arm", "linux/arm64", "linux/ppc64",
+		"linux/riscv64", "linux/wasm",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tags.discover([]*packages.Package{root}); err != nil {
+		t.Fatal(err)
+	}
+	for target := range tags.targets {
+		if target.Tags != "" {
+			t.Fatalf("baseline feature tags were treated as custom: %q", target.Tags)
+		}
 	}
 }
