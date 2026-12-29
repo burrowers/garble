@@ -5,6 +5,10 @@ cd source
 exec go mod download example.com/exporttagdep
 cp LICENSE LICENSE-MIT.md
 cp LICENSE NOTICE.txt
+cp LICENSE COPYING.LESSER
+cp LICENSE COPYING.LIB
+cp LICENSE LICENSE.APACHE
+cp LICENSE support/COPYING.LESSER
 ! exec garble -tiny export $WORK/rejected ./...
 stderr 'export does not support'
 ! exists $WORK/rejected
@@ -45,6 +49,10 @@ cmp go.sum $WORK/out/example.com/exported/go.sum
 cmp LICENSE $WORK/out/example.com/exported/LICENSE
 cmp LICENSE-MIT.md $WORK/out/example.com/exported/LICENSE-MIT.md
 cmp NOTICE.txt $WORK/out/example.com/exported/NOTICE.txt
+cmp COPYING.LESSER $WORK/out/example.com/exported/COPYING.LESSER
+cmp COPYING.LIB $WORK/out/example.com/exported/COPYING.LIB
+cmp LICENSE.APACHE $WORK/out/example.com/exported/LICENSE.APACHE
+cmp support/COPYING.LESSER $WORK/out/example.com/exported/support/COPYING.LESSER
 cmp data/message.txt $WORK/out/example.com/exported/data/message.txt
 exists $WORK/out/example.com/exported/api.go
 exists $WORK/out/example.com/exported/a_init.go

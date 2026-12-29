@@ -74,6 +74,47 @@ func TestExportLicenseCollision(t *testing.T) {
 	}
 }
 
+func TestExportLicenseExtensions(t *testing.T) {
+	t.Parallel()
+	from, to := t.TempDir(), t.TempDir()
+	files := map[string]string{
+		"LICENSE":            "license document",
+		"COPYING.LESSER":     "lesser license",
+		"COPYING.LIB":        "library license",
+		"LICENSE.APACHE":     "apache license",
+		"Copying.MIT":        "case preserved",
+		"NOTICE.GO":          "package library",
+		"license.go":         "package library",
+		"COPYING.go":         "package library",
+		"README.md":          "readme",
+		"COPYING-LESSER.TXT": "hyphenated text",
+		"LICENSE-MIT.md":     "mit license",
+	}
+	for name, content := range files {
+		writeTestFile(t, filepath.Join(from, name), []byte(content), 0o666)
+	}
+	if err := os.Mkdir(filepath.Join(from, "LICENSE.d"), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := exportLicenses(from, to); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{
+		"LICENSE", "COPYING.LESSER", "COPYING.LIB", "LICENSE.APACHE",
+		"Copying.MIT", "COPYING-LESSER.TXT", "LICENSE-MIT.md",
+	} {
+		data, err := os.ReadFile(filepath.Join(to, name))
+		if err != nil || string(data) != files[name] {
+			t.Fatalf("%s: got %q, %v; want %q", name, data, err, files[name])
+		}
+	}
+	for _, name := range []string{"NOTICE.GO", "license.go", "COPYING.go", "README.md", "LICENSE.d"} {
+		if _, err := os.Lstat(filepath.Join(to, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s should not be copied, got %v", name, err)
+		}
+	}
+}
+
 func TestExportReproducible(t *testing.T) {
 	t.Parallel()
 	exe, err := os.Executable()
