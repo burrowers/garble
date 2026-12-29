@@ -134,22 +134,22 @@ func addGarbleToHash(inputHash []byte) [sha256.Size]byte {
 	return sumBuffer
 }
 
-// appendFlags writes garble's own flags to w in string form.
-// Errors are ignored, as w is always a buffer or hasher.
-// If forBuildHash is set, only the flags affecting a build are written.
-func appendFlags(w io.Writer, forBuildHash bool) {
+// garbleFlagArgs returns the garble flags in the form forwarded to tool
+// processes in both the build hash and the -toolexec command line.
+func garbleFlagArgs(forBuildHash bool) []string {
+	var args []string
 	if flagLiterals {
-		io.WriteString(w, " -literals")
+		args = append(args, "-literals")
 	}
 	if flagTiny {
-		io.WriteString(w, " -tiny")
+		args = append(args, "-tiny")
 	}
 	if flagDebug && !forBuildHash {
 		// -debug doesn't affect the build result at all,
 		// so don't give it separate entries in the build cache.
 		// If the user really wants to see debug info for already built deps,
 		// they can use "go clean cache" or the "-a" build flag to rebuild.
-		io.WriteString(w, " -debug")
+		args = append(args, "-debug")
 	}
 	if flagDebugDir != "" && !forBuildHash {
 		// -debugdir is a bit special.
@@ -158,15 +158,24 @@ func appendFlags(w io.Writer, forBuildHash bool) {
 		//
 		// For build hashes, skip the flag entirely, as it doesn't affect
 		// obfuscation output.
-		io.WriteString(w, " -debugdir=")
-		io.WriteString(w, flagDebugDir)
+		args = append(args, "-debugdir="+flagDebugDir)
 	}
 	if flagSeed.present() {
-		io.WriteString(w, " -seed=")
-		io.WriteString(w, flagSeed.String())
+		args = append(args, "-seed="+flagSeed.String())
 	}
 	if flagControlFlow && forBuildHash {
-		io.WriteString(w, " -ctrlflow")
+		args = append(args, "-ctrlflow")
+	}
+	return args
+}
+
+// appendFlags writes garble's own flags to w in string form.
+// Errors are ignored, as w is always a buffer or hasher.
+// If forBuildHash is set, only the flags affecting a build are written.
+func appendFlags(w io.Writer, forBuildHash bool) {
+	for _, arg := range garbleFlagArgs(forBuildHash) {
+		io.WriteString(w, " ")
+		io.WriteString(w, arg)
 	}
 	if literals.TestObfuscator != "" && forBuildHash {
 		io.WriteString(w, literals.TestObfuscator)
