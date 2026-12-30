@@ -60,27 +60,32 @@ func computeLinkerVariableStrings(pkg *types.Package, files []*ast.File, isMain 
 		symPath = "main"
 	}
 	linknamed := linknamedVariableTargets(files)
+	// Match -X against the symbol each package-level variable emits. A
+	// two-argument //go:linkname directive replaces the declaration's symbol
+	// with its target, even when no package declares a variable under that
+	// target name, so an assignment naming the target still applies. Local
+	// names of linknamed declarations no longer name a symbol and stay
+	// ignored, as in plain Go.
+	bySymbol := make(map[string]*types.Var)
+	for _, name := range pkg.Scope().Names() {
+		obj, ok := pkg.Scope().Lookup(name).(*types.Var)
+		if !ok {
+			continue
+		}
+		symbol := symPath + "." + name
+		if target, ok := linknamed[name]; ok {
+			symbol = target
+		}
+		bySymbol[symbol] = obj
+	}
 	for _, val := range xflags {
 		fullName, value, found := strings.Cut(val, "=")
-		i := strings.LastIndexByte(fullName, '.')
-		if !found || i < 0 {
+		if !found {
 			continue // let cmd/link report malformed flags
 		}
-		path, name := fullName[:i], fullName[i+1:]
-		// -X main targets the executable, including generated test mains.
-		if (path == "main" && !isMain) || (path != "main" && path != pkgPath) {
-			continue // not the current package
-		}
-		obj, _ := pkg.Scope().Lookup(name).(*types.Var)
+		obj := bySymbol[fullName]
 		if obj == nil {
-			continue // no such variable; skip
-		}
-		// A //go:linkname directive which points the declaration at another
-		// symbol makes -X on the local name a no-op in plain Go, as the local
-		// name is no longer a symbol. Injecting the value would change the
-		// program's behavior instead.
-		if target, ok := linknamed[name]; ok && target != symPath+"."+name {
-			continue
+			continue // no such variable symbol; let cmd/link decide
 		}
 		if !types.Identical(obj.Type(), types.Typ[types.String]) {
 			return nil, fmt.Errorf("%s: cannot set with -X: not a var of type string (%s)", obj.Name(), obj.Type())
