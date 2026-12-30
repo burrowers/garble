@@ -1694,7 +1694,7 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 				// named like a predeclared identifier shadows every generated
 				// reference to it, so rename it and refresh the type info
 				// before SSA and conversion use the names.
-				if tf.pkg, tf.info, err = typecheck(tf.curPkg, files, tf.origImporter, withSSAInfo); err != nil {
+				if tf.pkg, tf.info, err = typecheck(tf.curPkg, files, tf.origImporter, withSSAInfo, compilerLang); err != nil {
 					return nil, err
 				}
 			}
