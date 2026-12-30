@@ -58,6 +58,11 @@ exists $WORK/out/example.com/exported/support/types.go
 ! exists $WORK/out/example.com/exported/internal/helperpath/license.go
 ! exists $WORK/out/example.com/exported/internal/helperpath
 exists $WORK/out/example.com/exported/notag.go
+! exists $WORK/out/example.com/exported/dead_cgo.go
+! exists $WORK/out/example.com/exported/dead_ignore.go
+! exists $WORK/out/example.com/exported/dead_legacy.go
+! exists $WORK/out/example.com/exported/dead_platform.go
+! exists $WORK/out/example.com/exported/dead_race.go
 # The internal boundary must stay in place even though its child is renamed.
 grepfiles $WORK/out/example.com/exported/internal '[\\/]internal[\\/][^\\/]+[\\/]helper\.go$'
 
@@ -414,6 +419,48 @@ var _ = missingWithTag
 package main
 
 func main() {}
+
+-- source/dead_cgo.go --
+//go:build cgo && !cgo
+
+package library
+
+import "C"
+
+func deadCgo() {}
+
+-- source/dead_ignore.go --
+//go:build ignore && cgo
+
+package library
+
+func deadIgnore() {}
+
+-- source/dead_legacy.go --
+// +build cgo
+// +build !cgo
+
+package library
+
+import "C"
+
+func deadLegacy() {}
+
+-- source/dead_platform.go --
+//go:build windows && linux
+
+package library
+
+import "C"
+
+func deadPlatform() {}
+
+-- source/dead_race.go --
+//go:build race && !race
+
+package library
+
+func deadRace() {}
 
 -- source/badlink/linkname.go --
 package library

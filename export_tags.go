@@ -145,14 +145,16 @@ func (tags *exportTags) scan(name string, local bool) error {
 		return err
 	}
 	if local {
-		// Files marked //go:build ignore are always skipped by Go.
-		if expr.String() != "ignore" {
-			if tag := exportUnsupportedConsumerTag(expr); tag != "" {
-				return fmt.Errorf("build tag %q is not supported", tag)
-			}
-			if exportImportsC(data) {
-				return fmt.Errorf("imports \"C\"; cgo is not supported")
-			}
+		// A constraint no supported target and tag assignment can satisfy is
+		// never compiled, so its imports and build-mode tags need no support.
+		if !tags.constraintSatisfiable(expr) {
+			return nil
+		}
+		if tag := exportUnsupportedConsumerTag(expr); tag != "" {
+			return fmt.Errorf("build tag %q is not supported", tag)
+		}
+		if exportImportsC(data) {
+			return fmt.Errorf("imports \"C\"; cgo is not supported")
 		}
 	}
 	if !local {
@@ -204,6 +206,118 @@ func exportUnsupportedTag(tag string) bool {
 		return true
 	}
 	return base == "goexperiment"
+}
+
+// exportUnixOS is the set of GOOS values matched by the unix build tag, as in
+// go/build and cmd/dist.
+var exportUnixOS = map[string]bool{
+	"aix": true, "android": true, "darwin": true, "dragonfly": true,
+	"freebsd": true, "hurd": true, "illumos": true, "ios": true,
+	"linux": true, "netbsd": true, "openbsd": true, "solaris": true,
+}
+
+// exportKnownOS and exportKnownArch are the GOOS and GOARCH names Go
+// recognizes, as in go/build, including targets outside the export matrix.
+var exportKnownOS = map[string]bool{
+	"aix": true, "android": true, "darwin": true, "dragonfly": true,
+	"freebsd": true, "hurd": true, "illumos": true, "ios": true,
+	"js": true, "linux": true, "nacl": true, "netbsd": true,
+	"openbsd": true, "plan9": true, "solaris": true, "wasip1": true,
+	"windows": true, "zos": true,
+}
+
+var exportKnownArch = map[string]bool{
+	"386": true, "amd64": true, "amd64p32": true, "arm": true,
+	"armbe": true, "arm64": true, "arm64be": true, "loong64": true,
+	"mips": true, "mipsle": true, "mips64": true, "mips64le": true,
+	"mips64p32": true, "mips64p32le": true, "ppc": true, "ppc64": true,
+	"ppc64le": true, "riscv": true, "riscv64": true, "s390": true,
+	"s390x": true, "sparc": true, "sparc64": true, "wasm": true,
+}
+
+// exportFixedTag returns the value of tag for target when the Go toolchain
+// decides it without -tags or a build-mode environment variable. Platform,
+// unix, compiler and ignore tags are fixed; custom, release and consumer mode
+// tags are not.
+func (tags *exportTags) exportFixedTag(tag string, target exportTarget) (value, fixed bool) {
+	switch tag {
+	case "linux":
+		if target.GOOS == "android" {
+			return true, true
+		}
+	case "solaris":
+		if target.GOOS == "illumos" {
+			return true, true
+		}
+	case "darwin":
+		if target.GOOS == "ios" {
+			return true, true
+		}
+	case "unix":
+		return exportUnixOS[target.GOOS], true
+	case "gc":
+		return true, true
+	case "gccgo":
+		return false, true
+	case "ignore":
+		return false, true
+	}
+	if tag == target.GOOS {
+		return true, true
+	}
+	if exportKnownOS[tag] {
+		return false, true
+	}
+	if exportKnownArch[tag] {
+		return tag == target.GOARCH, true
+	}
+	return false, false
+}
+
+// constraintSatisfiable reports whether some export target and assignment of
+// consumer tags can satisfy expr. A file whose constraint is false for every
+// such configuration is never compiled, so its build-mode tags and imports
+// need no support from export.
+func (tags *exportTags) constraintSatisfiable(expr constraint.Expr) bool {
+	for _, target := range tags.platforms {
+		if tags.targetSatisfies(expr, target) {
+			return true
+		}
+	}
+	return false
+}
+
+func (tags *exportTags) targetSatisfies(expr constraint.Expr, target exportTarget) bool {
+	values := make(map[string]bool)
+	expr.Eval(func(tag string) bool {
+		if value, fixed := tags.exportFixedTag(tag, target); fixed {
+			values[tag] = value
+		}
+		return false
+	})
+	// Bound the search per target. If undecided, keep the file so export
+	// still diagnoses unsupported modes instead of silently omitting them.
+	budget := 1 << 14
+	var possible func() bool
+	possible = func() bool {
+		if budget == 0 {
+			return true
+		}
+		budget--
+		value, next := exportTagDecision(expr, values)
+		if next == "" {
+			return value
+		}
+		values[next] = false
+		if possible() {
+			return true
+		}
+		values[next] = true
+		ok := possible()
+		delete(values, next)
+		return ok
+	}
+	return possible()
 }
 
 // exportFeatureArches lists the GOARCH names whose build tags include
