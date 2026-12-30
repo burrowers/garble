@@ -163,6 +163,18 @@ func (ri *reflectInspector) solvePackageReflection(pkg *ssa.Package) {
 			ri.checkInterfaceMethod(step.iface)
 		}
 	}, ri.applyReflectedParams)
+	for solveReflectCallEdges(ri.result.ReflectAPIs, ri.result.ReflectCallEdges) {
+		ri.work.run(len(values)+len(steps), func(i int) {
+			if i < len(values) {
+				return
+			}
+			if step := steps[i-len(values)]; step.fn != nil {
+				ri.applyReflectFunction(step.fn)
+			} else {
+				ri.checkInterfaceMethod(step.iface)
+			}
+		}, ri.applyReflectedParams)
+	}
 	ri.work = reflectWorklist{}
 }
 

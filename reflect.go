@@ -617,8 +617,94 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 				}
 			}
 		})
+		ri.resolveInterfaceContainerStores(ssaPkg)
 		if len(ri.result.ReflectContainerStores) == before {
 			return
+		}
+	}
+}
+
+// resolveInterfaceContainerStores copies a concrete method's container store
+// summary to the interface method it implements, and composes those summaries
+// through the cached forwarding edges. A helper in another package invokes the
+// interface method, so its own summary has to show which parameter reaches the
+// container the caller passed.
+func (ri *reflectInspector) resolveInterfaceContainerStores(ssaPkg *ssa.Package) {
+	if ri.pkg == nil {
+		return
+	}
+	var methods []*types.Func
+	seen := make(map[*types.Func]bool)
+	for _, membName := range slices.Sorted(maps.Keys(ssaPkg.Members)) {
+		typ, ok := ssaPkg.Members[membName].(*ssa.Type)
+		if !ok {
+			continue
+		}
+		for _, t := range []types.Type{typ.Type(), types.NewPointer(typ.Type())} {
+			for selection := range ssaPkg.Prog.MethodSets.MethodSet(t).Methods() {
+				obj := selection.Obj().(*types.Func)
+				if !seen[obj] {
+					seen[obj] = true
+					methods = append(methods, obj)
+				}
+			}
+		}
+	}
+	for _, method := range methods {
+		name, _ := stripTypeArgs(reflectFuncName(method))
+		stores := append([]reflectContainerStore(nil), ri.containerStores[name]...)
+		if len(stores) == 0 {
+			continue
+		}
+		recv := method.Signature().Recv().Type()
+		for _, p := range append([]*types.Package{ri.pkg}, ri.pkg.Imports()...) {
+			for iface, im := range interfaceMethods(p) {
+				if im.Name() != method.Name() || !types.Implements(recv, iface) {
+					continue
+				}
+				ifaceName, _ := stripTypeArgs(reflectFuncName(im))
+				for _, store := range stores {
+					store.Func = ifaceName
+					ri.addContainerStore(store)
+				}
+			}
+		}
+	}
+	// Only edges forwarding the relevant callee position can contribute
+	// to a store. Index them once across all propagation rounds.
+	edges := make(map[reflectParam][]reflectCallEdge)
+	for _, edge := range ri.result.ReflectCallEdges {
+		key := reflectParam{edge.Callee, edge.CalleeParam}
+		edges[key] = append(edges[key], edge)
+	}
+	for changed := true; changed; {
+		changed = false
+		var stores []reflectContainerStore
+		for _, list := range ri.containerStores {
+			stores = append(stores, list...)
+		}
+		for _, store := range stores {
+			if store.Recv {
+				continue
+			}
+			for _, containerEdge := range edges[reflectParam{store.Func, store.Container}] {
+				for _, paramEdge := range edges[reflectParam{store.Func, store.Param}] {
+					if paramEdge.Caller != containerEdge.Caller {
+						continue
+					}
+					derived := reflectContainerStore{
+						Func:      paramEdge.Caller,
+						Param:     paramEdge.CallerParam,
+						Container: containerEdge.CallerParam,
+						Channel:   store.Channel,
+					}
+					before := len(ri.result.ReflectContainerStores)
+					ri.addContainerStore(derived)
+					if len(ri.result.ReflectContainerStores) > before {
+						changed = true
+					}
+				}
+			}
 		}
 	}
 }

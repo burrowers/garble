@@ -3366,6 +3366,19 @@ func CallerAtomicPointerCompareAndSwap(p *atomic.Pointer[any], v any) { p.Compar
 // StoreCallerGenericSlice writes a type-parameter value into a caller's slice.
 func StoreCallerGenericSlice[T any](s []any, v T) { s[0] = v }
 
+// CallerSetter is implemented in the caller's package, which stores the passed
+// value into a field the caller then reflects on. The second parameter gives
+// the signature a shape no other reflected function in this package has.
+type CallerSetter interface{ SetCallerIface(any, [3]int) }
+
+func FillCallerSetter(s CallerSetter, v any) { s.SetCallerIface(v, [3]int{1, 2, 3}) }
+
+// CallerSliceSetter is implemented in the caller's package, which stores the
+// passed value into a slice parameter the caller then reflects on.
+type CallerSliceSetter interface{ PutCallerSlice([]any, any) }
+
+func FillCallerSliceSetter(s CallerSliceSetter, dst []any, v any) { s.PutCallerSlice(dst, v) }
+
 // WrapCallerSlice forwards its arguments to StoreCallerSlice in this package.
 func WrapCallerSlice(s []any, v any) { StoreCallerSlice(s, v) }
 
@@ -3433,6 +3446,26 @@ import (
 
 	"test/main/foreignstore"
 )
+
+// The implementation stores the value into its own interface field, but the
+// helper that invokes its method lives in another package.
+type callerIfacePayload struct {
+	CallerIfaceAlpha string
+	CallerIfaceBeta  int
+}
+
+type callerIfaceHolder struct{ V any }
+
+func (h *callerIfaceHolder) SetCallerIface(v any, _ [3]int) { h.V = v }
+
+type callerIfaceSlicePayload struct {
+	CallerIfaceSliceAlpha string
+	CallerIfaceSliceBeta  int
+}
+
+type callerIfaceSliceHolder struct{}
+
+func (h *callerIfaceSliceHolder) PutCallerSlice(dst []any, v any) { dst[0] = v }
 
 // Each route uses its own struct type and field names, since a reflected
 // field is recorded by the identity of its struct type.
@@ -3557,6 +3590,14 @@ func checkCallerContainers() {
 	holder := &foreignstore.CallerHolder{Items: make([]any, 1)}
 	holder.Add(callerMethodPayload{CallerMethodAlpha: "i", CallerMethodBeta: 9})
 	reportTypeField("caller container", "method", holder.Items[0], "CallerMethodAlpha")
+
+	interfaceHolder := &callerIfaceHolder{}
+	foreignstore.FillCallerSetter(interfaceHolder, callerIfacePayload{CallerIfaceAlpha: "l", CallerIfaceBeta: 12})
+	reportTypeField("caller container", "interface helper", interfaceHolder.V, "CallerIfaceAlpha")
+
+	interfaceSlice := make([]any, 1)
+	foreignstore.FillCallerSliceSetter(&callerIfaceSliceHolder{}, interfaceSlice, callerIfaceSlicePayload{CallerIfaceSliceAlpha: "m", CallerIfaceSliceBeta: 13})
+	reportTypeField("caller container", "interface slice helper", interfaceSlice[0], "CallerIfaceSliceAlpha")
 
 	sameSlice := make([]any, 1)
 	storeCallerSliceSame(sameSlice, callerSliceSamePayload{CallerSliceSameAlpha: "j", CallerSliceSameBeta: 10})
@@ -4582,6 +4623,8 @@ caller container atomic pointer compare and swap: type=callerAtomicPointerCompar
 caller container generic slice: type=callerGenericSlicePayload field=CallerGenericSliceAlpha ok=true
 caller container wrap: type=callerWrapPayload field=CallerWrapAlpha ok=true
 caller container method: type=callerMethodPayload field=CallerMethodAlpha ok=true
+caller container interface helper: type=callerIfacePayload field=CallerIfaceAlpha ok=true
+caller container interface slice helper: type=callerIfaceSlicePayload field=CallerIfaceSliceAlpha ok=true
 caller container slice same: type=callerSliceSamePayload field=CallerSliceSameAlpha ok=true
 caller container map same: type=callerMapSamePayload field=CallerMapSameAlpha ok=true
 array value range literal: type=arrayRangeLiteralPayload field=ArrayRangeLiteralAlpha ok=true
