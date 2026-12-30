@@ -147,9 +147,10 @@ stderr 'predeclared shadow b 9 2 10 2 10 2 10 2 8 2 6 0 6 5 7 3 5 2'
 # generated file's unqualified references to them. In this package the user
 # code spells no basic type, so the names remain shadowed while the converter
 # still emits them.
-exec garble build -o=predeclared-bin$exe ./predeclared
+exec garble build -ldflags='-X main.error=linked' -o=predeclared-bin$exe ./predeclared
 exec ./predeclared-bin$exe
 stdout '116 5 16 true false 2.5 111'
+stdout 'link: 42 42 x! x! linked'
 
 # An unexported foreign type with an exported generic method still crosses a
 # block boundary through its ordinary methods: an emulated interface cannot
@@ -2007,6 +2008,7 @@ package main
 import (
 	"fmt"
 
+	"test/main/predeclared/linkuse"
 	"test/main/predeclared/other"
 )
 
@@ -2018,6 +2020,7 @@ var (
 	nil    = 10
 	true   = 11
 	false  = 12
+	error  = "old"
 )
 
 //garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
@@ -2040,7 +2043,58 @@ func main() {
 	}
 	eq := 1 == 1
 	ne := 1 == 2
+	li, ll, lg, lf := linkuse.Values()
+	fmt.Println("link:", li, ll, lg, lf, error)
 	fmt.Println(x, bool, float64, eq, ne, fl, z)
+}
+-- predeclared/linkdef/def.go --
+package linkdef
+
+//garble:controlflow flatten_passes=1
+func F(s string) string {
+	if len(s) > 0 {
+		return s + "!"
+	}
+	return "-"
+}
+
+// The declaration is renamed for the generated file, but a dependent package
+// links to it by its source spelling.
+var int = 42
+
+func Get() string { return F("x") }
+-- predeclared/linkdeffn/def.go --
+package linkdeffn
+
+//garble:controlflow flatten_passes=1
+func F(s string) string {
+	if s != "" {
+		return s + "!"
+	}
+	return "-"
+}
+
+func len() int { return 42 }
+
+func Get() string { return F("x") }
+-- predeclared/linkuse/use.go --
+package linkuse
+
+import (
+	_ "unsafe"
+
+	"test/main/predeclared/linkdef"
+	"test/main/predeclared/linkdeffn"
+)
+
+//go:linkname defInt test/main/predeclared/linkdef.int
+var defInt int
+
+//go:linkname defLen test/main/predeclared/linkdeffn.len
+func defLen() int
+
+func Values() (int, int, string, string) {
+	return defInt, defLen(), linkdef.Get(), linkdeffn.Get()
 }
 -- main.stderr --
 LittleEndian
