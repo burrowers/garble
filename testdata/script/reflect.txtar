@@ -3531,7 +3531,6 @@ type callerSliceInsertHelperPayload struct {
 	CallerSliceInsertHelperBeta  int
 }
 
-func storeCallerSliceSame(s []any, v any) { s[0] = v }
 type callerMapPayload struct {
 	CallerMapAlpha string
 	CallerMapBeta  int
@@ -3592,6 +3591,7 @@ type callerMapSamePayload struct {
 	CallerMapSameBeta  int
 }
 
+func storeCallerSliceSame(s []any, v any) { s[0] = v }
 func storeCallerMapSame(m map[string]any, v any) {
 	m["k"] = v
 }
