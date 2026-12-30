@@ -170,8 +170,9 @@ func (tags *exportTags) scan(name string, local bool) error {
 
 // exportUnsupportedConsumerTag reports a build-mode tag export cannot reproduce
 // for consumers: export fixes CGO_ENABLED=0, cannot select race, msan or asan
-// without changing standard-library constraints, and cannot toggle
-// GOEXPERIMENT-dependent tags through -tags.
+// without changing standard-library constraints, cannot choose another
+// architecture feature level, and cannot toggle GOEXPERIMENT-dependent tags
+// through -tags.
 func exportUnsupportedConsumerTag(expr constraint.Expr) string {
 	var found string
 	var walk func(constraint.Expr)
@@ -196,6 +197,9 @@ func exportUnsupportedConsumerTag(expr constraint.Expr) string {
 }
 
 func exportUnsupportedTag(tag string) bool {
+	if exportFeatureTag(tag) {
+		return true
+	}
 	base, _, _ := strings.Cut(tag, ".")
 	switch tag {
 	case "cgo", "race", "msan", "asan", "boringcrypto":
@@ -284,45 +288,73 @@ func (tags *exportTags) constraintSatisfiable(expr constraint.Expr) bool {
 }
 
 func (tags *exportTags) targetSatisfies(expr constraint.Expr, target exportTarget) bool {
-	freeSet := make(map[string]bool)
-	var collect func(constraint.Expr)
-	collect = func(expr constraint.Expr) {
-		switch x := expr.(type) {
-		case *constraint.TagExpr:
-			if _, fixed := tags.exportFixedTag(x.Tag, target); !fixed {
-				freeSet[x.Tag] = true
-			}
-		case *constraint.NotExpr:
-			collect(x.X)
-		case *constraint.AndExpr:
-			collect(x.X)
-			collect(x.Y)
-		case *constraint.OrExpr:
-			collect(x.X)
-			collect(x.Y)
+	values := make(map[string]bool)
+	expr.Eval(func(tag string) bool {
+		if value, fixed := tags.exportFixedTag(tag, target); fixed {
+			values[tag] = value
 		}
-	}
-	collect(expr)
-	free := slices.Sorted(maps.Keys(freeSet))
-	if len(free) > 16 {
-		// Too many free tags to enumerate; keep the conservative rejection.
-		return true
-	}
-	values := make(map[string]bool, len(free))
-	for mask := 0; mask < 1<<len(free); mask++ {
-		for i, tag := range free {
-			values[tag] = mask&(1<<i) != 0
-		}
-		if expr.Eval(func(tag string) bool {
-			if value, fixed := tags.exportFixedTag(tag, target); fixed {
-				return value
-			}
-			return values[tag]
-		}) {
+		return false
+	})
+	// Bound the search per target. If undecided, keep the file so export
+	// still diagnoses unsupported modes instead of silently omitting them.
+	budget := 1 << 14
+	var possible func() bool
+	possible = func() bool {
+		if budget == 0 {
 			return true
 		}
+		budget--
+		value, next := exportTagDecision(expr, values)
+		if next == "" {
+			return value
+		}
+		values[next] = false
+		if possible() {
+			return true
+		}
+		values[next] = true
+		ok := possible()
+		delete(values, next)
+		return ok
 	}
-	return false
+	return possible()
+}
+
+// exportFeatureArches lists the GOARCH names whose build tags include
+// feature-level tags such as amd64.v3 or arm64.v9.0. Export pins one level per
+// architecture, so a file guarded by another level is never selected for any
+// target while the consumer may build at that level.
+var exportFeatureArches = map[string]bool{
+	"386": true, "amd64": true, "arm": true, "arm64": true,
+	"mips": true, "mipsle": true, "mips64": true, "mips64le": true,
+	"ppc64": true, "ppc64le": true, "riscv64": true, "wasm": true,
+}
+
+// exportBaselineFeatureTags lists the feature tags that every valid value of
+// their architecture's feature setting enables. Consumers may choose a higher
+// level, but these tags stay true, so export's fixed level selects the same
+// files as the consumer.
+var exportBaselineFeatureTags = map[string]bool{
+	"amd64.v1":         true,
+	"arm.5":            true,
+	"arm64.v8.0":       true,
+	"ppc64.power8":     true,
+	"ppc64le.power8":   true,
+	"riscv64.rva20u64": true,
+	"wasm.satconv":     true,
+	"wasm.signext":     true,
+}
+
+// exportFeatureTag reports whether tag is an architecture feature-level tag
+// whose value can differ between an export target and the consumer's setting.
+// Every other tag, including an unknown future level, is rejected so a file
+// cannot silently fall out of the exported tree.
+func exportFeatureTag(tag string) bool {
+	base, _, ok := strings.Cut(tag, ".")
+	if !ok || !exportFeatureArches[base] {
+		return false
+	}
+	return !exportBaselineFeatureTags[tag]
 }
 
 // exportImportsC reports whether a local Go file imports "C". Such files stay

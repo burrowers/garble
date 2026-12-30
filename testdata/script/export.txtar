@@ -34,7 +34,10 @@ stderr 'build tag "cgo" is not supported'
 ! exec garble export $WORK/rejected ./badmode
 stderr 'not supported'
 ! exists $WORK/rejected
-rm broken badlink badstd badcgo badcgotag badmode
+! exec garble export $WORK/rejected ./badfeature
+stderr 'build tag "amd64.v3" is not supported'
+! exists $WORK/rejected
+rm broken badlink badstd badcgo badcgotag badmode badfeature
 cp LICENSE internal/a/LICENSE
 exec garble -seed=AAAAAAAAAAA export $WORK/out ./...
 
@@ -335,11 +338,12 @@ func privateLicenseInternal() int { return 99 }
 -- source/literal.go --
 package library
 
-import "unicode"
+// The import binds a predeclared identifier used by generated literal decoders.
+import int "unicode"
 
 // Message returns an obfuscated literal and an imported constant.
 func Message() string {
-	return "opaque exported literal:" + unicode.Version
+	return "opaque exported literal:" + int.Version
 }
 
 -- source/a_init.go --
@@ -499,6 +503,14 @@ package badmode
 //go:build boringcrypto
 
 package badmode
+
+-- source/badfeature/base.go --
+package badfeature
+
+-- source/badfeature/advanced.go --
+//go:build amd64.v3
+
+package badfeature
 
 -- source/notag.go --
 // +build !exporttag

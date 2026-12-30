@@ -6,6 +6,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"go/ast"
 	"go/constant"
 	"go/token"
 	"go/types"
@@ -43,7 +44,7 @@ func methodName(lpkg *listedPackage, name string) string {
 // A dependency can reflect on a receiver supplied only by its importers. Build
 // the compiler's retention-name map from evaluated string constants, not the
 // concrete reflected types known while compiling that dependency.
-func writeCompilerMethodNames(info *types.Info) (string, error) {
+func writeCompilerMethodNames(info *types.Info, genericNames map[string]bool) (string, error) {
 	names := make(map[string]string)
 	// These names are consumed by compiler semantics even when the package
 	// contains no corresponding string constants.
@@ -55,6 +56,13 @@ func writeCompilerMethodNames(info *types.Info) (string, error) {
 			continue
 		}
 		name := constant.StringVal(tv.Value)
+		if token.IsIdentifier(name) && token.IsExported(name) {
+			names[name] = obfuscatedMethodName(name)
+		}
+	}
+	// Generic function bodies from imported packages are compiled here, but
+	// their constants belong to the declaring package's type info.
+	for name := range genericNames {
 		if token.IsIdentifier(name) && token.IsExported(name) {
 			names[name] = obfuscatedMethodName(name)
 		}
@@ -73,6 +81,46 @@ func writeCompilerMethodNames(info *types.Info) (string, error) {
 		return "", err
 	}
 	return file.Name(), nil
+}
+
+// collectGenericMethodNameConstants records exported identifier string
+// constants evaluated in generic function and method bodies. The declaring
+// package evaluates them, but only an importing package instantiates and
+// compiles the body, so the caller's own type info never sees the constants.
+func collectGenericMethodNameConstants(files []*ast.File, info *types.Info) map[string]bool {
+	names := make(map[string]bool)
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			obj, ok := info.Defs[fn.Name].(*types.Func)
+			if !ok {
+				continue
+			}
+			sig, ok := obj.Type().(*types.Signature)
+			if !ok || sig.TypeParams().Len() == 0 && sig.RecvTypeParams().Len() == 0 {
+				continue
+			}
+			ast.Inspect(fn.Body, func(node ast.Node) bool {
+				expr, ok := node.(ast.Expr)
+				if !ok {
+					return true
+				}
+				tv, ok := info.Types[expr]
+				if !ok || tv.Value == nil || tv.Value.Kind() != constant.String {
+					return true
+				}
+				name := constant.StringVal(tv.Value)
+				if token.IsIdentifier(name) && token.IsExported(name) {
+					names[name] = true
+				}
+				return true
+			})
+		}
+	}
+	return names
 }
 
 // The linker replaces original method IDs with their lexical ranks.
