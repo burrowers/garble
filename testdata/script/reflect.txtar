@@ -18,11 +18,14 @@ stderr '^main.FirstOnly main.SecondOnly main.MergeFirst main.MergeSecond$'
 binsubstr main$exe 'garble-pkg-order:'
 ! binsubstr main$exe 'garble-pkg-order-table:'
 
-# A constant MethodByName must not retain unrelated exported methods.
+# A constant MethodByName must not retain unrelated exported methods, including
+# when the constant sits inside a generic function body from another package.
 exec garble build -o methods-bin$exe ./methods
 exec ./methods-bin$exe
 stdout '^used$'
-! binsubstr methods-bin$exe 'unused-method-marker'
+stdout '^generic-used$'
+stdout '^generic-const$'
+! binsubstr methods-bin$exe 'unused-method-marker' 'generic-unused-marker'
 
 # Keep GOCACHE and the seed so only the linker runs after deleting the Garble
 # cache. It must get the reflected names from the cached archives.
@@ -865,6 +868,7 @@ func main() {
 	checkForeignStores()
 	checkClosureCaptureAny()
 	checkClosureLocalAssign()
+	checkClosureParamStores()
 	checkForeignChan()
 	checkLocalReturn()
 	checkCallerContainers()
@@ -2032,6 +2036,69 @@ func closureLocalVariadic() {
 	closureLocalSink(args...)
 }
 
+// A concrete value passed through a function literal or callback parameter and
+// stored into a container the caller reflects on later is not stored by the
+// literal itself, so the parameter's call site must be recorded rather than a
+// concrete value in the closure body.
+type closureParamSliceRow struct {
+	ClosureParamSliceAlpha string
+}
+
+type closureParamIndexRow struct {
+	ClosureParamIndexAlpha string
+}
+
+type closureParamMapRow struct {
+	ClosureParamMapAlpha string
+}
+
+type closureParamAnyRow struct {
+	ClosureParamAnyAlpha string
+}
+
+type closureParamArrayRow struct {
+	ClosureParamArrayAlpha string
+}
+
+type closureParamCallbackRow struct {
+	ClosureParamCallbackAlpha string
+}
+
+func invokeClosureParamCallback(fn func(any, int)) {
+	fn(closureParamCallbackRow{ClosureParamCallbackAlpha: "f"}, 1)
+}
+
+func checkClosureParamStores() {
+	var xs []any
+	storeSlice := func(v any) { xs = append(xs, v) }
+	storeSlice(closureParamSliceRow{ClosureParamSliceAlpha: "a"})
+	closureLocalReport("param slice", xs[0], "ClosureParamSliceAlpha")
+
+	index := make([]any, 1)
+	storeIndex := func(v any) { index[0] = v }
+	storeIndex(closureParamIndexRow{ClosureParamIndexAlpha: "b"})
+	closureLocalReport("param index", index[0], "ClosureParamIndexAlpha")
+
+	m := map[string]any{}
+	storeMap := func(v any) { m["k"] = v }
+	storeMap(closureParamMapRow{ClosureParamMapAlpha: "c"})
+	closureLocalReport("param map", m["k"], "ClosureParamMapAlpha")
+
+	var local any
+	storeAny := func(v any) { local = v }
+	storeAny(closureParamAnyRow{ClosureParamAnyAlpha: "d"})
+	closureLocalReport("param any", local, "ClosureParamAnyAlpha")
+
+	var arr [1]any
+	storeArray := func(v any) { arr[0] = v }
+	storeArray(closureParamArrayRow{ClosureParamArrayAlpha: "e"})
+	closureLocalReport("param array", arr[0], "ClosureParamArrayAlpha")
+
+	var callback []any
+	invokeClosureParamCallback(func(v any, _ int) { callback = append(callback, v) })
+	closureLocalReport("param callback", callback[0], "ClosureParamCallbackAlpha")
+}
+
 func checkClosureLocalAssign() {
 	closureLocalAssign()
 	closureLocalStored()
@@ -2833,6 +2900,12 @@ type T struct{}
 func (T) Used() string   { return "used" }
 func (T) Unused() string { return "unused-method-marker" }
 
+type G struct{}
+
+func (G) GenericUsed() string   { return "generic-used" }
+func (G) GenericConst() string  { return "generic-const" }
+func (G) GenericUnused() string { return "generic-unused-marker" }
+
 func main() {
 	it := reflect.TypeOf((*interface{ Used() string })(nil)).Elem()
 	if m, ok := methodlookup.Find(it); !ok || m.Name != "Used" {
@@ -2843,6 +2916,16 @@ func main() {
 		panic("Used not found")
 	}
 	fmt.Println(m.Func.Call([]reflect.Value{reflect.ValueOf(T{})})[0].String())
+	for _, find := range []func(reflect.Type, G) (reflect.Method, bool){
+		methodlookup.FindGeneric[G],
+		methodlookup.FindGenericConst[G],
+	} {
+		m, ok := find(reflect.TypeOf(G{}), G{})
+		if !ok {
+			panic("generic method not found")
+		}
+		fmt.Println(m.Func.Call([]reflect.Value{reflect.ValueOf(G{})})[0].String())
+	}
 }
 
 -- methodlookup/lookup.go --
@@ -2852,6 +2935,15 @@ import "reflect"
 
 //go:noinline
 func Find(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("Used") }
+
+func FindGeneric[X any](t reflect.Type, _ X) (reflect.Method, bool) {
+	return t.MethodByName("GenericUsed")
+}
+
+func FindGenericConst[X any](t reflect.Type, _ X) (reflect.Method, bool) {
+	const methodName = "GenericConst"
+	return t.MethodByName(methodName)
+}
 
 -- typelinks.go --
 package main
@@ -3262,6 +3354,15 @@ func CallerSyncMapPut(m *sync.Map, v any) { m.Store("k", v) }
 // CallerAtomicValuePut stores the value into an atomic.Value the caller supplied.
 func CallerAtomicValuePut(a *atomic.Value, v any) { a.Store(v) }
 
+// CallerAtomicPointerStore stores the value into an atomic.Pointer the caller supplied.
+func CallerAtomicPointerStore(p *atomic.Pointer[any], v any) { p.Store(&v) }
+
+// CallerAtomicPointerSwap replaces the value in an atomic.Pointer the caller supplied.
+func CallerAtomicPointerSwap(p *atomic.Pointer[any], v any) { p.Swap(&v) }
+
+// CallerAtomicPointerCompareAndSwap replaces the nil value in an atomic.Pointer the caller supplied.
+func CallerAtomicPointerCompareAndSwap(p *atomic.Pointer[any], v any) { p.CompareAndSwap(nil, &v) }
+
 // StoreCallerGenericSlice writes a type-parameter value into a caller's slice.
 func StoreCallerGenericSlice[T any](s []any, v T) { s[0] = v }
 
@@ -3360,6 +3461,21 @@ type callerAtomicValuePayload struct {
 	CallerAtomicValueBeta  int
 }
 
+type callerAtomicPointerStorePayload struct {
+	CallerAtomicPointerStoreAlpha string
+	CallerAtomicPointerStoreBeta  int
+}
+
+type callerAtomicPointerSwapPayload struct {
+	CallerAtomicPointerSwapAlpha string
+	CallerAtomicPointerSwapBeta  int
+}
+
+type callerAtomicPointerCompareAndSwapPayload struct {
+	CallerAtomicPointerCASAlpha string
+	CallerAtomicPointerCASBeta  int
+}
+
 type callerGenericSlicePayload struct {
 	CallerGenericSliceAlpha string
 	CallerGenericSliceBeta  int
@@ -3417,6 +3533,18 @@ func checkCallerContainers() {
 	var atomicValue atomic.Value
 	foreignstore.CallerAtomicValuePut(&atomicValue, callerAtomicValuePayload{CallerAtomicValueAlpha: "e", CallerAtomicValueBeta: 5})
 	reportTypeField("caller container", "atomic value", atomicValue.Load(), "CallerAtomicValueAlpha")
+
+	var atomicPointerStore atomic.Pointer[any]
+	foreignstore.CallerAtomicPointerStore(&atomicPointerStore, callerAtomicPointerStorePayload{CallerAtomicPointerStoreAlpha: "f", CallerAtomicPointerStoreBeta: 6})
+	reportCallerContainer("atomic pointer store", *atomicPointerStore.Load(), "CallerAtomicPointerStoreAlpha")
+
+	var atomicPointerSwap atomic.Pointer[any]
+	foreignstore.CallerAtomicPointerSwap(&atomicPointerSwap, callerAtomicPointerSwapPayload{CallerAtomicPointerSwapAlpha: "s", CallerAtomicPointerSwapBeta: 12})
+	reportCallerContainer("atomic pointer swap", *atomicPointerSwap.Load(), "CallerAtomicPointerSwapAlpha")
+
+	var atomicPointerCAS atomic.Pointer[any]
+	foreignstore.CallerAtomicPointerCompareAndSwap(&atomicPointerCAS, callerAtomicPointerCompareAndSwapPayload{CallerAtomicPointerCASAlpha: "c", CallerAtomicPointerCASBeta: 13})
+	reportCallerContainer("atomic pointer compare and swap", *atomicPointerCAS.Load(), "CallerAtomicPointerCASAlpha")
 
 	generic := make([]any, 1)
 	foreignstore.StoreCallerGenericSlice(generic, callerGenericSlicePayload{CallerGenericSliceAlpha: "g", CallerGenericSliceBeta: 7})
@@ -4408,6 +4536,12 @@ closure local pointer: {"ClosureLocal12Field":"k"} <nil> true
 closure local returned: {"ClosureLocal13Field":"l"} <nil> true
 closure local goroutine: {"ClosureLocal14Field":"m"} <nil> true
 closure local variadic: {"ClosureLocal17Field":"n"} <nil> true
+closure local param slice: {"ClosureParamSliceAlpha":"a"} <nil> true
+closure local param index: {"ClosureParamIndexAlpha":"b"} <nil> true
+closure local param map: {"ClosureParamMapAlpha":"c"} <nil> true
+closure local param any: {"ClosureParamAnyAlpha":"d"} <nil> true
+closure local param array: {"ClosureParamArrayAlpha":"e"} <nil> true
+closure local param callback: {"ClosureParamCallbackAlpha":"f"} <nil> true
 foreign store chan send: type=foreignSendPayload field=ForeignSendAlpha ok=true
 foreign store chan send-only: type=foreignSendOnlyPayload field=ForeignSendOnlyAlpha ok=true
 foreign store chan ptr: type=foreignSendPtrPayload field=ForeignSendPtrAlpha ok=true
@@ -4442,6 +4576,9 @@ caller container map: type=callerMapPayload field=CallerMapAlpha ok=true
 caller container array ptr: type=callerArrayPtrPayload field=CallerArrayPtrAlpha ok=true
 caller container sync map: type=callerSyncMapPayload field=CallerSyncMapAlpha ok=true
 caller container atomic value: type=callerAtomicValuePayload field=CallerAtomicValueAlpha ok=true
+caller container atomic pointer store: type=callerAtomicPointerStorePayload field=CallerAtomicPointerStoreAlpha ok=true
+caller container atomic pointer swap: type=callerAtomicPointerSwapPayload field=CallerAtomicPointerSwapAlpha ok=true
+caller container atomic pointer compare and swap: type=callerAtomicPointerCompareAndSwapPayload field=CallerAtomicPointerCASAlpha ok=true
 caller container generic slice: type=callerGenericSlicePayload field=CallerGenericSliceAlpha ok=true
 caller container wrap: type=callerWrapPayload field=CallerWrapAlpha ok=true
 caller container method: type=callerMethodPayload field=CallerMethodAlpha ok=true
