@@ -7,7 +7,7 @@ exec ./main$exe
 cmp stderr main.stderr
 
 binsubstr main$exe 'skip typed const' 'skip untyped const' 'sz<min'
-! binsubstr main$exe 'garbleDecrypt' 'Lorem Ipsum' 'dolor sit amet' 'first assign' 'second assign' 'First Line' 'Second Line' 'secret map value' 'obfuscated with shadowed builtins' '1: literal in' 'an secret array' '2: literal in' 'a secret slice' 'to obfuscate' 'also obfuscate' 'stringTypeField String' 'testMap1 key' 'Obfuscate this block' 'also obfuscate this' 'oversize concat secret' 'parens!!' 'skip typed var' 'skip typed var assign' 'stringTypeField strType' 'stringType lambda func return' 'testMap2 key' 'testMap3 key' 'testMap1 value' 'testMap3 value' 'testMap1 new value' 'testMap3 new value' 'stringType func param' 'stringType return' 'named case label secret'
+! binsubstr main$exe 'garbleDecrypt' 'Lorem Ipsum' 'dolor sit amet' 'first assign' 'second assign' 'First Line' 'Second Line' 'secret map value' 'obfuscated with shadowed builtins' '1: literal in' 'an secret array' '2: literal in' 'a secret slice' 'to obfuscate' 'also obfuscate' 'stringTypeField String' 'testMap1 key' 'Obfuscate this block' 'also obfuscate this' 'oversize concat secret' 'parens!!' 'skip typed var' 'skip typed var assign' 'import alias shadow literal marker' 'stringTypeField strType' 'stringType lambda func return' 'testMap2 key' 'testMap3 key' 'testMap1 value' 'testMap3 value' 'testMap1 new value' 'testMap3 new value' 'stringType func param' 'stringType return' 'named case label secret'
 # A named string type with type arguments has to be decoded in every position,
 # like its non-generic sibling above.
 ! binsubstr main$exe 'generic global secret' 'generic nested secret' 'generic return secret' 'generic param secret' 'generic field secret' 'generic map key secret' 'generic map value secret'
@@ -33,7 +33,7 @@ bincmp main$exe main_old$exe
 go build
 exec ./main$exe
 cmp stderr main.stderr
-binsubstr main$exe 'Lorem Ipsum' 'dolor sit amet' 'second assign' 'First Line' 'Second Line' 'secret map value' 'obfuscated with shadowed builtins' '1: literal in' 'an secret array' '2: literal in' 'a secret slice' 'to obfuscate' 'also obfuscate' 'stringTypeField String' 'testMap1 key' 'Obfuscate this block' 'also obfuscate this' 'oversize concat secret'
+binsubstr main$exe 'Lorem Ipsum' 'dolor sit amet' 'second assign' 'import alias shadow literal marker' 'First Line' 'Second Line' 'secret map value' 'obfuscated with shadowed builtins' '1: literal in' 'an secret array' '2: literal in' 'a secret slice' 'to obfuscate' 'also obfuscate' 'stringTypeField String' 'testMap1 key' 'Obfuscate this block' 'also obfuscate this' 'oversize concat secret'
 # The plain build proves these markers are materialized at all, so the negative
 # assertions above cannot pass for a literal the compiler never emits.
 binsubstr main$exe 'named case label secret' 'generic global secret' 'generic nested secret' 'generic return secret' 'generic param secret' 'generic field secret' 'generic map key secret' 'generic map value secret'
@@ -834,6 +834,7 @@ func main() {
 	constantTest()
 	byteTest()
 	shadowTest()
+	importShadowTest()
 	dotImportTest()
 	multipleTimeImportTest()
 	if !namedCaseLabel(0) {
@@ -1387,6 +1388,25 @@ func checkLiteralOwners() {
 	}
 }
 
+-- import_shadow.go --
+package main
+
+import (
+	byte "strings"
+	make "strconv"
+
+	"test/main/int"
+)
+
+func importShadowTest() {
+	println(int.Keep(make.Itoa(42) + byte.ToUpper("import alias shadow literal marker")))
+}
+
+-- int/p.go --
+package int
+
+func Keep(s string) string { return s }
+
 -- main.stderr --
 Lorem Ipsum true
 First Line
@@ -1424,6 +1444,7 @@ chungus!!
 parens!!
 obfuscated with shadowed builtins (vars)
 obfuscated with shadowed builtins (types)
+42IMPORT ALIAS SHADOW LITERAL MARKER
 const str from dot imported var
 str from dot imported func
 str from dot imported var

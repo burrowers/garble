@@ -132,7 +132,7 @@ func TestExportReproducible(t *testing.T) {
 			"internal/helper/text.go": "package helper\nfunc Text() string { return \"private literal payload\" }\n",
 			"feature.go":              "//go:build feature\n\npackage m\nconst Feature = true\n",
 			"os_windows.go":           "package m\nconst Windows = true\n",
-			"v3.go":                   "//go:build amd64.v3\n\npackage m\nconst Advanced = true\n",
+			"baseline.go":             "//go:build amd64.v1\n\npackage m\nconst Baseline = true\n",
 		} {
 			writeTestFileIn(t, src, name, data)
 		}
@@ -162,7 +162,7 @@ func TestExportReproducible(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"api.go", "feature.go", "os_windows.go", "LICENSE", "go.mod"} {
+		for _, name := range []string{"api.go", "baseline.go", "feature.go", "os_windows.go", "LICENSE", "go.mod"} {
 			if _, ok := files["example.com/m/"+name]; !ok {
 				t.Fatalf("missing exported file %s", name)
 			}

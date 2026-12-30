@@ -614,6 +614,46 @@ func TestFilterForwardBuildFlags(t *testing.T) {
 	}
 }
 
+func TestCoverFlagDetection(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name  string
+		flags []string
+		want  bool
+	}{
+		{"Cover", []string{"-cover"}, true},
+		{"CoverModeValue", []string{"-covermode=atomic"}, true},
+		{"CoverPkg", []string{"-coverpkg", "./..."}, true},
+		{"CoverFlagBesideTagValue", []string{"-tags", "covermode", "-cover"}, true},
+		{"TagValueCover", []string{"-tags", "cover"}, false},
+		{"TagValueCoverMode", []string{"-tags", "covermode"}, false},
+		{"TagValueCoverPkg", []string{"-tags", "coverpkg"}, false},
+		{"TagEqualsCoverMode", []string{"-tags=covermode"}, false},
+		{"TagList", []string{"-tags", "covermode,extra"}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			qt.Assert(t, qt.Equals(hasCoverBuildFlag(test.flags), test.want))
+		})
+	}
+	for _, test := range []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{"CoverProfile", []string{"-coverprofile=out"}, true},
+		{"CoverProfileSpace", []string{"-coverprofile", "out"}, true},
+		{"TestCoverProfile", []string{"--test.coverprofile=out"}, true},
+		{"RunValue", []string{"-run", "coverprofile"}, false},
+		{"PackageName", []string{"coverprofile"}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			qt.Assert(t, qt.Equals(hasCoverProfileFlag(test.args), test.want))
+		})
+	}
+}
+
 func TestFlagValue(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

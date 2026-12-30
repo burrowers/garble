@@ -75,6 +75,13 @@ exec garble test -count=1 -short -test.coverprofile=$WORK/cover2.out -run '^Test
 stdout 'ok\s+path'
 grep 'path/match.go:' $WORK/cover2.out
 
+# A build tag whose name equals a coverage build flag is only a tag value;
+# the profile request still has to reach the preliminary listing.
+exec garble test -count=1 -short -tags covermode -coverprofile=$WORK/cover4.out -run '^TestBase$' path
+stdout 'ok\s+path'
+stdout 'coverage: .* of statements'
+grep 'path/match.go:' $WORK/cover4.out
+
 # The same request through GOFLAGS, which cmd/go applies to the build and to
 # the preliminary listing alike.
 env GOFLAGS=-coverprofile=$WORK/cover3.out
