@@ -89,6 +89,12 @@ type funcConverter struct {
 	// to the type parameter at its loads and whole-value stores.
 	structParamAllocs map[*ssa.Alloc]*types.Struct
 	nextTemp          int
+	// bindingNames maps a declared function-scope name that would shadow a
+	// predeclared identifier or package-level declaration referenced by the
+	// generated body to a fresh name. The generated file is type checked
+	// before obfuscation, so the user scope keeps those names.
+	bindingNames map[string]string
+	nextBinding  int
 }
 
 func Convert(ssaFunc *ssa.Function, cfg *ConverterConfig) (*ast.FuncDecl, error) {
@@ -100,16 +106,46 @@ func Convert(ssaFunc *ssa.Function, cfg *ConverterConfig) (*ast.FuncDecl, error)
 }
 
 func newFuncConverter(cfg *ConverterConfig) *funcConverter {
-	return &funcConverter{
+	fc := &funcConverter{
 		importNameResolver:   cfg.ImportNameResolver,
-		tc:                   &TypeConverter{resolver: cfg.ImportNameResolver},
 		namePrefix:           cfg.NamePrefix,
 		valueNameMap:         make(map[ssa.Value]string),
 		hiddenFields:         make(map[ssa.Value]ssa.Value),
 		promotedAcrossBlocks: make(map[ssa.Value]bool),
 		structParamAllocs:    make(map[*ssa.Alloc]*types.Struct),
+		bindingNames:         make(map[string]string),
 		ssaValueRemap:        cfg.SsaValueRemap,
 		markerInstrCallback:  cfg.MarkerInstrCallback,
+	}
+	fc.tc = &TypeConverter{resolver: cfg.ImportNameResolver, renameBinding: fc.bindingName}
+	return fc
+}
+
+// bindingName returns the spelling of a function-scope binding in the
+// generated source. Parameters, named results, receivers, type parameters,
+// closure parameters and free variables keep their user names, and the
+// generated file is type checked before obfuscation, so a name matching a
+// predeclared identifier or a package-level declaration would capture the
+// converter's own reference to it. Such a binding gets a fresh name that the
+// caller's identifier scan keeps disjoint from user and generated names.
+func (fc *funcConverter) bindingName(name string) string {
+	if name == "" || name == "_" {
+		return name
+	}
+	if renamed, ok := fc.bindingNames[name]; ok {
+		return renamed
+	}
+	if types.Universe.Lookup(name) == nil && (fc.pkg == nil || fc.pkg.Scope().Lookup(name) == nil) {
+		return name
+	}
+	for {
+		renamed := fmt.Sprintf("%sdecl%d", fc.namePrefix, fc.nextBinding)
+		fc.nextBinding++
+		if fc.pkg != nil && fc.pkg.Scope().Lookup(renamed) != nil {
+			continue
+		}
+		fc.bindingNames[name] = renamed
+		return renamed
 	}
 }
 
@@ -132,7 +168,7 @@ func (fc *funcConverter) getVarName(val ssa.Value) string {
 // uses for its references too.
 func (fc *funcConverter) freeVarName(freeVar *ssa.FreeVar) string {
 	if name := freeVar.Name(); token.IsIdentifier(name) {
-		return name
+		return fc.bindingName(name)
 	}
 	return fc.getVarName(freeVar)
 }
@@ -151,7 +187,7 @@ func (fc *funcConverter) convertSignatureToFuncDecl(name string, signature *type
 		setReceiverPos(recvTypeExpr, recv.Pos())
 		f := &ast.Field{Type: recvTypeExpr}
 		if recvName := recv.Name(); recvName != "" {
-			f.Names = []*ast.Ident{ast.NewIdent(recvName)}
+			f.Names = []*ast.Ident{ast.NewIdent(fc.bindingName(recvName))}
 		}
 		funcDecl.Recv = &ast.FieldList{List: []*ast.Field{f}}
 	}
@@ -921,7 +957,7 @@ func (fc *funcConverter) ssaValue(ssaValue ssa.Value, explicitNil bool) (expr as
 		}
 		return ah.CallExpr(&ast.ParenExpr{X: castExpr}, constExpr), nil
 	case *ssa.Parameter:
-		return ast.NewIdent(val.Name()), nil
+		return ast.NewIdent(fc.bindingName(val.Name())), nil
 	case *ssa.FreeVar:
 		return ast.NewIdent(fc.freeVarName(val)), nil
 	default:
@@ -2136,7 +2172,7 @@ func (fc *funcConverter) convertAnonFuncs(anonFuncs []*ssa.Function) ([]ast.Stmt
 		for j, param := range anonFunc.Params {
 			field := anonLit.Type.Params.List[j]
 			if len(field.Names) == 0 {
-				field.Names = []*ast.Ident{ast.NewIdent(param.Name())}
+				field.Names = []*ast.Ident{ast.NewIdent(fc.bindingName(param.Name()))}
 			}
 		}
 		// Assign the names before converting the body so that its references
@@ -2189,7 +2225,7 @@ func (fc *funcConverter) convertToStmts(ssaFunc *ssa.Function) ([]ast.Stmt, erro
 		}
 	}
 	for i := 0; hasDefer && i < results.Len(); i++ {
-		name := results.At(i).Name()
+		name := fc.bindingName(results.At(i).Name())
 		if name == "" || name == "_" {
 			continue
 		}

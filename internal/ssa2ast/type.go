@@ -20,10 +20,22 @@ var ErrUnwritableVarType = errors.New("type cannot be written from another packa
 
 type TypeConverter struct {
 	resolver ImportNameResolver
+	// renameBinding gives the generated spelling of a function-scope binding.
+	// The converted declaration keeps user parameter, result and type
+	// parameter names, which can shadow a predeclared identifier that the
+	// generated body references. nil leaves binding names unchanged.
+	renameBinding func(string) string
 }
 
 func NewTypeConverted(resolver ImportNameResolver) *TypeConverter {
 	return &TypeConverter{resolver: resolver}
+}
+
+func (tc *TypeConverter) bindingName(name string) string {
+	if tc.renameBinding != nil {
+		return tc.renameBinding(name)
+	}
+	return name
 }
 
 // canName reports whether Convert writes typ as the named type itself, rather
@@ -657,7 +669,7 @@ func (tc *TypeConverter) Convert(typ types.Type) (ast.Expr, error) {
 				if err != nil {
 					return nil, err
 				}
-				f := &ast.Field{Type: resultExpr, Names: []*ast.Ident{ast.NewIdent(typeParam.Obj().Name())}}
+				f := &ast.Field{Type: resultExpr, Names: []*ast.Ident{ast.NewIdent(tc.bindingName(typeParam.Obj().Name()))}}
 				funcSigExpr.TypeParams.List = append(funcSigExpr.TypeParams.List, f)
 			}
 		}
@@ -687,7 +699,7 @@ func (tc *TypeConverter) Convert(typ types.Type) (ast.Expr, error) {
 		}
 		return &ast.StructType{Fields: fieldList}, nil
 	case *types.TypeParam:
-		return ast.NewIdent(typ.Obj().Name()), nil
+		return ast.NewIdent(tc.bindingName(typ.Obj().Name())), nil
 	case *types.Union:
 		var unionExpr ast.Expr
 		for i := range typ.Len() {
@@ -733,7 +745,7 @@ func (tc *TypeConverter) convertTuple(tuple *types.Tuple, variadic bool) (*ast.F
 		}
 		field := &ast.Field{Type: expr}
 		if name := v.Name(); name != "" {
-			field.Names = []*ast.Ident{ast.NewIdent(name)}
+			field.Names = []*ast.Ident{ast.NewIdent(tc.bindingName(name))}
 		}
 		fields.List = append(fields.List, field)
 	}

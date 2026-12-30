@@ -88,6 +88,26 @@ func parseDirective(comment string) (directiveParamMap, bool) {
 	return m, true
 }
 
+// HasDirective reports whether any declaration carries a controlflow
+// directive. Preparing a package before SSA construction uses it to decide
+// whether generated references can be affected at all.
+func HasDirective(files []*ast.File) bool {
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			funcDecl, ok := decl.(*ast.FuncDecl)
+			if !ok || funcDecl.Doc == nil || funcDecl.Body == nil {
+				continue
+			}
+			for _, comment := range funcDecl.Doc.List {
+				if _, hasDirective := parseDirective(comment.Text); hasDirective {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // unsupportedRange reports why fn or a nested function needs native range
 // semantics. go/ssa lowers a range-over-func loop with a defer using a synthetic
 // ssa:deferstack() call in the enclosing function and attaches the load of that

@@ -140,6 +140,16 @@ stderr 'collide p:a r:ok 3 42 global:OK9 IMP3'
 stderr 'promoted foreign 91'
 stderr 'boxed constants true true true true'
 stderr 'constant operands true false true 1 4'
+stderr 'predeclared shadow a 9 2 6 2 6 5 5 2 true false 7 0 0 5'
+stderr 'predeclared shadow b 9 2 10 2 10 2 10 2 8 2 6 0 6 5 7 3 5 2'
+
+# Package-level declarations named like predeclared identifiers shadow the
+# generated file's unqualified references to them. In this package the user
+# code spells no basic type, so the names remain shadowed while the converter
+# still emits them.
+exec garble build -o=predeclared-bin$exe ./predeclared
+exec ./predeclared-bin$exe
+stdout '116 5 16 true false 2.5 111'
 
 # An unexported foreign type with an exported generic method still crosses a
 # block boundary through its ordinary methods: an emulated interface cannot
@@ -1422,6 +1432,24 @@ func main() {
 	println("promoted foreign", promotedForeign())
 	println("boxed constants", boxedConstants())
 	println("constant operands", constantOperands())
+	println("predeclared shadow a",
+		shadowParamNew(7, true), shadowParamNew(2, false),
+		shadowResultNew(true), shadowResultNew(false),
+		shadowRecv{5}.shadowRecvNew(true), shadowRecv{5}.shadowRecvNew(false),
+		shadowTypeParamNew[int](true), shadowTypeParamNew[int](false),
+		shadowTypeParamInt[int](true), shadowTypeParamInt[int](false),
+		shadowParamTrue(7, true), shadowParamTrue(7, false),
+		shadowParamFalse(5, false), shadowParamFalse(5, true))
+	println("predeclared shadow b",
+		shadowParamString(7, true), shadowParamString(2, false),
+		shadowMapLen(7, map[string]int{"a": 3}, true), shadowMapLen(2, nil, false),
+		shadowMapAppend(7, map[string]int{"a": 3}, true), shadowMapAppend(2, nil, false),
+		shadowMapBool(7, map[string]int{"a": 3}, true), shadowMapBool(2, nil, false),
+		shadowParamNil(7, true), shadowParamNil(2, false),
+		shadowClosureParamNew(true), shadowClosureParamNew(false),
+		shadowClosureFree(4, true), shadowClosureFree(4, false),
+		shadowResultDefer(true), shadowResultDefer(false),
+		shadowBox[int]{}.shadowBoxVal(true), shadowBox[int]{}.shadowBoxVal(false))
 }
 
 // A constant of another package's unexported named basic type keeps its
@@ -1567,6 +1595,229 @@ func collideImportName(___garble_import0 int) string {
 		return strings.ToUpper("imp") + string(rune('0'+___garble_import0))
 	}
 	return "imp:none"
+}
+
+// The following functions keep their user-scope names in the generated file
+// while it is type checked before obfuscation. A parameter, named result,
+// receiver, type parameter, closure parameter or free variable spelled like a
+// predeclared identifier the converter emits must not capture that reference.
+
+// A parameter named like the predeclared new.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func shadowParamNew(new int, flag bool) int {
+	if flag {
+		x := new + 1
+		p := &x
+		return *p + 1
+	}
+	return new
+}
+
+// A named result named like the predeclared new.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func shadowResultNew(flag bool) (new int) {
+	if flag {
+		x := 5
+		p := &x
+		new = *p + 1
+		return
+	}
+	return 2
+}
+
+type shadowRecv struct{ V int }
+
+// A receiver named like the predeclared new.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func (new shadowRecv) shadowRecvNew(flag bool) int {
+	if flag {
+		x := new.V + 1
+		p := &x
+		return *p
+	}
+	return new.V
+}
+
+// A type parameter named like the predeclared new.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func shadowTypeParamNew[new any](flag bool) int {
+	if flag {
+		x := 5
+		p := &x
+		return *p
+	}
+	return 2
+}
+
+// A type parameter named like the predeclared int.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func shadowTypeParamInt[int any](flag bool) bool {
+	if flag {
+		return 1 == 1
+	}
+	return 2 == 3
+}
+
+// A parameter named like the predeclared true.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func shadowParamTrue(true int, flag bool) int {
+	b := 1 == 1
+	if b && flag {
+		return true
+	}
+	return 0
+}
+
+// A parameter named like the predeclared false.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func shadowParamFalse(false int, flag bool) int {
+	b := 1 == 2
+	if b {
+		return false + 1
+	}
+	if flag {
+		return false
+	}
+	return 0
+}
+
+type shadowStr = string
+
+func shadowBytes() []byte { return []byte("hi") }
+
+// A parameter named like the predeclared string.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func shadowParamString(string int, flag bool) int {
+	if flag {
+		s := shadowStr(shadowBytes())
+		return len(s) + string
+	}
+	return string
+}
+
+// A parameter named like the predeclared len in a map range.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func shadowMapLen(len int, m map[string]int, flag bool) int {
+	if flag {
+		total := len
+		for _, v := range m {
+			total += v
+		}
+		return total
+	}
+	return len
+}
+
+// A parameter named like the predeclared append in a map range.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func shadowMapAppend(append int, m map[string]int, flag bool) int {
+	if flag {
+		total := append
+		for _, v := range m {
+			total += v
+		}
+		return total
+	}
+	return append
+}
+
+// A parameter named like the predeclared bool in a map range.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func shadowMapBool(bool int, m map[string]int, flag bool) int {
+	if flag {
+		total := bool
+		for _, v := range m {
+			total += v
+		}
+		return total
+	}
+	return bool
+}
+
+// A parameter named like the predeclared nil.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func shadowParamNil(nil int, flag bool) int {
+	var p *int
+	if flag {
+		x := nil + 1
+		p = &x
+		return *p
+	}
+	if p == p {
+		return nil
+	}
+	return nil
+}
+
+// A closure parameter named like the predeclared new.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func shadowClosureParamNew(flag bool) int {
+	if flag {
+		fn := func(new int) int {
+			x := new + 1
+			p := &x
+			return *p
+		}
+		return fn(5)
+	}
+	return 0
+}
+
+// A captured free variable named like the predeclared new.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func shadowClosureFree(new int, flag bool) int {
+	g := func() int {
+		x := new + 1
+		p := &x
+		return *p
+	}
+	if flag {
+		return g() + 1
+	}
+	return g()
+}
+
+// A named result named like the predeclared new with a deferred update.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func shadowResultDefer(flag bool) (new int) {
+	defer func() { new += 1 }()
+	if flag {
+		x := 5
+		p := &x
+		new = *p + 1
+		return
+	}
+	new = 2
+	return
+}
+
+type shadowBox[new any] struct{ V new }
+
+// A generic receiver type parameter named like the predeclared new.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func (b shadowBox[new]) shadowBoxVal(flag bool) int {
+	if flag {
+		x := 5
+		p := &x
+		return *p
+	}
+	return 2
 }
 -- stores/other/other.go --
 package other
@@ -1730,6 +1981,66 @@ type PromotedGeneric[T any] struct{ *hiddenGeneric[T] }
 
 func NewPromotedGeneric[T any](v T) *PromotedGeneric[T] {
 	return &PromotedGeneric[T]{hiddenGeneric: &hiddenGeneric[T]{V: v}}
+}
+-- predeclared/other/other.go --
+package other
+
+type M map[string]int
+
+func NewMap() M { return M{"a": 3} }
+-- predeclared/more.go --
+package main
+
+var (
+	len     = 7
+	append  = 8
+	make    = 9
+	copy    = 13
+	panic   = 14
+	complex = 15
+	float64 = 16
+	uint8   = 17
+)
+-- predeclared/main.go --
+package main
+
+import (
+	"fmt"
+
+	"test/main/predeclared/other"
+)
+
+var (
+	int    = 3
+	string = 4
+	bool   = 5
+	new    = 6
+	nil    = 10
+	true   = 11
+	false  = 12
+)
+
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func main() {
+	m := other.NewMap()
+	total := int
+	for _, v := range m {
+		total += v
+	}
+	s := string + len + append + make + nil + true + false + copy + panic + complex
+	x := total + new + s
+	fl := 1.5
+	z := "hi"[0]
+	if x > 0 {
+		y := x + 1
+		p := &y
+		x = *p
+		fl = 2.5
+		z = "yo"[1]
+	}
+	eq := 1 == 1
+	ne := 1 == 2
+	fmt.Println(x, bool, float64, eq, ne, fl, z)
 }
 -- main.stderr --
 LittleEndian
