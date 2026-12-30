@@ -41,6 +41,47 @@ func TestExportedMethodNamesAcrossPackages(t *testing.T) {
 	}
 }
 
+func TestGenericMethodNameConstants(t *testing.T) {
+	const src = `package p
+
+const methodConst = "ConstLookup"
+
+type Box[T any] struct{}
+
+func GenericLiteral[X any](x X) string { return "GenericLiteral" }
+func GenericConcat[X any](x X) string { return "Generic" + "Concat" }
+func GenericConst[X any](x X) string { return methodConst }
+func (Box[T]) Method() string { return "GenericMethod" }
+func (Box[T]) OwnParam[U any]() string { return "GenericOwn" }
+func Plain() string { return "PlainControl" }
+func Unrelated[X any](x X) string { return "not a method" }
+func Unexported[X any](x X) string { return "sealed" }
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "p.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{
+		Types: make(map[ast.Expr]types.TypeAndValue),
+		Defs:  make(map[*ast.Ident]types.Object),
+	}
+	if _, err := new(types.Config).Check("p", fset, []*ast.File{file}, info); err != nil {
+		t.Fatal(err)
+	}
+	got := collectGenericMethodNameConstants([]*ast.File{file}, info)
+	for _, name := range []string{"GenericLiteral", "GenericConcat", "ConstLookup", "GenericMethod", "GenericOwn"} {
+		if !got[name] {
+			t.Fatalf("missing generic method-name constant %q in %v", name, got)
+		}
+	}
+	for _, name := range []string{"PlainControl", "sealed"} {
+		if got[name] {
+			t.Fatalf("unrelated constant %q recorded in %v", name, got)
+		}
+	}
+}
+
 func TestCompilerMethodNames(t *testing.T) {
 	oldCache, oldTemp := sharedCache, sharedTempDir
 	t.Cleanup(func() { sharedCache, sharedTempDir = oldCache, oldTemp })
@@ -55,7 +96,7 @@ func TestCompilerMethodNames(t *testing.T) {
 	if _, err := new(types.Config).Check("p", fset, []*ast.File{file}, info); err != nil {
 		t.Fatal(err)
 	}
-	names := compilerMethodNames(t, info)
+	names := compilerMethodNames(t, info, nil)
 	if names["CrossPackageMethod"] != obfuscatedMethodName("CrossPackageMethod") {
 		t.Fatalf("missing evaluated method constant: %v", names)
 	}
@@ -64,9 +105,9 @@ func TestCompilerMethodNames(t *testing.T) {
 	}
 }
 
-func compilerMethodNames(t *testing.T, info *types.Info) map[string]string {
+func compilerMethodNames(t *testing.T, info *types.Info, genericNames map[string]bool) map[string]string {
 	t.Helper()
-	path, err := writeCompilerMethodNames(info)
+	path, err := writeCompilerMethodNames(info, genericNames)
 	if err != nil {
 		t.Fatal(err)
 	}
