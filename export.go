@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/build/constraint"
 	"go/printer"
 	"go/scanner"
@@ -147,9 +148,12 @@ func exportPackageErrors(pkgs []*packages.Package) error {
 }
 
 type sourceExporter struct {
-	module   string
-	paths    map[string]string
-	embedded map[string]bool
+	module    string
+	moduleDir string
+	paths     map[string]string
+	embedded  map[string]bool
+	sources   map[string]bool
+	targets   []exportTarget
 }
 
 func (e *sourceExporter) name(obj types.Object) string {
@@ -294,7 +298,9 @@ func (e *sourceExporter) writePackage(root string, pkg *packages.Package) error 
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return fmt.Errorf("export: invalid embedded file: %s", name)
 		}
-		if strings.HasSuffix(name, ".go") {
+		if goSource, err := e.embeddedGoSource(name); err != nil {
+			return err
+		} else if goSource {
 			return fmt.Errorf("export cannot embed Go source: %s", name)
 		}
 		if err := exportCopyFile(name, filepath.Join(dir, rel)); err != nil {
@@ -302,6 +308,47 @@ func (e *sourceExporter) writePackage(root string, pkg *packages.Package) error 
 		}
 	}
 	return nil
+}
+
+// embeddedGoSource reports whether an embedded .go file would be compiled as
+// Go source in the exported module. Assets under directories ignored by Go
+// package patterns or excluded by every exported build's constraints stay
+// plaintext data; compiled package sources and test files must stay rejected.
+func (e *sourceExporter) embeddedGoSource(name string) (bool, error) {
+	if !strings.HasSuffix(name, ".go") {
+		return false, nil
+	}
+	if e.sources[filepath.Clean(name)] {
+		return true, nil
+	}
+	rel, err := filepath.Rel(e.moduleDir, name)
+	if err != nil || !filepath.IsLocal(rel) {
+		return true, nil
+	}
+	if dir := filepath.ToSlash(filepath.Dir(rel)); dir != "." {
+		for _, part := range strings.Split(dir, "/") {
+			if part == "testdata" || part == "vendor" || strings.HasPrefix(part, ".") || strings.HasPrefix(part, "_") {
+				return false, nil
+			}
+		}
+	}
+	for _, target := range e.targets {
+		ctxt := build.Default
+		ctxt.GOOS, ctxt.GOARCH = target.GOOS, target.GOARCH
+		ctxt.CgoEnabled = false
+		ctxt.BuildTags = nil
+		if target.Tags != "" {
+			ctxt.BuildTags = strings.Split(target.Tags, ",")
+		}
+		match, err := ctxt.MatchFile(filepath.Dir(name), filepath.Base(name))
+		if err != nil {
+			return true, err
+		}
+		if match {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func exportComments(file *ast.File, fset *token.FileSet, legacyEnd int) {
