@@ -83,6 +83,12 @@ type pkgCache struct {
 	// their original spellings, even if the objects are declared elsewhere.
 	ReflectObjectNames map[string]string
 
+	// MethodNameConstants holds exported identifier string constants evaluated in
+	// generic function bodies. A generic body is compiled only where it is
+	// instantiated, so the importing package's compiler method-name map has to
+	// include the constants of the declaring package in its import graph.
+	MethodNameConstants map[string]bool
+
 	// PureConstructors records body-proven value constructors by Func.FullName.
 	PureConstructors map[string]bool
 }
@@ -141,6 +147,7 @@ type reflectCallback struct {
 
 func (c *pkgCache) CopyFrom(c2 pkgCache) {
 	maps.Copy(c.PureConstructors, c2.PureConstructors)
+	maps.Copy(c.MethodNameConstants, c2.MethodNameConstants)
 	for name, params := range c2.ReflectAPIs {
 		mergeReflectParams(c.ReflectAPIs, name, params)
 	}
@@ -325,18 +332,19 @@ func computePkgCache(fsCache *cache.Cache, lpkg *listedPackage, pkg *types.Packa
 			"reflect.TypeOf":  {0: true},
 			"reflect.ValueOf": {0: true},
 		},
-		ReflectTypeParams:  map[string]map[int]bool{},
-		ReflectedObjects:   map[string]bool{},
-		ReflectObjectNames: map[string]string{},
-		PureConstructors:   map[string]bool{},
+		ReflectTypeParams:   map[string]map[int]bool{},
+		ReflectedObjects:    map[string]bool{},
+		ReflectObjectNames:  map[string]string{},
+		PureConstructors:    map[string]bool{},
+		MethodNameConstants: collectGenericMethodNameConstants(files, info),
 	}
 	constructors := flagLiterals && !isRuntimePkgPath(lpkg.baseImportPath())
 	// Standard packages with no reflection dependency cannot contribute reflected
 	// names. Non-standard packages may still forward models to an interface whose
 	// implementation is found downstream, so retain their call edges.
-	if !lpkg.hasDep("reflect") && lpkg.Standard && !constructors {
-		return computed, nil
-	}
+	reflectAnalysis := lpkg.hasDep("reflect") || !lpkg.Standard || constructors
+	// Generic function bodies travel in export data to their instantiation site,
+	// so every package carries the method-name constants its importers need.
 	for _, imp := range lpkg.Imports {
 		if imp == "C" {
 			// `go list -json` shows "C" in Imports but not Deps.
@@ -358,6 +366,12 @@ func computePkgCache(fsCache *cache.Cache, lpkg *listedPackage, pkg *types.Packa
 		// Merge rather than decode onto computed,
 		// as msgp replaces maps rather than merging into them.
 		computed.CopyFrom(loaded)
+	}
+	if !reflectAnalysis {
+		if err := putPkgCache(fsCache, lpkg, computed); err != nil {
+			return pkgCache{}, err
+		}
+		return computed, nil
 	}
 
 	if constructors {
@@ -393,14 +407,19 @@ func computePkgCache(fsCache *cache.Cache, lpkg *listedPackage, pkg *types.Packa
 	inspector.recordReflection(ssaPkg)
 	computed = inspector.result // the edge slice header can grow during analysis
 
-	data, err := computed.MarshalMsg(nil)
-	if err != nil {
-		return pkgCache{}, err
-	}
-	if err := fsCache.PutBytes(lpkg.GarbleActionID, data); err != nil {
+	if err := putPkgCache(fsCache, lpkg, computed); err != nil {
 		return pkgCache{}, err
 	}
 	return computed, nil
+}
+
+// putPkgCache writes a package's cache entry for later compilations.
+func putPkgCache(fsCache *cache.Cache, lpkg *listedPackage, computed pkgCache) error {
+	data, err := computed.MarshalMsg(nil)
+	if err != nil {
+		return err
+	}
+	return fsCache.PutBytes(lpkg.GarbleActionID, data)
 }
 
 // loadListedPkgCache loads the cache entry of a package which the current
@@ -413,14 +432,9 @@ func loadListedPkgCache(fsCache *cache.Cache, lpkg *listedPackage) (pkgCache, er
 		}
 		var loaded pkgCache
 		if _, err := loaded.UnmarshalMsg(data); err != nil {
-			return pkgCache{}, err
+			return pkgCache{}, fmt.Errorf("msgp decode: %w", err)
 		}
 		return loaded, nil
-	}
-	// Non-standard packages can forward reflected values without importing reflect.
-	// Standard packages may still contribute literal constructor summaries.
-	if !lpkg.hasDep("reflect") && lpkg.Standard && (!flagLiterals || isRuntimePkgPath(lpkg.baseImportPath())) {
-		return pkgCache{}, nil
 	}
 	// Missing or corrupted entry in the cache.
 	// Could happen if GARBLE_CACHE was emptied but GOCACHE was not.
@@ -430,7 +444,7 @@ func loadListedPkgCache(fsCache *cache.Cache, lpkg *listedPackage) (pkgCache, er
 		return pkgCache{}, err
 	}
 	origImporter := importerForPkg(lpkg)
-	pkg, info, err := typecheck(lpkg, files, origImporter, true)
+	pkg, info, err := typecheck(lpkg, files, origImporter, true, "")
 	if err != nil {
 		return pkgCache{}, err
 	}

@@ -29,19 +29,57 @@ type origPosition struct {
 	logical bool
 }
 
-// selectorDotOrigin returns the selector's original Sel position when the dot
-// shares its line. go/ast keeps no dot position, so the field identifier is
-// the position printFile uses to mark the dot, and newReverser has already
-// registered it. A selector split after its dot keeps the receiver's line,
-// which the existing positions already cover.
+// selectorDotOrigin returns the original position of the last token of the
+// selector's receiver, which the original selector dot immediately follows.
+// go/ast keeps no dot position, so printFile marks the printed dot with this
+// position; newReverser registers it as well. Stored token positions are used
+// instead of Expr.End because a renamed identifier's End is computed from its
+// obfuscated spelling and can reach the following source line.
 func selectorDotOrigin(sel *ast.SelectorExpr) token.Pos {
-	if sel.X == nil || sel.Sel == nil || !sel.X.End().IsValid() || !sel.Sel.Pos().IsValid() {
+	if sel == nil || sel.X == nil || sel.Sel == nil {
 		return token.NoPos
 	}
-	if fset.Position(sel.X.End()).Line != fset.Position(sel.Sel.Pos()).Line {
-		return token.NoPos
+	return exprLastTokenPos(sel.X)
+}
+
+// exprLastTokenPos returns the position of the last token of expr using its
+// stored token positions rather than name lengths.
+func exprLastTokenPos(expr ast.Expr) token.Pos {
+	switch x := expr.(type) {
+	case *ast.Ident:
+		return x.Pos()
+	case *ast.SelectorExpr:
+		if x.Sel != nil {
+			return x.Sel.Pos()
+		}
+	case *ast.CallExpr:
+		return x.Rparen
+	case *ast.IndexExpr:
+		return x.Rbrack
+	case *ast.IndexListExpr:
+		return x.Rbrack
+	case *ast.SliceExpr:
+		return x.Rbrack
+	case *ast.ParenExpr:
+		return x.Rparen
+	case *ast.CompositeLit:
+		return x.Rbrace
+	case *ast.TypeAssertExpr:
+		return x.Rparen
+	case *ast.StarExpr:
+		return exprLastTokenPos(x.X)
+	case *ast.UnaryExpr:
+		return exprLastTokenPos(x.X)
+	case *ast.BinaryExpr:
+		return exprLastTokenPos(x.Y)
+	case *ast.FuncLit:
+		if x.Body != nil {
+			return x.Body.Rbrace
+		}
+	case *ast.BasicLit:
+		return x.ValuePos
 	}
-	return sel.Sel.Pos()
+	return token.NoPos
 }
 
 // selectorDotPosition locates the printed dot between the receiver and the
@@ -90,10 +128,12 @@ func appendExprPositions(dst []token.Pos, node ast.Node) []token.Pos {
 		return append(dst, expr.Pos(), expr.Lbrack)
 	case *ast.TypeAssertExpr:
 		// The compiler positions a failed assertion at the dot, which has no
-		// field of its own in go/ast and directly precedes the opening
-		// parenthesis in printed code.
-		dot := token.NoPos
-		if expr.Lparen.IsValid() && expr.Lparen > 1 {
+		// field of its own in go/ast. The dot directly follows the receiver's
+		// final token, so anchor it there: Lparen-1 drifts to the opening
+		// parenthesis's line when a newline or comment separates the two, and
+		// a renamed receiver's End is computed from its longer spelling.
+		dot := exprLastTokenPos(expr.X)
+		if !dot.IsValid() && expr.Lparen.IsValid() && expr.Lparen > 1 {
 			dot = expr.Lparen - 1
 		}
 		return append(dst, expr.Pos(), dot)
