@@ -491,6 +491,29 @@ package library
 
 func deadRace() {}
 
+-- source/dead_release.go --
+//go:build go1.21 && !go1.20
+
+package library
+
+import "C"
+
+func deadRelease() {}
+
+-- source/dead_release_race.go --
+//go:build go1.10 && !go1.9 && race
+
+package library
+
+func deadReleaseRace() {}
+
+-- source/dead_release_module.go --
+//go:build go1.22 && !go1.23 && race
+
+package library
+
+func deadReleaseModule() {}
+
 -- source/badlink/linkname.go --
 package library
 

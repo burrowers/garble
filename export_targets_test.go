@@ -334,6 +334,43 @@ func TestExportRejectsUnsupportedBuildMode(t *testing.T) {
 	}
 }
 
+func TestExportReleaseTagSatisfiability(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		file    string
+		body    string
+		wantErr string
+	}{
+		{"impossible order", "impossible.go", "//go:build go1.21 && !go1.20\n\npackage p\n\nimport \"C\"\n", ""},
+		{"impossible numeric order", "numeric.go", "//go:build go1.10 && !go1.9 && race\n\npackage p\n", ""},
+		{"impossible same tag", "same.go", "//go:build go1.21 && !go1.21 && race\n\npackage p\n", ""},
+		{"satisfiable order", "older.go", "//go:build go1.20 && !go1.21 && race\n\npackage p\n", `build tag "race" is not supported`},
+		{"future release", "future.go", "//go:build go1.30 && race\n\npackage p\n", `build tag "race" is not supported`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			module := &packages.Module{Dir: dir, Path: "example.com/m"}
+			root := &packages.Package{Module: module, IgnoredFiles: []string{
+				writeTestFileIn(t, dir, tt.file, tt.body),
+			}}
+			tags, err := newExportTags([]string{"linux/amd64"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = tags.discover([]*packages.Package{root})
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("discover error = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("discover error = %v, want containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestExportTagGroups(t *testing.T) {
 	dir := t.TempDir()
 	const alternatives = "a || b || c || d || e || f || g || h || i || j"
