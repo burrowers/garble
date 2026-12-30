@@ -121,6 +121,10 @@ type reflectInspector struct {
 	// dependency summaries use for their callee. A parameter a callee stores
 	// into its own container only exists as the argument of these calls.
 	calleeCallSites map[string][]*ssa.CallCommon
+	// globalCalls holds the calls this package passes a package-level
+	// variable to. A global has no referrers, so these calls would otherwise
+	// be unreachable when the variable is read through reflection.
+	globalCalls map[*ssa.Global][]*ssa.CallCommon
 	// A generic function value can be invoked indirectly. Index its type
 	// arguments where it is used, before we lose the static callee.
 	instantiatedValues []instantiatedValue
@@ -304,6 +308,7 @@ func (ri *reflectInspector) indexCallSites(ssaPkg *ssa.Package) {
 	}
 	ri.callSites = make(map[receiverPath][]*ssa.CallCommon)
 	ri.calleeCallSites = make(map[string][]*ssa.CallCommon)
+	ri.globalCalls = make(map[*ssa.Global][]*ssa.CallCommon)
 	var operands []*ssa.Value
 	scanPackageInstrs(ssaPkg, func(fun *ssa.Function, inst ssa.Instruction) {
 		operands = inst.Operands(operands[:0])
@@ -326,6 +331,11 @@ func (ri *reflectInspector) indexCallSites(ssaPkg *ssa.Package) {
 		}
 		if name := staticCallName(call.Common()); name != "" {
 			ri.calleeCallSites[name] = append(ri.calleeCallSites[name], call.Common())
+		}
+		for _, arg := range call.Common().Args {
+			if global := globalOfAddr(arg); global != nil {
+				ri.globalCalls[global] = append(ri.globalCalls[global], call.Common())
+			}
 		}
 		recv := callReceiver(call.Common())
 		if recv == nil {
@@ -425,6 +435,35 @@ func (ri *reflectInspector) indexParamSummaries() {
 	}
 	for _, store := range ri.result.ReflectContainerStores {
 		ri.containerStores[store.Func] = append(ri.containerStores[store.Func], store)
+	}
+	// maps.Copy writes the source entries through a range over the source
+	// map, slices.Insert and slices.Replace write the inserted values through
+	// builtin copy and append, maps.Clone copies the map through a runtime
+	// call, and slices.Concat builds a new slice from the elements of each
+	// input slice. The standard library packages which declare them do not
+	// depend on reflect, so their records are not computed and the transfers
+	// are seeded here. A recorded entry for the same function, from a build
+	// which did analyze them, is kept alongside.
+	for _, store := range []reflectContainerStore{
+		{Func: "maps.Copy", Param: 1, Container: 0},
+		{Func: "slices.Insert", Param: 2, Container: 0},
+		{Func: "slices.Replace", Param: 3, Container: 0},
+	} {
+		if !slices.Contains(ri.containerStores[store.Func], store) {
+			ri.containerStores[store.Func] = append(ri.containerStores[store.Func], store)
+		}
+	}
+	for _, result := range []reflectResultParam{
+		{Func: "maps.Clone", Param: 0, Result: 0},
+		{Func: "slices.Concat", Param: 0, Result: 0},
+		{Func: "slices.Insert", Param: 0, Result: 0},
+		{Func: "slices.Insert", Param: 2, Result: 0},
+		{Func: "slices.Replace", Param: 0, Result: 0},
+		{Func: "slices.Replace", Param: 3, Result: 0},
+	} {
+		if !slices.Contains(ri.resultParams[result.Func], result) {
+			ri.resultParams[result.Func] = append(ri.resultParams[result.Func], result)
+		}
 	}
 }
 
@@ -943,7 +982,52 @@ func (ri *reflectInspector) paramSources(fun *ssa.Function, value ssa.Value) []i
 				for _, arg := range value.Call.Args {
 					walk(arg)
 				}
+				return
 			}
+			// A recorded result summary says the result carries values from
+			// those parameters, as slices.Insert returns its slice.
+			if name := staticCallName(&value.Call); name != "" {
+				for _, returned := range ri.resultParams[name] {
+					if returned.Result != 0 {
+						continue
+					}
+					if argPos := callArgPos(&value.Call, returned.Param, false); argPos >= 0 {
+						walk(value.Call.Args[argPos])
+					}
+				}
+			}
+		case *ssa.Extract:
+			// Range keys and values, and comma-ok results, arrive as extracts
+			// of an iterator or a lookup which names the container.
+			switch tuple := value.Tuple.(type) {
+			case *ssa.Next:
+				if !tuple.IsString {
+					walk(tuple.Iter)
+				}
+			case *ssa.Lookup:
+				if value.Index == 0 {
+					walk(tuple)
+				}
+			case *ssa.UnOp:
+				if value.Index == 0 {
+					walk(tuple)
+				}
+			case *ssa.TypeAssert:
+				if value.Index == 0 {
+					walk(tuple)
+				}
+			}
+		case *ssa.Next:
+			// Keys and values read by a range over a map belong to the map.
+			if !value.IsString {
+				walk(value.Iter)
+			}
+		case *ssa.Range:
+			// The iterator reads the map its range instruction was given.
+			walk(value.X)
+		case *ssa.Lookup:
+			// A lookup reads an element of the container it indexes.
+			walk(value.X)
 		case *ssa.Index:
 			// An element of an array value a parameter supplied belongs to
 			// the caller's argument, as one read through an address does.
@@ -2024,6 +2108,9 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 		for _, store := range ri.globalParamStores[globalPositionName(val)] {
 			ri.markStoredArgument(fun, store, visited)
 		}
+		// A callee can write its parameters into a container this package
+		// passed, including a package-level variable, which has no referrers.
+		ri.markGlobalContainerStoreCalls(fun, val, visited)
 	case *ssa.Parameter:
 		// this only finds the parameters who want to be found,
 		// otherwise relatedParam is used for more in depth analysis
@@ -2360,6 +2447,28 @@ func (ri *reflectInspector) markContainerStoreArguments(fun *ssa.Function, call 
 	}
 }
 
+// markGlobalContainerStoreCalls marks the arguments this package passes to a
+// callee which stores them into a container position holding a package-level
+// variable, whose calls cannot be reached through referrers.
+func (ri *reflectInspector) markGlobalContainerStoreCalls(fun *ssa.Function, global *ssa.Global, visited map[ssa.Value]bool) {
+	for _, call := range ri.globalCalls[global] {
+		name := staticCallName(call)
+		if name == "" {
+			continue
+		}
+		for _, store := range ri.containerStores[name] {
+			if store.Channel {
+				continue
+			}
+			argPos := callArgPos(call, store.Container, store.Recv)
+			if argPos < 0 || globalOfAddr(call.Args[argPos]) != global {
+				continue
+			}
+			ri.markCallArgument(fun, call, store.Param, visited)
+		}
+	}
+}
+
 // callArgPos returns the argument index for a receiver or declared parameter.
 func callArgPos(call *ssa.CallCommon, param int, recv bool) int {
 	sig := call.Signature()
@@ -2534,6 +2643,11 @@ func hasInterfaceDataImpl(t types.Type, seen map[types.Type]bool) bool {
 	seen[t] = true
 	switch t := t.(type) {
 	case *types.Interface:
+		return true
+	case *types.TypeParam:
+		// A generic function declares its body once, and the instantiation
+		// which substitutes the type parameter is unknown here, so a value
+		// of a type parameter can hold interface data at its call sites.
 		return true
 	case *types.Alias:
 		return hasInterfaceDataImpl(t.Rhs(), seen)

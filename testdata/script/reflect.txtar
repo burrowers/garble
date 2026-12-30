@@ -3415,6 +3415,14 @@ func RangeFirstSlice(s []any) any {
 // CopySlices copies the source slice into the caller's destination slice.
 func CopySlices(dst, src []any) { copy(dst, src) }
 
+// CopyRangeMap copies the source map into the caller's destination map
+// through a range over the source parameter.
+func CopyRangeMap(dst, src map[string]any) {
+	for k, v := range src {
+		dst[k] = v
+	}
+}
+
 // CopyThrough forwards its arguments to CopySlices in this package.
 func CopyThrough(dst, src []any) { CopySlices(dst, src) }
 
@@ -3452,7 +3460,9 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -3485,6 +3495,86 @@ func (h *callerIfaceSliceHolder) PutCallerSlice(dst []any, v any) { dst[0] = v }
 type callerSlicePayload struct {
 	CallerSliceAlpha string
 	CallerSliceBeta  int
+}
+
+type callerCloneMapPayload struct {
+	CallerCloneMapAlpha string
+	CallerCloneMapBeta  int
+}
+
+type callerCloneNamedPayload struct {
+	CallerCloneNamedAlpha string
+	CallerCloneNamedBeta  int
+}
+
+type callerConcatPayload struct {
+	CallerConcatAlpha string
+	CallerConcatBeta  int
+}
+
+type callerConcatNamedPayload struct {
+	CallerConcatNamedAlpha string
+	CallerConcatNamedBeta  int
+}
+
+type callerMapsCopyPayload struct {
+	CallerMapsCopyAlpha string
+	CallerMapsCopyBeta  int
+}
+
+type callerMapsCopyGlobalPayload struct {
+	CallerMapsCopyGlobalAlpha string
+	CallerMapsCopyGlobalBeta  int
+}
+
+type callerMapsCopyNamedPayload struct {
+	CallerMapsCopyNamedAlpha string
+	CallerMapsCopyNamedBeta  int
+}
+
+type callerMapsCopyKeyPayload struct {
+	CallerMapsCopyKeyAlpha string
+	CallerMapsCopyKeyBeta  int
+}
+
+type callerMapsCopyKeyValuePayload struct {
+	CallerMapsCopyKeyValueAlpha string
+	CallerMapsCopyKeyValueBeta  int
+}
+
+type callerMapsCopyHelperPayload struct {
+	CallerMapsCopyHelperAlpha string
+	CallerMapsCopyHelperBeta  int
+}
+
+type callerRangedMapPayload struct {
+	CallerRangedMapAlpha string
+	CallerRangedMapBeta  int
+}
+
+type callerGenericCopyPayload struct {
+	CallerGenericCopyAlpha string
+	CallerGenericCopyBeta  int
+}
+
+type callerForeignRangePayload struct {
+	CallerForeignRangeAlpha string
+	CallerForeignRangeBeta  int
+}
+
+type callerSliceInsertNamedPayload struct {
+	CallerSliceInsertNamedAlpha string
+	CallerSliceInsertNamedBeta  int
+}
+
+type callerSliceReplaceNamedPayload struct {
+	CallerSliceReplaceNamedAlpha string
+	CallerSliceReplaceNamedBeta  int
+}
+
+type callerSliceInsertHelperPayload struct {
+	CallerSliceInsertHelperAlpha string
+	CallerSliceInsertHelperBeta  int
 }
 
 type callerMapPayload struct {
@@ -3589,6 +3679,37 @@ func storeCallerMapSame(m map[string]any, v any) {
 	m["k"] = v
 }
 
+type callerAnySlice []any
+
+var callerCopyGlobalMap = map[string]any{}
+
+func copyCallerMap(dst, src map[string]any) { maps.Copy(dst, src) }
+
+func fillCallerMap(dst map[string]any, v any) {
+	copyCallerMap(dst, map[string]any{"k": v})
+}
+
+func copyCallerRange(dst, src map[string]any) {
+	for k, v := range src {
+		dst[k] = v
+	}
+}
+
+func copyCallerGeneric[K comparable, V any](dst, src map[K]V) {
+	for k, v := range src {
+		dst[k] = v
+	}
+}
+
+func insertCallerNamed(s callerAnySlice, v any) callerAnySlice {
+	return slices.Insert[callerAnySlice, any](s, 0, v)
+}
+
+func insertCallerDiscard(s []any, v any) {
+	out := slices.Insert(s, 0, v)
+	_ = out
+}
+
 func reportTypeField(kind, route string, value any, field string) {
 	t := reflect.TypeOf(value)
 	f, ok := t.FieldByName(field)
@@ -3599,6 +3720,70 @@ func checkCallerContainers() {
 	slice := make([]any, 1)
 	foreignstore.StoreCallerSlice(slice, callerSlicePayload{CallerSliceAlpha: "a", CallerSliceBeta: 1})
 	reportTypeField("caller container", "slice", slice[0], "CallerSliceAlpha")
+
+	mapCopied := map[string]any{}
+	maps.Copy(mapCopied, map[string]any{"k": callerMapsCopyPayload{CallerMapsCopyAlpha: "l", CallerMapsCopyBeta: 12}})
+	reportTypeField("caller container", "maps copy", mapCopied["k"], "CallerMapsCopyAlpha")
+
+	maps.Copy(callerCopyGlobalMap, map[string]any{"k": callerMapsCopyGlobalPayload{CallerMapsCopyGlobalAlpha: "m", CallerMapsCopyGlobalBeta: 13}})
+	reportTypeField("caller container", "maps copy global", callerCopyGlobalMap["k"], "CallerMapsCopyGlobalAlpha")
+
+	type callerNamedMap map[string]any
+	namedCopied := callerNamedMap{}
+	maps.Copy[callerNamedMap, map[string]any](namedCopied, map[string]any{"k": callerMapsCopyNamedPayload{CallerMapsCopyNamedAlpha: "n", CallerMapsCopyNamedBeta: 14}})
+	reportTypeField("caller container", "maps copy named", namedCopied["k"], "CallerMapsCopyNamedAlpha")
+
+	keyCopied := map[any]any{}
+	maps.Copy(keyCopied, map[any]any{
+		callerMapsCopyKeyPayload{CallerMapsCopyKeyAlpha: "o", CallerMapsCopyKeyBeta: 15}: callerMapsCopyKeyValuePayload{CallerMapsCopyKeyValueAlpha: "p", CallerMapsCopyKeyValueBeta: 16},
+	})
+	for k, v := range keyCopied {
+		reportTypeField("caller container", "maps copy key", k, "CallerMapsCopyKeyAlpha")
+		reportTypeField("caller container", "maps copy value", v, "CallerMapsCopyKeyValueAlpha")
+	}
+
+	helperCopied := map[string]any{}
+	fillCallerMap(helperCopied, callerMapsCopyHelperPayload{CallerMapsCopyHelperAlpha: "q", CallerMapsCopyHelperBeta: 17})
+	reportTypeField("caller container", "maps copy helper", helperCopied["k"], "CallerMapsCopyHelperAlpha")
+
+	rangedCopied := map[string]any{}
+	copyCallerRange(rangedCopied, map[string]any{"k": callerRangedMapPayload{CallerRangedMapAlpha: "r", CallerRangedMapBeta: 18}})
+	reportTypeField("caller container", "ranged map", rangedCopied["k"], "CallerRangedMapAlpha")
+
+	genericCopied := map[string]any{}
+	copyCallerGeneric(genericCopied, map[string]any{"k": callerGenericCopyPayload{CallerGenericCopyAlpha: "w", CallerGenericCopyBeta: 23}})
+	reportTypeField("caller container", "generic ranged map", genericCopied["k"], "CallerGenericCopyAlpha")
+
+	foreignRangeCopied := map[string]any{}
+	foreignstore.CopyRangeMap(foreignRangeCopied, map[string]any{"k": callerForeignRangePayload{CallerForeignRangeAlpha: "s", CallerForeignRangeBeta: 19}})
+	reportTypeField("caller container", "foreign ranged map", foreignRangeCopied["k"], "CallerForeignRangeAlpha")
+
+	inserted := callerAnySlice{}
+	inserted = insertCallerNamed(inserted, callerSliceInsertNamedPayload{CallerSliceInsertNamedAlpha: "t", CallerSliceInsertNamedBeta: 20})
+	reportTypeField("caller container", "slices insert named", inserted[0], "CallerSliceInsertNamedAlpha")
+
+	replaced := callerAnySlice{nil}
+	replaced = slices.Replace[callerAnySlice, any](replaced, 0, 1, callerSliceReplaceNamedPayload{CallerSliceReplaceNamedAlpha: "u", CallerSliceReplaceNamedBeta: 21})
+	reportTypeField("caller container", "slices replace named", replaced[0], "CallerSliceReplaceNamedAlpha")
+
+	insertDiscarded := make([]any, 0, 2)
+	insertCallerDiscard(insertDiscarded, callerSliceInsertHelperPayload{CallerSliceInsertHelperAlpha: "v", CallerSliceInsertHelperBeta: 22})
+	reportTypeField("caller container", "slices insert helper", insertDiscarded[:1][0], "CallerSliceInsertHelperAlpha")
+
+	clonedMap := maps.Clone(map[string]any{"k": callerCloneMapPayload{CallerCloneMapAlpha: "y", CallerCloneMapBeta: 24}})
+	reportTypeField("caller container", "maps clone", clonedMap["k"], "CallerCloneMapAlpha")
+
+	type callerNamedMapClone map[string]any
+	namedMapSource := callerNamedMapClone{"k": callerCloneNamedPayload{CallerCloneNamedAlpha: "z", CallerCloneNamedBeta: 25}}
+	namedMapClone := maps.Clone(namedMapSource)
+	reportTypeField("caller container", "maps clone named", namedMapClone["k"], "CallerCloneNamedAlpha")
+
+	concat := slices.Concat([]any{callerConcatPayload{CallerConcatAlpha: "aa", CallerConcatBeta: 26}}, []any{"x"})
+	reportTypeField("caller container", "slices concat", concat[0], "CallerConcatAlpha")
+
+	type callerConcatSlice []any
+	namedConcat := slices.Concat(callerConcatSlice{callerConcatNamedPayload{CallerConcatNamedAlpha: "bb", CallerConcatNamedBeta: 27}}, callerConcatSlice{nil})
+	reportTypeField("caller container", "slices concat named", namedConcat[0], "CallerConcatNamedAlpha")
 
 	byMap := map[string]any{}
 	foreignstore.StoreCallerMap(byMap, callerMapPayload{CallerMapAlpha: "b", CallerMapBeta: 2})
@@ -4690,6 +4875,22 @@ local return method: {"LocalReturnMethodField":"n"}
 local return variadic: [{"LocalReturnVariadicField":"o"}]
 local return imported: {"LocalReturnImportedField":"p"}
 caller container slice: type=callerSlicePayload field=CallerSliceAlpha ok=true
+caller container maps copy: type=callerMapsCopyPayload field=CallerMapsCopyAlpha ok=true
+caller container maps copy global: type=callerMapsCopyGlobalPayload field=CallerMapsCopyGlobalAlpha ok=true
+caller container maps copy named: type=callerMapsCopyNamedPayload field=CallerMapsCopyNamedAlpha ok=true
+caller container maps copy key: type=callerMapsCopyKeyPayload field=CallerMapsCopyKeyAlpha ok=true
+caller container maps copy value: type=callerMapsCopyKeyValuePayload field=CallerMapsCopyKeyValueAlpha ok=true
+caller container maps copy helper: type=callerMapsCopyHelperPayload field=CallerMapsCopyHelperAlpha ok=true
+caller container ranged map: type=callerRangedMapPayload field=CallerRangedMapAlpha ok=true
+caller container generic ranged map: type=callerGenericCopyPayload field=CallerGenericCopyAlpha ok=true
+caller container foreign ranged map: type=callerForeignRangePayload field=CallerForeignRangeAlpha ok=true
+caller container slices insert named: type=callerSliceInsertNamedPayload field=CallerSliceInsertNamedAlpha ok=true
+caller container slices replace named: type=callerSliceReplaceNamedPayload field=CallerSliceReplaceNamedAlpha ok=true
+caller container slices insert helper: type=callerSliceInsertHelperPayload field=CallerSliceInsertHelperAlpha ok=true
+caller container maps clone: type=callerCloneMapPayload field=CallerCloneMapAlpha ok=true
+caller container maps clone named: type=callerCloneNamedPayload field=CallerCloneNamedAlpha ok=true
+caller container slices concat: type=callerConcatPayload field=CallerConcatAlpha ok=true
+caller container slices concat named: type=callerConcatNamedPayload field=CallerConcatNamedAlpha ok=true
 caller container map: type=callerMapPayload field=CallerMapAlpha ok=true
 caller container array ptr: type=callerArrayPtrPayload field=CallerArrayPtrAlpha ok=true
 caller container sync map: type=callerSyncMapPayload field=CallerSyncMapAlpha ok=true
