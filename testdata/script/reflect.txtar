@@ -3239,6 +3239,7 @@ package foreignstore
 import (
 	"sync"
 	"sync/atomic"
+	"unsafe"
 )
 
 // Box is this package's own struct type. Its Value field carries an interface
@@ -3435,6 +3436,17 @@ func CopyOwn(dst []any) {
 // CopyArrayPtr copies the source slice into the caller's array.
 func CopyArrayPtr(a *[1]any, src []any) { copy(a[:], src) }
 
+// StoreCallerUnsafe writes the value into an interface slot through an
+// unsafe.Pointer the caller supplied.
+func StoreCallerUnsafe(p unsafe.Pointer, v any) { *(*any)(p) = v }
+
+// StoreCallerUnsafeGeneric writes a type-parameter value through an
+// unsafe.Pointer the caller supplied.
+func StoreCallerUnsafeGeneric[T any](p unsafe.Pointer, v T) { *(*any)(p) = v }
+
+// StoreCallerUnsafeIndirect converts the caller's *any parameter with unsafe.
+func StoreCallerUnsafeIndirect(p *any, v any) { *(*any)(unsafe.Pointer(p)) = v }
+
 -- caller_container.go --
 package main
 
@@ -3443,6 +3455,7 @@ import (
 	"reflect"
 	"sync"
 	"sync/atomic"
+	"unsafe"
 
 	"test/main/foreignstore"
 )
@@ -3534,6 +3547,43 @@ type callerMapSamePayload struct {
 	CallerMapSameBeta  int
 }
 
+type callerUnsafeLocalPayload struct {
+	CallerUnsafeLocalAlpha string
+	CallerUnsafeLocalBeta  int
+}
+
+type callerUnsafeHelperPayload struct {
+	CallerUnsafeHelperAlpha string
+	CallerUnsafeHelperBeta  int
+}
+
+type callerUnsafeGenericPayload struct {
+	CallerUnsafeGenericAlpha string
+	CallerUnsafeGenericBeta  int
+}
+
+type callerUnsafeIndirectPayload struct {
+	CallerUnsafeIndirectAlpha string
+	CallerUnsafeIndirectBeta  int
+}
+
+type callerUnsafeSlicePayload struct {
+	CallerUnsafeSliceAlpha string
+	CallerUnsafeSliceBeta  int
+}
+
+type callerUnsafeFieldPayload struct {
+	CallerUnsafeFieldAlpha string
+	CallerUnsafeFieldBeta  int
+}
+
+type callerUnsafeGlobalPayload struct {
+	CallerUnsafeGlobalAlpha string
+	CallerUnsafeGlobalBeta  int
+}
+
+var callerUnsafeGlobal any
+
 func storeCallerSliceSame(s []any, v any) { s[0] = v }
 func storeCallerMapSame(m map[string]any, v any) {
 	m["k"] = v
@@ -3606,6 +3656,33 @@ func checkCallerContainers() {
 	sameMap := map[string]any{}
 	storeCallerMapSame(sameMap, callerMapSamePayload{CallerMapSameAlpha: "k", CallerMapSameBeta: 11})
 	reportTypeField("caller container", "map same", sameMap["k"], "CallerMapSameAlpha")
+
+	var unsafeLocal any
+	*(*any)(unsafe.Pointer(&unsafeLocal)) = callerUnsafeLocalPayload{CallerUnsafeLocalAlpha: "l", CallerUnsafeLocalBeta: 12}
+	reportTypeField("caller container", "unsafe local", unsafeLocal, "CallerUnsafeLocalAlpha")
+
+	var unsafeHelper any
+	foreignstore.StoreCallerUnsafe(unsafe.Pointer(&unsafeHelper), callerUnsafeHelperPayload{CallerUnsafeHelperAlpha: "m", CallerUnsafeHelperBeta: 13})
+	reportTypeField("caller container", "unsafe helper", unsafeHelper, "CallerUnsafeHelperAlpha")
+
+	var unsafeGeneric any
+	foreignstore.StoreCallerUnsafeGeneric(unsafe.Pointer(&unsafeGeneric), callerUnsafeGenericPayload{CallerUnsafeGenericAlpha: "n", CallerUnsafeGenericBeta: 14})
+	reportTypeField("caller container", "unsafe generic", unsafeGeneric, "CallerUnsafeGenericAlpha")
+
+	var unsafeIndirect any
+	foreignstore.StoreCallerUnsafeIndirect(&unsafeIndirect, callerUnsafeIndirectPayload{CallerUnsafeIndirectAlpha: "o", CallerUnsafeIndirectBeta: 15})
+	reportTypeField("caller container", "unsafe indirect", unsafeIndirect, "CallerUnsafeIndirectAlpha")
+
+	unsafeSlice := make([]any, 1)
+	*(*any)(unsafe.Pointer(&unsafeSlice[0])) = callerUnsafeSlicePayload{CallerUnsafeSliceAlpha: "p", CallerUnsafeSliceBeta: 16}
+	reportTypeField("caller container", "unsafe slice", unsafeSlice[0], "CallerUnsafeSliceAlpha")
+
+	unsafeHolder := &struct{ V any }{}
+	*(*any)(unsafe.Pointer(&unsafeHolder.V)) = callerUnsafeFieldPayload{CallerUnsafeFieldAlpha: "q", CallerUnsafeFieldBeta: 17}
+	reportTypeField("caller container", "unsafe field", unsafeHolder.V, "CallerUnsafeFieldAlpha")
+
+	*(*any)(unsafe.Pointer(&callerUnsafeGlobal)) = callerUnsafeGlobalPayload{CallerUnsafeGlobalAlpha: "r", CallerUnsafeGlobalBeta: 18}
+	reportTypeField("caller container", "unsafe global", callerUnsafeGlobal, "CallerUnsafeGlobalAlpha")
 }
 
 -- array_value.go --
@@ -4627,6 +4704,13 @@ caller container interface helper: type=callerIfacePayload field=CallerIfaceAlph
 caller container interface slice helper: type=callerIfaceSlicePayload field=CallerIfaceSliceAlpha ok=true
 caller container slice same: type=callerSliceSamePayload field=CallerSliceSameAlpha ok=true
 caller container map same: type=callerMapSamePayload field=CallerMapSameAlpha ok=true
+caller container unsafe local: type=callerUnsafeLocalPayload field=CallerUnsafeLocalAlpha ok=true
+caller container unsafe helper: type=callerUnsafeHelperPayload field=CallerUnsafeHelperAlpha ok=true
+caller container unsafe generic: type=callerUnsafeGenericPayload field=CallerUnsafeGenericAlpha ok=true
+caller container unsafe indirect: type=callerUnsafeIndirectPayload field=CallerUnsafeIndirectAlpha ok=true
+caller container unsafe slice: type=callerUnsafeSlicePayload field=CallerUnsafeSliceAlpha ok=true
+caller container unsafe field: type=callerUnsafeFieldPayload field=CallerUnsafeFieldAlpha ok=true
+caller container unsafe global: type=callerUnsafeGlobalPayload field=CallerUnsafeGlobalAlpha ok=true
 array value range literal: type=arrayRangeLiteralPayload field=ArrayRangeLiteralAlpha ok=true
 array value range variable: type=arrayRangeVariablePayload field=ArrayRangeVariableAlpha ok=true
 array value range named: type=arrayRangeNamedPayload field=ArrayRangeNamedAlpha ok=true
