@@ -499,7 +499,14 @@ func exportLicenses(from, to string) error {
 	for _, entry := range entries {
 		name := strings.ToUpper(entry.Name())
 		ext := filepath.Ext(name)
-		if entry.IsDir() || (ext != "" && ext != ".TXT" && ext != ".MD" && ext != ".RST") {
+		// A matching basename alone can also select source files or
+		// activation keys. Include common license suffixes explicitly.
+		if entry.IsDir() {
+			continue
+		}
+		switch ext {
+		case "", ".TXT", ".MD", ".RST", ".LESSER", ".LIB", ".APACHE", ".MIT", ".BSD", ".GPL", ".LGPL", ".MPL", ".ISC":
+		default:
 			continue
 		}
 		base := strings.TrimSuffix(name, ext)
