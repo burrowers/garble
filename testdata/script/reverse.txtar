@@ -256,6 +256,37 @@ func testSelectorPtr(s string) *testSelectorTarget {
 	return &testSelectorTarget{}
 }
 
+// A selector split after its dot whose receiver contains a decoded multi-line
+// literal still reports plain Go's dot line after reverse.
+func TestReverseLiteralSplitSelectorPanic(t *testing.T) {
+	pc, _, _, _ := runtime.Caller(0)
+	entry := runtime.FuncForPC(pc).Entry()
+	defer func() {
+		if recover() == nil {
+			t.Fatal("missing test literal split selector panic")
+		}
+		var pcs [32]uintptr
+		frames := runtime.CallersFrames(pcs[:runtime.Callers(0, pcs[:])])
+		for {
+			frame, more := frames.Next()
+			if frame.Entry == entry {
+				fmt.Printf("test literal split selector panic: %s:%d\n", frame.File, frame.Line)
+				return
+			}
+			if !more {
+				t.Fatal("missing test literal split selector panic frame")
+			}
+		}
+	}()
+	_ = testSelectorPtr(`line1
+line2
+line3
+line4
+line5
+line6`).
+		Field
+}
+
 -- reverse_external_test.go --
 package main_test
 
@@ -554,6 +585,32 @@ sel5
 sel6`).Field
 }
 
+// A selector split after its dot whose receiver contains a decoded
+// multi-line literal is still positioned at the dot line.
+//
+//go:noinline
+func literalSplitSelectorPanic() {
+	defer recoverProbe("literal split selector panic", "missing literal split selector panic", "missing literal split selector panic frame", panicEntry())
+	_ = literalSelectorPtr(`split1
+split2
+split3
+split4
+split5
+split6`).
+		Field
+}
+
+// A failed type assertion is positioned at its dot token, which stays on the
+// receiver's line even when the opening parenthesis is on a later line.
+//
+//go:noinline
+func splitAssertionPanic() {
+	defer recoverProbe("split assertion panic", "missing split assertion panic", "missing split assertion panic frame", panicEntry())
+	var value any = "wrong"
+	_ = value. /* split after dot */
+		(int)
+}
+
 -- flatten_sites.go --
 package main
 
@@ -658,6 +715,8 @@ func flattenSites() {
 	oneLineStringControl()
 	literalSendPanic()
 	literalSelectorPanic()
+	literalSplitSelectorPanic()
+	splitAssertionPanic()
 }
 
 -- case/goroutine/goroutine_site.go --
@@ -776,6 +835,8 @@ literal line panic: test/main/statement_site.go:32
 one-line string control: test/main/statement_site.go:67
 literal send panic: test/main/statement_site.go:59
 literal selector panic: test/main/statement_site.go:92
+literal split selector panic: test/main/statement_site.go:106
+split assertion panic: test/main/statement_site.go:117
 -- case/overlay/main.go --
 package main
 

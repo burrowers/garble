@@ -289,6 +289,43 @@ func Obfuscate(fset *token.FileSet, ssaPkg *ssa.Package, files []*ast.File, path
 					}
 					kept = append(kept, comment)
 				}
+
+				// cmd/compile attaches a pragma written between the func keyword
+				// and the declared name or receiver opening parenthesis to the
+				// declaration, but go/ast leaves that comment in File.Comments
+				// outside Doc. Collect it with the doc directives so the
+				// converted declaration keeps it, and remove it from the file so
+				// printing cannot attach it to the following declaration.
+				headerEnd := funcDecl.Name.Pos()
+				if funcDecl.Recv != nil && funcDecl.Recv.Opening.IsValid() && funcDecl.Recv.Opening < headerEnd {
+					headerEnd = funcDecl.Recv.Opening
+				}
+				for gi := 0; gi < len(file.Comments); gi++ {
+					group := file.Comments[gi]
+					remaining := group.List[:0]
+					for _, comment := range group.List {
+						if !(funcDecl.Pos() < comment.Pos() && comment.Pos() < headerEnd) {
+							remaining = append(remaining, comment)
+							continue
+						}
+						dir, ok := ast.ParseDirective(token.NoPos, comment.Text)
+						if !ok || dir.Tool != "go" {
+							remaining = append(remaining, comment)
+							continue
+						}
+						if dir.Name == "linkname" || dir.Name == "linknamestd" {
+							kept = append(kept, comment)
+						} else {
+							directives = append(directives, comment.Text)
+						}
+					}
+					group.List = remaining
+					if len(group.List) == 0 {
+						file.Comments = append(file.Comments[:gi], file.Comments[gi+1:]...)
+						gi--
+					}
+				}
+
 				funcDecl.Doc.List = kept
 				if len(kept) == 0 {
 					funcDecl.Doc = nil

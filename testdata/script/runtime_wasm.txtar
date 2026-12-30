@@ -60,6 +60,20 @@ func flattened(v int32) int32 {
 	return v - 1
 }
 
+// A pragma between the func keyword and the name is attached by cmd/compile
+// but stays outside FuncDecl.Doc in go/ast, so the converted declaration must
+// collect it from the declaration header as well.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0
+func
+//go:wasmexport shifted
+shifted(v int32) int32 {
+	if v > 0 {
+		return v + 2
+	}
+	return v - 2
+}
+
 func main() {
 	r := record{A: 0x12345678, B: 0x1020304050607080}
 	if inspect(&r) != 42 || r.A != 43 {
@@ -76,6 +90,7 @@ const moduleBytes = fs.readFileSync(process.argv[2]);
 const moduleObject = new WebAssembly.Module(moduleBytes);
 assert(WebAssembly.Module.imports(moduleObject).some(i => i.module === 'garble_test' && i.name === 'inspect'));
 assert(WebAssembly.Module.exports(moduleObject).some(e => e.kind === 'function' && e.name === 'flattened'));
+assert(WebAssembly.Module.exports(moduleObject).some(e => e.kind === 'function' && e.name === 'shifted'));
 let instance;
 instance = new WebAssembly.Instance(moduleObject, {
   wasi_snapshot_preview1: wasi.wasiImport,
@@ -90,4 +105,8 @@ instance = new WebAssembly.Instance(moduleObject, {
   }
 });
 wasi.start(instance);
+assert.equal(instance.exports.flattened(1), 2);
+assert.equal(instance.exports.flattened(-1), -2);
+assert.equal(instance.exports.shifted(1), 3);
+assert.equal(instance.exports.shifted(-1), -3);
 console.log('host-layout-ok');

@@ -91,40 +91,22 @@ func computeLinkerVariableStrings(pkg *types.Package, files []*ast.File, isMain 
 }
 
 // linknamedVariableTargets reports the target symbol of every two-argument
-// //go:linkname directive attached to a variable declaration, keyed by the
-// directive's local name. Variables without such a directive, or with the
-// one-argument form, keep their own symbol name.
+// //go:linkname directive in the package's files, keyed by the directive's
+// local name. cmd/compile collects these pragmas while scanning comments and
+// applies them by name to a declared function or variable, so a directive
+// separated from its declaration or placed between tokens still counts.
+// Variables without such a directive, or with the one-argument form, keep
+// their own symbol name.
 func linknamedVariableTargets(files []*ast.File) map[string]string {
 	targets := make(map[string]string)
-	record := func(docs []*ast.CommentGroup, names []*ast.Ident) {
-		for _, doc := range docs {
-			if doc == nil {
-				continue
-			}
-			for _, comment := range doc.List {
+	for _, file := range files {
+		for _, group := range file.Comments {
+			for _, comment := range group.List {
 				fields := ah.LinknameFields(comment.Text)
 				if len(fields) != 3 {
 					continue
 				}
-				for _, name := range names {
-					if name.Name == fields[1] {
-						targets[name.Name] = fields[2]
-					}
-				}
-			}
-		}
-	}
-	for _, file := range files {
-		for _, decl := range file.Decls {
-			genDecl, ok := decl.(*ast.GenDecl)
-			if !ok || genDecl.Tok != token.VAR {
-				continue
-			}
-			for _, spec := range genDecl.Specs {
-				valueSpec := spec.(*ast.ValueSpec)
-				// A directive directly above a single-spec declaration is
-				// attached to the GenDecl rather than the ValueSpec.
-				record([]*ast.CommentGroup{valueSpec.Doc, genDecl.Doc}, valueSpec.Names)
+				targets[fields[1]] = fields[2]
 			}
 		}
 	}
@@ -137,7 +119,7 @@ func linknamedVariableTargets(files []*ast.File) map[string]string {
 // are only read by the go/ssa builder, so they are requested via withSSAInfo for
 // the packages that build SSA (control flow obfuscation and reflect detection).
 // Scopes is deliberately omitted, as nothing reads it.
-func typecheck(lpkg *listedPackage, files []*ast.File, origImporter importerWithMap, withSSAInfo bool) (*types.Package, *types.Info, error) {
+func typecheck(lpkg *listedPackage, files []*ast.File, origImporter importerWithMap, withSSAInfo bool, compilerLang string) (*types.Package, *types.Info, error) {
 	info := &types.Info{
 		Types:     make(map[ast.Expr]types.TypeAndValue),
 		Defs:      make(map[*ast.Ident]types.Object),
@@ -152,11 +134,18 @@ func typecheck(lpkg *listedPackage, files []*ast.File, origImporter importerWith
 		// to rebuild loops with the language version the compiler used.
 		info.FileVersions = make(map[*ast.File]string)
 	}
+	// cmd/go passes the compiler's effective -lang, including any matching
+	// -gcflags=-lang override appended after the module default. go/ssa needs
+	// that version to reproduce the loop variable semantics cmd/compile uses.
+	goVersion := compilerLang
+	if goVersion == "" {
+		goVersion = lpkg.languageVersion()
+	}
 	origTypesConfig := types.Config{
 		// Language version checks themselves are performed by the upfront
 		// `go list -json -compiled` call, but go/ssa needs the version to
-		// reproduce the loop variable semantics of the package's module.
-		GoVersion: lpkg.languageVersion(),
+		// reproduce the loop variable semantics cmd/compile uses.
+		GoVersion: goVersion,
 		Importer:  origImporter,
 		Sizes:     types.SizesFor("gc", sharedCache.GoEnv.GOARCH),
 	}
@@ -275,7 +264,7 @@ func transformerForListedPackage(lpkg *listedPackage) (*transformer, []*ast.File
 		return nil, nil, err
 	}
 	origImporter := importerForPkg(lpkg)
-	pkg, info, err := typecheck(lpkg, files, origImporter, false)
+	pkg, info, err := typecheck(lpkg, files, origImporter, false, "")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1671,7 +1660,8 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 	// flow obfuscation, reflection, and non-standard packages whose calls may
 	// forward values to a reflected interface implementation downstream.
 	withSSAInfo := flagControlFlow || flagLiterals || tf.curPkg.hasDep("reflect") || !tf.curPkg.Standard
-	if tf.pkg, tf.info, err = typecheck(tf.curPkg, files, tf.origImporter, withSSAInfo); err != nil {
+	compilerLang := flagValue(flags, "-lang")
+	if tf.pkg, tf.info, err = typecheck(tf.curPkg, files, tf.origImporter, withSSAInfo, compilerLang); err != nil {
 		return nil, err
 	}
 	if flagLiterals && tf.curPkg.baseImportPath() == "embed" {
@@ -1687,7 +1677,7 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 		if !patched {
 			return nil, fmt.Errorf("could not patch embed package: embed.go not found")
 		}
-		if tf.pkg, tf.info, err = typecheck(tf.curPkg, files, tf.origImporter, withSSAInfo); err != nil {
+		if tf.pkg, tf.info, err = typecheck(tf.curPkg, files, tf.origImporter, withSSAInfo, compilerLang); err != nil {
 			return nil, err
 		}
 	}
@@ -1722,7 +1712,7 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 			for _, file := range affectedFiles {
 				tf.useAllImports(file)
 			}
-			if tf.pkg, tf.info, err = typecheck(tf.curPkg, files, tf.origImporter, flagLiterals); err != nil {
+			if tf.pkg, tf.info, err = typecheck(tf.curPkg, files, tf.origImporter, flagLiterals, compilerLang); err != nil {
 				return nil, err
 			}
 

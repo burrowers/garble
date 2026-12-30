@@ -30,8 +30,12 @@ grep '\_\(\)' $WORK/debug/garbled/test/main/garble_main.go
 # describe. The blanked stub must not keep them.
 grep '^//go:noinline$' $WORK/debug/garbled/test/main/GARBLE_controlflow.go
 grep '^//go:uintptrescapes$' $WORK/debug/garbled/test/main/GARBLE_controlflow.go
+grep '^//go:nosplit$' $WORK/debug/garbled/test/main/GARBLE_controlflow.go
+grep '^//go:nocheckptr$' $WORK/debug/garbled/test/main/GARBLE_controlflow.go
 ! grep '//go:noinline' $WORK/debug/garbled/test/main/garble_main.go
 ! grep '//go:uintptrescapes' $WORK/debug/garbled/test/main/garble_main.go
+! grep '//go:nosplit' $WORK/debug/garbled/test/main/garble_main.go
+! grep '//go:nocheckptr' $WORK/debug/garbled/test/main/garble_main.go
 
 # The generated interface for binary.LittleEndian must use obfuscated method names.
 # Both methods use global method hashes for this fixture's fixed seed.
@@ -164,6 +168,13 @@ stderr 'type test/main/foreigncall/other\.hidden: type cannot be written from an
 stderr 'controlflow directive on test/main/foreignvalue\.use: variable _s2a_[0-9]+'
 stderr 'type test/main/foreignvalue/other\.hidden: type cannot be written from another package, and no unnamed equivalent is assignable'
 
+# -gcflags=-lang overrides the compiler language version for that package, so a
+# flattened loop must use the flag's pre-1.22 shared loop-variable semantics
+# instead of the module's go 1.27 per-iteration ones.
+exec garble -seed=0002deadbeef build -gcflags=test/main/langflag=-lang=go1.21 -o=langflag-bin$exe ./langflag
+exec ./langflag-bin$exe
+stdout '^\[3 3 3\]$'
+
 -- go.mod --
 module test/main
 
@@ -277,6 +288,32 @@ func ModifyValue() {
 //garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0
 func keepUintptr(p uintptr) {
 	runtime.KeepAlive(p)
+}
+
+// cmd/compile attaches a pragma written between the func keyword and the name
+// or receiver opening parenthesis to the declaration, though go/ast leaves it
+// outside FuncDecl.Doc. The converted declaration must keep the directive.
+//
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0
+func
+//go:nosplit
+betweenDirectives(x int) int {
+	if x > 0 {
+		return x + 1
+	}
+	return x - 1
+}
+
+type betweenDirectivesMethod struct{}
+
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0
+func
+//go:nocheckptr
+(*betweenDirectivesMethod) between(x int) int {
+	if x > 0 {
+		return x + 2
+	}
+	return x - 2
 }
 
 //garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
@@ -1072,6 +1109,12 @@ func main() {
 	println(delegateHardeningTest(0))
 	println(multiHardeningTest(0))
 	ModifyValue()
+	if got := betweenDirectives(3); got != 4 {
+		panic("between-directive function changed")
+	}
+	if got := (&betweenDirectivesMethod{}).between(3); got != 5 {
+		panic("between-directive method changed")
+	}
 	rangeFunction()
 	if early, all := rangeReturnFunction(true), rangeReturnFunction(false); early != 3 || all != 21 {
 		panic("range-over-func explicit return changed")
@@ -2559,3 +2602,22 @@ func oldTagClosures() ([]func() int, []func() string) {
 	}
 	return ints, strings
 }
+-- langflag/main.go --
+package main
+
+import "fmt"
+
+//garble:controlflow
+func work() {
+	var fs []func() int
+	for i := 0; i < 3; i++ {
+		fs = append(fs, func() int { return i })
+	}
+	out := []int{}
+	for _, f := range fs {
+		out = append(out, f())
+	}
+	fmt.Println(out)
+}
+
+func main() { work() }
