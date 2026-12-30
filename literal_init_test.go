@@ -140,6 +140,7 @@ func TestLiteralInitConstructorCache(t *testing.T) {
 		ReflectContainerStores: []reflectContainerStore{
 			{Func: "example.com/store.Write", Param: 1, Container: 0, Channel: true},
 			{Func: "example.com/store.Write", Param: 1, Container: 0},
+			{Func: "example.com/store.WriteOwn", Param: -1, Container: 0, Names: "hidden\nField\n"},
 		},
 		ReflectCallbacks:    []reflectCallback{{Func: "example.com/store.Invoke", Callback: 1, Path: "0/", Arg: 2, Param: -1, Names: "hidden\nField\n"}},
 		ReflectedObjects:    map[string]bool{"hidden": true},
@@ -178,7 +179,7 @@ func TestLiteralInitConstructorCache(t *testing.T) {
 	if !merged.MethodNameConstants["GenericLookup"] || !merged.MethodNameConstants["AnotherLookup"] {
 		t.Fatalf("cache merge lost generic method-name constants: %#v", merged.MethodNameConstants)
 	}
-	if len(merged.ReflectParamStores) != 2 || len(merged.ReflectResultParams) != 1 || len(merged.ReflectContainerStores) != 3 || len(merged.ReflectCallbacks) != 1 {
+	if len(merged.ReflectParamStores) != 2 || len(merged.ReflectResultParams) != 1 || len(merged.ReflectContainerStores) != 4 || len(merged.ReflectCallbacks) != 1 {
 		t.Fatalf("cache merge duplicated or lost parameter summaries: %#v", merged)
 	}
 }

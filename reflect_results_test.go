@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+	"strings"
 	"testing"
 
 	"golang.org/x/tools/go/ssa"
@@ -87,5 +88,41 @@ func swap(m *Map, k, old, next any) { m.CompareAndSwap(k, old, next) }
 	}
 	if got := ri.result.ReflectContainerStores; !slices.Equal(got, want) {
 		t.Fatalf("container stores = %+v, want %+v", got, want)
+	}
+}
+
+func TestContainerOwnValueStore(t *testing.T) {
+	setupReflectFlowCache(t)
+	pkg := buildTestSSAPackage(t, `package p
+type Own struct{ OwnAlpha string }
+func fill(s []any) { s[0] = Own{OwnAlpha: "v"} }
+func (h *Holder) set() { h.Items[0] = Own{OwnAlpha: "h"} }
+type Holder struct{ Items []any }
+`)
+	ri := &reflectInspector{
+		pkg:                  pkg.Pkg,
+		lpkg:                 &listedPackage{ImportPath: pkg.Pkg.Path()},
+		walkedInstantiations: make(map[types.Type]bool),
+		result: pkgCache{
+			ReflectedObjects:   make(map[string]bool),
+			ReflectObjectNames: make(map[string]string),
+		},
+	}
+	ri.indexParamSummaries()
+	ri.recordParamStores(pkg)
+	byFunc := make(map[string]reflectContainerStore)
+	for _, store := range ri.result.ReflectContainerStores {
+		byFunc[store.Func] = store
+	}
+	if len(byFunc) != 2 {
+		t.Fatalf("container stores = %+v, want one per function", ri.result.ReflectContainerStores)
+	}
+	fill := byFunc["p.fill"]
+	set := byFunc["(*p.Holder).set"]
+	if fill.Param != -1 || fill.Container != 0 || !strings.Contains(fill.Names, "OwnAlpha") {
+		t.Fatalf("slice store = %+v, want own-value summary with recorded names", fill)
+	}
+	if set.Param != -1 || !set.Recv || !strings.Contains(set.Names, "OwnAlpha") {
+		t.Fatalf("method store = %+v, want own-value summary with recorded names", set)
 	}
 }

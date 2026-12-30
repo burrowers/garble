@@ -3343,6 +3343,67 @@ func SendOwn(ch chan any) { ch <- OwnSend{OwnSendAlpha: "own"} }
 // StoreCallerSlice writes the value into a slice the caller supplied.
 func StoreCallerSlice(s []any, v any) { s[0] = v }
 
+// Values this package declares and boxes itself before storing them into a
+// container the caller supplied. No call-site argument names the type, so the
+// container-store summary carries the recorded name pairs instead.
+type OwnValSlice struct{ OwnValSliceAlpha string }
+
+func FillOwnSlice(s []any) { s[0] = OwnValSlice{OwnValSliceAlpha: "s"} }
+
+type OwnValMap struct{ OwnValMapAlpha string }
+
+func FillOwnMap(m map[string]any) { m["k"] = OwnValMap{OwnValMapAlpha: "m"} }
+
+type OwnValArrayPtr struct{ OwnValArrayPtrAlpha string }
+
+func FillOwnArrayPtr(a *[1]any) { a[0] = OwnValArrayPtr{OwnValArrayPtrAlpha: "a"} }
+
+type OwnValPtrAny struct{ OwnValPtrAnyAlpha string }
+
+func FillOwnPtrAny(p *any) { *p = OwnValPtrAny{OwnValPtrAnyAlpha: "p"} }
+
+type OwnValSyncMap struct{ OwnValSyncMapAlpha string }
+
+func FillOwnSyncMap(m *sync.Map) { m.Store("k", OwnValSyncMap{OwnValSyncMapAlpha: "y"}) }
+
+type OwnValAtomic struct{ OwnValAtomicAlpha string }
+
+func FillOwnAtomic(v *atomic.Value) { v.Store(OwnValAtomic{OwnValAtomicAlpha: "v"}) }
+
+type OwnValSwap struct{ OwnValSwapAlpha string }
+
+func FillOwnSwap(p *sync.Map) { p.Swap("key", OwnValSwap{OwnValSwapAlpha: "o"}) }
+
+type OwnValHolder struct{ OwnValHolderAlpha string }
+
+type OwnHolder struct{ Val any }
+
+func (h *OwnHolder) SetOwn() { h.Val = OwnValHolder{OwnValHolderAlpha: "h"} }
+
+type OwnValNested struct{ OwnValNestedAlpha string }
+
+type OwnItems struct{ Items []any }
+
+func (h *OwnItems) SetOwn() { h.Items[0] = OwnValNested{OwnValNestedAlpha: "n"} }
+
+type OwnValWrap struct{ OwnValWrapAlpha string }
+
+func fillOwnWrap(s []any) { s[0] = OwnValWrap{OwnValWrapAlpha: "w"} }
+
+// FillOwnWrap forwards its container to a helper in this package.
+func FillOwnWrap(s []any) { fillOwnWrap(s) }
+
+type OwnValMixed struct {
+	OwnValMixedAlpha string
+	OwnValMixedValue any
+}
+
+// FillOwnMixed stores a value it constructs itself which also carries a
+// caller-supplied parameter.
+func FillOwnMixed(s []any, v any) {
+	s[0] = OwnValMixed{OwnValMixedAlpha: "x", OwnValMixedValue: v}
+}
+
 // StoreCallerMap writes the value into a map the caller supplied.
 func StoreCallerMap(m map[string]any, v any) { m["k"] = v }
 
@@ -3817,6 +3878,52 @@ func checkCallerContainers() {
 	generic := make([]any, 1)
 	foreignstore.StoreCallerGenericSlice(generic, callerGenericSlicePayload{CallerGenericSliceAlpha: "g", CallerGenericSliceBeta: 7})
 	reportTypeField("caller container", "generic slice", generic[0], "CallerGenericSliceAlpha")
+
+	ownSlice := make([]any, 1)
+	foreignstore.FillOwnSlice(ownSlice)
+	reportTypeField("caller container", "own slice", ownSlice[0], "OwnValSliceAlpha")
+
+	ownMap := map[string]any{}
+	foreignstore.FillOwnMap(ownMap)
+	reportTypeField("caller container", "own map", ownMap["k"], "OwnValMapAlpha")
+
+	var ownArray [1]any
+	foreignstore.FillOwnArrayPtr(&ownArray)
+	reportTypeField("caller container", "own array ptr", ownArray[0], "OwnValArrayPtrAlpha")
+
+	var ownPtr any
+	foreignstore.FillOwnPtrAny(&ownPtr)
+	reportTypeField("caller container", "own ptr any", ownPtr, "OwnValPtrAnyAlpha")
+
+	var ownSync sync.Map
+	foreignstore.FillOwnSyncMap(&ownSync)
+	ownSyncValue, _ := ownSync.Load("k")
+	reportTypeField("caller container", "own sync map", ownSyncValue, "OwnValSyncMapAlpha")
+
+	var ownAtomic atomic.Value
+	foreignstore.FillOwnAtomic(&ownAtomic)
+	reportTypeField("caller container", "own atomic value", ownAtomic.Load(), "OwnValAtomicAlpha")
+
+	ownSwap := &sync.Map{}
+	foreignstore.FillOwnSwap(ownSwap)
+	swapped, _ := ownSwap.Load("key")
+	reportTypeField("caller container", "own swap", swapped, "OwnValSwapAlpha")
+
+	ownHolder := &foreignstore.OwnHolder{}
+	ownHolder.SetOwn()
+	reportTypeField("caller container", "own holder", ownHolder.Val, "OwnValHolderAlpha")
+
+	ownItems := &foreignstore.OwnItems{Items: make([]any, 1)}
+	ownItems.SetOwn()
+	reportTypeField("caller container", "own items", ownItems.Items[0], "OwnValNestedAlpha")
+
+	ownWrap := make([]any, 1)
+	foreignstore.FillOwnWrap(ownWrap)
+	reportTypeField("caller container", "own wrap", ownWrap[0], "OwnValWrapAlpha")
+
+	ownMixed := make([]any, 1)
+	foreignstore.FillOwnMixed(ownMixed, callerSlicePayload{CallerSliceAlpha: "m", CallerSliceBeta: 12})
+	reportTypeField("caller container", "own mixed", ownMixed[0], "OwnValMixedAlpha")
 
 	wrapped := make([]any, 1)
 	foreignstore.WrapCallerSlice(wrapped, callerWrapPayload{CallerWrapAlpha: "h", CallerWrapBeta: 8})
@@ -4899,6 +5006,17 @@ caller container atomic pointer store: type=callerAtomicPointerStorePayload fiel
 caller container atomic pointer swap: type=callerAtomicPointerSwapPayload field=CallerAtomicPointerSwapAlpha ok=true
 caller container atomic pointer compare and swap: type=callerAtomicPointerCompareAndSwapPayload field=CallerAtomicPointerCASAlpha ok=true
 caller container generic slice: type=callerGenericSlicePayload field=CallerGenericSliceAlpha ok=true
+caller container own slice: type=OwnValSlice field=OwnValSliceAlpha ok=true
+caller container own map: type=OwnValMap field=OwnValMapAlpha ok=true
+caller container own array ptr: type=OwnValArrayPtr field=OwnValArrayPtrAlpha ok=true
+caller container own ptr any: type=OwnValPtrAny field=OwnValPtrAnyAlpha ok=true
+caller container own sync map: type=OwnValSyncMap field=OwnValSyncMapAlpha ok=true
+caller container own atomic value: type=OwnValAtomic field=OwnValAtomicAlpha ok=true
+caller container own swap: type=OwnValSwap field=OwnValSwapAlpha ok=true
+caller container own holder: type=OwnValHolder field=OwnValHolderAlpha ok=true
+caller container own items: type=OwnValNested field=OwnValNestedAlpha ok=true
+caller container own wrap: type=OwnValWrap field=OwnValWrapAlpha ok=true
+caller container own mixed: type=OwnValMixed field=OwnValMixedAlpha ok=true
 caller container wrap: type=callerWrapPayload field=CallerWrapAlpha ok=true
 caller container method: type=callerMethodPayload field=CallerMethodAlpha ok=true
 caller container interface helper: type=callerIfacePayload field=CallerIfaceAlpha ok=true

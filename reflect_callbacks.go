@@ -149,9 +149,9 @@ func callbackValues(v ssa.Value, path string) []*ssa.Function {
 
 // Record private and instantiated types where their declarations are
 // available. An importing package may have no type information for a value
-// constructed inside the helper. Keep these records separate until we know
-// that the caller supplied a reflecting callback.
-func (ri *reflectInspector) callbackNames(arg ssa.Value, names map[types.Type]string) string {
+// constructed inside the callee. Keep these records separate until we know
+// that the caller reflects on the value.
+func (ri *reflectInspector) concreteValueNames(arg ssa.Value, names map[types.Type]string) string {
 	for {
 		switch x := arg.(type) {
 		case *ssa.MakeInterface:
@@ -159,12 +159,12 @@ func (ri *reflectInspector) callbackNames(arg ssa.Value, names map[types.Type]st
 		case *ssa.ChangeInterface:
 			arg = x.X
 		default:
-			return ri.callbackTypeNames(arg.Type(), names)
+			return ri.concreteTypeNames(arg.Type(), names)
 		}
 	}
 }
 
-func (ri *reflectInspector) callbackTypeNames(t types.Type, names map[types.Type]string) string {
+func (ri *reflectInspector) concreteTypeNames(t types.Type, names map[types.Type]string) string {
 	if _, ok := t.Underlying().(*types.Interface); ok {
 		return ""
 	}
@@ -235,7 +235,7 @@ func (ri *reflectInspector) indexCallbacks(pkg *ssa.Package) {
 			fact.Param = pos
 			add(fact)
 		}
-		if data := ri.callbackNames(arg, names); data != "" {
+		if data := ri.concreteValueNames(arg, names); data != "" {
 			fact.Param, fact.Names = -1, data
 			add(fact)
 		}
@@ -339,12 +339,18 @@ func (ri *reflectInspector) reflectedCallbackParam(use callbackUse) int {
 		return -1
 	}
 	if fact.Param < 0 {
-		for data := fact.Names; data != ""; {
-			obf, rest, _ := strings.Cut(data, "\n")
-			name, rest, _ := strings.Cut(rest, "\n")
-			ri.recordReflectName(obf, name)
-			data = rest
-		}
+		ri.recordNamePairs(fact.Names)
 	}
 	return fact.Param
+}
+
+// recordNamePairs restores the archived name pairs of a concrete type a
+// callee recorded for a value which only exists at its own declaration site.
+func (ri *reflectInspector) recordNamePairs(data string) {
+	for data != "" {
+		obf, rest, _ := strings.Cut(data, "\n")
+		name, rest, _ := strings.Cut(rest, "\n")
+		ri.recordReflectName(obf, name)
+		data = rest
+	}
 }
