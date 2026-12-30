@@ -79,6 +79,8 @@ func TestExportLicenseExtensions(t *testing.T) {
 	from, to := t.TempDir(), t.TempDir()
 	files := map[string]string{
 		"LICENSE":            "license document",
+		"license.key":        "private activation key",
+		"notice.c":           "source file",
 		"COPYING.LESSER":     "lesser license",
 		"COPYING.LIB":        "library license",
 		"LICENSE.APACHE":     "apache license",
@@ -108,7 +110,7 @@ func TestExportLicenseExtensions(t *testing.T) {
 			t.Fatalf("%s: got %q, %v; want %q", name, data, err, files[name])
 		}
 	}
-	for _, name := range []string{"NOTICE.GO", "license.go", "COPYING.go", "README.md", "LICENSE.d"} {
+	for _, name := range []string{"NOTICE.GO", "license.go", "COPYING.go", "README.md", "LICENSE.d", "license.key", "notice.c"} {
 		if _, err := os.Lstat(filepath.Join(to, name)); !os.IsNotExist(err) {
 			t.Fatalf("%s should not be copied, got %v", name, err)
 		}
