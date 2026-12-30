@@ -499,9 +499,14 @@ func exportLicenses(from, to string) error {
 	for _, entry := range entries {
 		name := strings.ToUpper(entry.Name())
 		ext := filepath.Ext(name)
-		// Legal notices may carry any extension, such as COPYING.LESSER.
-		// Go sources can share a legal basename and are rewritten by export.
-		if entry.IsDir() || ext == ".GO" {
+		// A matching basename alone can also select source files or
+		// activation keys. Include common license suffixes explicitly.
+		if entry.IsDir() {
+			continue
+		}
+		switch ext {
+		case "", ".TXT", ".MD", ".RST", ".LESSER", ".LIB", ".APACHE", ".MIT", ".BSD", ".GPL", ".LGPL", ".MPL", ".ISC":
+		default:
 			continue
 		}
 		base := strings.TrimSuffix(name, ext)
