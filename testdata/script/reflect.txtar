@@ -3536,15 +3536,15 @@ func checkCallerContainers() {
 
 	var atomicPointerStore atomic.Pointer[any]
 	foreignstore.CallerAtomicPointerStore(&atomicPointerStore, callerAtomicPointerStorePayload{CallerAtomicPointerStoreAlpha: "f", CallerAtomicPointerStoreBeta: 6})
-	reportCallerContainer("atomic pointer store", *atomicPointerStore.Load(), "CallerAtomicPointerStoreAlpha")
+	reportTypeField("caller container", "atomic pointer store", *atomicPointerStore.Load(), "CallerAtomicPointerStoreAlpha")
 
 	var atomicPointerSwap atomic.Pointer[any]
 	foreignstore.CallerAtomicPointerSwap(&atomicPointerSwap, callerAtomicPointerSwapPayload{CallerAtomicPointerSwapAlpha: "s", CallerAtomicPointerSwapBeta: 12})
-	reportCallerContainer("atomic pointer swap", *atomicPointerSwap.Load(), "CallerAtomicPointerSwapAlpha")
+	reportTypeField("caller container", "atomic pointer swap", *atomicPointerSwap.Load(), "CallerAtomicPointerSwapAlpha")
 
 	var atomicPointerCAS atomic.Pointer[any]
 	foreignstore.CallerAtomicPointerCompareAndSwap(&atomicPointerCAS, callerAtomicPointerCompareAndSwapPayload{CallerAtomicPointerCASAlpha: "c", CallerAtomicPointerCASBeta: 13})
-	reportCallerContainer("atomic pointer compare and swap", *atomicPointerCAS.Load(), "CallerAtomicPointerCASAlpha")
+	reportTypeField("caller container", "atomic pointer compare and swap", *atomicPointerCAS.Load(), "CallerAtomicPointerCASAlpha")
 
 	generic := make([]any, 1)
 	foreignstore.StoreCallerGenericSlice(generic, callerGenericSlicePayload{CallerGenericSliceAlpha: "g", CallerGenericSliceBeta: 7})
