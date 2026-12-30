@@ -97,6 +97,10 @@ stdout '//go:embed data/message.txt'
 stdout '//go:linkname\tinertTab example\.com/exported\.Target'
 ! stdout '\b(privateOffset|privateOrder|privatePayload|privateEmbedded|privateField|privateMethod|privateResult|privateResultField|privateIdentity|selectedValue|InternalValue|InternalAdjust|PlainResult|PrivateEmbed)\b'
 ! stdout '\b(SecretInput|ParamValue|ResultValue|LocalValue|JumpLabel|OwnerName|MethodArg|MethodResult|InterfaceParam)\b'
+# Internal package names, their package docs and explicit import aliases are private.
+! stdout '\b(arithmetic|nested|labels|stateAlias)\b'
+stdout 'Package [A-Za-z0-9_]+ holds private helpers\.'
+stdout '^package (library|support|state)$'
 stdout 'InternalEmbed'
 ! stdout 'IMPLEMENTATION_COMMENT_MUST_DISAPPEAR|PRIVATE_DECLARATION_COMMENT_MUST_DISAPPEAR|INTERNAL_IMPLEMENTATION_SECRET_COMMENT|privateLicenseInternal'
 ! stdout 'EXPORT_GO_GENERATE|//go:generate'
@@ -553,6 +557,7 @@ func (value Embedded) Description() string {
 }
 
 -- source/internal/helperpath/helper.go --
+// Package arithmetic holds private helpers.
 package arithmetic
 
 type InternalValue struct {
@@ -608,9 +613,9 @@ func init() { state.Order += "b" }
 -- source/internal/z/z.go --
 package z
 
-import "example.com/exported/support/state"
+import stateAlias "example.com/exported/support/state"
 
-func init() { state.Order += "z" }
+func init() { stateAlias.Order += "z" }
 
 -- source/support/state/state.go --
 package state
