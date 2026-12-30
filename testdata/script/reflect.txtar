@@ -3369,9 +3369,9 @@ type OwnValAtomic struct{ OwnValAtomicAlpha string }
 
 func FillOwnAtomic(v *atomic.Value) { v.Store(OwnValAtomic{OwnValAtomicAlpha: "v"}) }
 
-type OwnValPool struct{ OwnValPoolAlpha string }
+type OwnValSwap struct{ OwnValSwapAlpha string }
 
-func FillOwnPool(p *sync.Pool) { p.Put(OwnValPool{OwnValPoolAlpha: "o"}) }
+func FillOwnSwap(p *sync.Map) { p.Swap("key", OwnValSwap{OwnValSwapAlpha: "o"}) }
 
 type OwnValHolder struct{ OwnValHolderAlpha string }
 
@@ -3636,9 +3636,10 @@ func checkCallerContainers() {
 	foreignstore.FillOwnAtomic(&ownAtomic)
 	reportTypeField("caller container", "own atomic value", ownAtomic.Load(), "OwnValAtomicAlpha")
 
-	ownPool := &sync.Pool{}
-	foreignstore.FillOwnPool(ownPool)
-	reportTypeField("caller container", "own pool", ownPool.Get(), "OwnValPoolAlpha")
+	ownSwap := &sync.Map{}
+	foreignstore.FillOwnSwap(ownSwap)
+	swapped, _ := ownSwap.Load("key")
+	reportTypeField("caller container", "own swap", swapped, "OwnValSwapAlpha")
 
 	ownHolder := &foreignstore.OwnHolder{}
 	ownHolder.SetOwn()
@@ -4692,7 +4693,7 @@ caller container own array ptr: type=OwnValArrayPtr field=OwnValArrayPtrAlpha ok
 caller container own ptr any: type=OwnValPtrAny field=OwnValPtrAnyAlpha ok=true
 caller container own sync map: type=OwnValSyncMap field=OwnValSyncMapAlpha ok=true
 caller container own atomic value: type=OwnValAtomic field=OwnValAtomicAlpha ok=true
-caller container own pool: type=OwnValPool field=OwnValPoolAlpha ok=true
+caller container own swap: type=OwnValSwap field=OwnValSwapAlpha ok=true
 caller container own holder: type=OwnValHolder field=OwnValHolderAlpha ok=true
 caller container own items: type=OwnValNested field=OwnValNestedAlpha ok=true
 caller container own wrap: type=OwnValWrap field=OwnValWrapAlpha ok=true
