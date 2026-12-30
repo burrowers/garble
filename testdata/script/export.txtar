@@ -41,7 +41,13 @@ stderr 'not supported'
 ! exec garble export $WORK/rejected ./badfeature
 stderr 'build tag "amd64.v3" is not supported'
 ! exists $WORK/rejected
-rm broken badlink badstd badcgo badcgotag badmode badfeature
+! exec garble export $WORK/rejected ./badembed
+stderr 'export cannot embed Go source'
+! exists $WORK/rejected
+! exec garble export $WORK/rejected ./badembedtest
+stderr 'export cannot embed Go source'
+! exists $WORK/rejected
+rm broken badlink badstd badcgo badcgotag badmode badfeature badembed badembedtest
 cp LICENSE internal/a/LICENSE
 exec garble -seed=AAAAAAAAAAA export $WORK/out ./...
 
@@ -57,6 +63,8 @@ cmp COPYING.LIB $WORK/out/example.com/exported/COPYING.LIB
 cmp LICENSE.APACHE $WORK/out/example.com/exported/LICENSE.APACHE
 cmp support/COPYING.LESSER $WORK/out/example.com/exported/support/COPYING.LESSER
 cmp data/message.txt $WORK/out/example.com/exported/data/message.txt
+cmp testdata/sample.go $WORK/out/example.com/exported/testdata/sample.go
+cmp example_ignore.go $WORK/out/example.com/exported/example_ignore.go
 exists $WORK/out/example.com/exported/api.go
 exists $WORK/out/example.com/exported/a_init.go
 exists $WORK/out/example.com/exported/z_init.go
@@ -94,8 +102,9 @@ stdout 'EMBEDDED_MULTI_GENERIC_DOC'
 stdout 'Permission is hereby granted, free of charge'
 stdout 'THE SOFTWARE IS PROVIDED WITHOUT WARRANTY'
 stdout '//go:embed data/message.txt'
+stdout '//go:embed testdata/sample.go'
 stdout '//go:linkname\tinertTab example\.com/exported\.Target'
-! stdout '\b(privateOffset|privateOrder|privatePayload|privateEmbedded|privateField|privateMethod|privateResult|privateResultField|privateIdentity|selectedValue|InternalValue|InternalAdjust|PlainResult|PrivateEmbed)\b'
+! stdout '\b(privateOffset|privateOrder|privatePayload|privateSample|privateIgnored|privateEmbedded|privateField|privateMethod|privateResult|privateResultField|privateIdentity|selectedValue|InternalValue|InternalAdjust|PlainResult|PrivateEmbed)\b'
 ! stdout '\b(SecretInput|ParamValue|ResultValue|LocalValue|JumpLabel|OwnerName|MethodArg|MethodResult|InterfaceParam)\b'
 # Internal package names, their package docs and explicit import aliases are private.
 ! stdout '\b(arithmetic|nested|labels|stateAlias)\b'
@@ -118,6 +127,8 @@ grep -count=1 '^// DO NOT EDIT: code obfuscated by garble$' $WORK/encoded/exampl
 ! grep 'EXPORT_GO_GENERATE|//go:generate' $WORK/encoded/example.com/exported/api.go
 ! exists $WORK/encoded/example.com/exported/NOTICE.GO
 ! exists $WORK/encoded/example.com/exported/internal/helperpath
+cmp testdata/sample.go $WORK/encoded/example.com/exported/testdata/sample.go
+cmp example_ignore.go $WORK/encoded/example.com/exported/example_ignore.go
 grep 'Copyright 2026 Export Test Authors\n// Permission is hereby granted, free of charge.*\n// THE SOFTWARE IS PROVIDED WITHOUT WARRANTY' $WORK/encoded/example.com/exported/api.go
 grep 'EMBEDDED_SELECTOR_DOC' $WORK/encoded/example.com/exported/api.go
 grep 'EMBEDDED_PLAIN_DOC' $WORK/encoded/example.com/exported/api.go
@@ -192,6 +203,12 @@ var privateOrder string
 
 //go:embed data/message.txt
 var privatePayload string
+
+//go:embed testdata/sample.go
+var privateSample []byte
+
+//go:embed example_ignore.go
+var privateIgnored []byte
 
 type privateEmbedded struct {
 	Visible int
@@ -624,6 +641,45 @@ var Order string
 
 -- source/data/message.txt --
 asset
+
+-- source/testdata/sample.go --
+package sample
+
+func Example() int {
+	return 42
+}
+
+-- source/example_ignore.go --
+//go:build ignore
+
+package library
+
+func ignoredExample() int {
+	return 7
+}
+
+-- source/badembed/base.go --
+package badembed
+
+import _ "embed"
+
+//go:embed base.go
+var source []byte
+
+-- source/badembedtest/base.go --
+package badembedtest
+
+import _ "embed"
+
+//go:embed base_test.go
+var testSource []byte
+
+-- source/badembedtest/base_test.go --
+package badembedtest
+
+func testHelper() int {
+	return 1
+}
 
 -- consumer/go.mod --
 module example.com/consumer
