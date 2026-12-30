@@ -101,3 +101,103 @@ func TestGeneratedFunctionPositions(t *testing.T) {
 		t.Fatalf("original call position lost: %s", src)
 	}
 }
+
+// A selector dot is positioned on the receiver's final token line, which must
+// survive a renamed receiver identifier and a multi-line receiver.
+func TestSelectorDotOriginLine(t *testing.T) {
+	restoreOnCleanup(t, &fset)
+	for _, tc := range []struct {
+		name   string
+		src    string
+		want   int
+		rename bool
+	}{
+		{
+			name:   "renamed receiver",
+			src:    "package p\n\nfunc f() {\n\tvar p *T\n\t_ = p.\n\t\tN\n}\n",
+			want:   5,
+			rename: true,
+		},
+		{
+			name: "multi-line receiver",
+			src:  "package p\n\nfunc f() {\n\t_ = g(`a\nb`).\n\t\tN\n}\n",
+			want: 5,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fset = token.NewFileSet()
+			file := parseTestFile(t, fset, "original.go", tc.src, 0)
+			var sel *ast.SelectorExpr
+			for node := range ast.Preorder(file) {
+				if s, ok := node.(*ast.SelectorExpr); ok {
+					sel = s
+					break
+				}
+			}
+			if sel == nil {
+				t.Fatal("missing selector")
+			}
+			if tc.rename {
+				if id, ok := sel.X.(*ast.Ident); ok {
+					// Match the longer obfuscated spelling an identifier
+					// gets while its token positions stay in the original file.
+					id.Name = "abcd"
+				}
+			}
+			if got := fset.Position(selectorDotOrigin(sel)).Line; got != tc.want {
+				t.Fatalf("selector dot origin line = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// A type assertion dot is positioned on the receiver's final token line, not
+// on a later opening parenthesis.
+func TestTypeAssertDotPosition(t *testing.T) {
+	restoreOnCleanup(t, &fset)
+	for _, tc := range []struct {
+		name   string
+		src    string
+		want   int
+		rename bool
+	}{
+		{
+			name: "split assertion",
+			src:  "package p\n\nfunc f() {\n\tvar x any\n\t_ = x. /* c */\n\t\t(int)\n}\n",
+			want: 5,
+		},
+		{
+			name:   "renamed receiver",
+			src:    "package p\n\nfunc f() {\n\tvar x any\n\t_ = x.\n\t\t(int)\n}\n",
+			want:   5,
+			rename: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fset = token.NewFileSet()
+			file := parseTestFile(t, fset, "original.go", tc.src, 0)
+			var ta *ast.TypeAssertExpr
+			for node := range ast.Preorder(file) {
+				if a, ok := node.(*ast.TypeAssertExpr); ok {
+					ta = a
+					break
+				}
+			}
+			if ta == nil {
+				t.Fatal("missing type assertion")
+			}
+			if tc.rename {
+				if id, ok := ta.X.(*ast.Ident); ok {
+					id.Name = "abcd"
+				}
+			}
+			positions := appendExprPositions(nil, ta)
+			if len(positions) != 2 {
+				t.Fatalf("got %d positions, want 2", len(positions))
+			}
+			if got := fset.Position(positions[1]).Line; got != tc.want {
+				t.Fatalf("type assertion dot line = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}

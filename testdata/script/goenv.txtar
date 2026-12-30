@@ -12,8 +12,9 @@ mkdir ${TMPDIR}
 # TODO(mvdan): remove the sleeps once cp + exec isn't racy anymore.
 env CP_EXEC_SLEEP=10ms
 
-# We need to properly quote the path to garble for toolexec.
-# If we don't, characters like spaces or quotes will result in errors.
+# We need to properly quote the path to garble and the value of flags forwarded
+# through toolexec. If we don't, characters like spaces or quotes will result in
+# errors.
 # EXEC_PATH is the test binary's os.Executable.
 # Copying it to a path with basename "garble" makes testscript run our main func.
 # Note that double quotes are not allowed in Windows filenames.
@@ -21,7 +22,8 @@ env NAME='with spaces'
 mkdir $NAME
 cp $EXEC_PATH $NAME/garble$exe
 sleep $CP_EXEC_SLEEP
-exec $NAME/garble$exe build
+exec $NAME/garble$exe '-debugdir=debug dir' build
+exists 'debug dir/source/test/main/main.go'
 
 # Ensure that we cleaned up the temporary files.
 ! grepfiles ${TMPDIR} 'garble|importcfg|cache\.gob|\.go'

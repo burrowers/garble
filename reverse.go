@@ -217,6 +217,13 @@ func newReverser() (*strings.Replacer, map[string]string, error) {
 				}
 			}
 			for node := range ast.Preorder(file) {
+				if sel, ok := node.(*ast.SelectorExpr); ok {
+					// A selector dot is marked with the receiver's last
+					// token, split selectors included.
+					if pos := selectorDotOrigin(sel); pos.IsValid() {
+						addPosition(pos)
+					}
+				}
 				if converted {
 					switch node := node.(type) {
 					case *ast.BinaryExpr:
