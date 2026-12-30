@@ -142,9 +142,10 @@ func TestLiteralInitConstructorCache(t *testing.T) {
 			{Func: "example.com/store.Write", Param: 1, Container: 0},
 			{Func: "example.com/store.WriteOwn", Param: -1, Container: 0, Names: "hidden\nField\n"},
 		},
-		ReflectCallbacks:   []reflectCallback{{Func: "example.com/store.Invoke", Callback: 1, Path: "0/", Arg: 2, Param: -1, Names: "hidden\nField\n"}},
-		ReflectedObjects:   map[string]bool{"hidden": true},
-		ReflectObjectNames: map[string]string{"hidden": "original"},
+		ReflectCallbacks:    []reflectCallback{{Func: "example.com/store.Invoke", Callback: 1, Path: "0/", Arg: 2, Param: -1, Names: "hidden\nField\n"}},
+		ReflectedObjects:    map[string]bool{"hidden": true},
+		ReflectObjectNames:  map[string]string{"hidden": "original"},
+		MethodNameConstants: map[string]bool{"GenericLookup": true},
 	}
 	data, err := original.MarshalMsg(nil)
 	qt.Assert(t, qt.IsNil(err))
@@ -156,7 +157,7 @@ func TestLiteralInitConstructorCache(t *testing.T) {
 	if !reflect.DeepEqual(original.ReflectObjectNames, loaded.ReflectObjectNames) {
 		t.Fatalf("cache lost the local reflected names: %#v", loaded.ReflectObjectNames)
 	}
-	merged := pkgCache{PureConstructors: map[string]bool{}, ReflectAPIs: map[string]map[int]bool{}, ReflectedObjects: map[string]bool{}}
+	merged := pkgCache{PureConstructors: map[string]bool{}, ReflectAPIs: map[string]map[int]bool{}, ReflectedObjects: map[string]bool{}, MethodNameConstants: map[string]bool{}}
 	merged.CopyFrom(loaded)
 	original.ReflectObjectNames = nil // archive records must not be copied to importers
 	if !reflect.DeepEqual(original, merged) {
@@ -165,6 +166,7 @@ func TestLiteralInitConstructorCache(t *testing.T) {
 	merged.CopyFrom(pkgCache{
 		PureConstructors:       map[string]bool{"another.Constructor": true},
 		ReflectAPIs:            map[string]map[int]bool{"reflect.TypeOf": {1: true}},
+		MethodNameConstants:    map[string]bool{"AnotherLookup": true},
 		ReflectCallEdges:       original.ReflectCallEdges,
 		ReflectParamStores:     append(original.ReflectParamStores, reflectParamStore{Func: "example.com/store.Set", Param: 1, Type: "example.com/store.Box", Field: 0}),
 		ReflectResultParams:    original.ReflectResultParams,
@@ -173,6 +175,9 @@ func TestLiteralInitConstructorCache(t *testing.T) {
 	})
 	if !merged.PureConstructors["another.Constructor"] || !merged.ReflectAPIs["reflect.TypeOf"][0] || !merged.ReflectAPIs["reflect.TypeOf"][1] || len(merged.ReflectCallEdges) != 1 {
 		t.Fatalf("cache merge lost constructor or reflection summaries: %#v", merged)
+	}
+	if !merged.MethodNameConstants["GenericLookup"] || !merged.MethodNameConstants["AnotherLookup"] {
+		t.Fatalf("cache merge lost generic method-name constants: %#v", merged.MethodNameConstants)
 	}
 	if len(merged.ReflectParamStores) != 2 || len(merged.ReflectResultParams) != 1 || len(merged.ReflectContainerStores) != 4 || len(merged.ReflectCallbacks) != 1 {
 		t.Fatalf("cache merge duplicated or lost parameter summaries: %#v", merged)

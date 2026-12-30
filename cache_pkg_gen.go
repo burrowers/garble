@@ -193,8 +193,8 @@ func (z goAsmNames) Msgsize() (s int) {
 // MarshalMsg implements msgp.Marshaler
 func (z *pkgCache) MarshalMsg(b []byte) (o []byte, err error) {
 	o = msgp.Require(b, z.Msgsize())
-	// array header, size 10
-	o = append(o, 0x9a)
+	// array header, size 11
+	o = append(o, 0x9b)
 	o = msgp.AppendMapHeader(o, uint32(len(z.ReflectAPIs)))
 	for za0001, za0002 := range z.ReflectAPIs {
 		o = msgp.AppendString(o, za0001)
@@ -263,10 +263,15 @@ func (z *pkgCache) MarshalMsg(b []byte) (o []byte, err error) {
 		o = msgp.AppendString(o, za0016)
 		o = msgp.AppendString(o, za0017)
 	}
-	o = msgp.AppendMapHeader(o, uint32(len(z.PureConstructors)))
-	for za0018, za0019 := range z.PureConstructors {
+	o = msgp.AppendMapHeader(o, uint32(len(z.MethodNameConstants)))
+	for za0018, za0019 := range z.MethodNameConstants {
 		o = msgp.AppendString(o, za0018)
 		o = msgp.AppendBool(o, za0019)
+	}
+	o = msgp.AppendMapHeader(o, uint32(len(z.PureConstructors)))
+	for za0020, za0021 := range z.PureConstructors {
+		o = msgp.AppendString(o, za0020)
+		o = msgp.AppendBool(o, za0021)
 	}
 	return
 }
@@ -279,8 +284,8 @@ func (z *pkgCache) UnmarshalMsg(bts []byte) (o []byte, err error) {
 		err = msgp.WrapError(err)
 		return
 	}
-	if zb0001 != 10 {
-		err = msgp.ArrayError{Wanted: 10, Got: zb0001}
+	if zb0001 != 11 {
+		err = msgp.ArrayError{Wanted: 11, Got: zb0001}
 		return
 	}
 	var zb0002 uint32
@@ -550,13 +555,13 @@ func (z *pkgCache) UnmarshalMsg(bts []byte) (o []byte, err error) {
 	var zb0014 uint32
 	zb0014, bts, err = msgp.ReadMapHeaderBytes(bts)
 	if err != nil {
-		err = msgp.WrapError(err, "PureConstructors")
+		err = msgp.WrapError(err, "MethodNameConstants")
 		return
 	}
-	if z.PureConstructors == nil {
-		z.PureConstructors = make(map[string]bool, zb0014)
-	} else if len(z.PureConstructors) > 0 {
-		clear(z.PureConstructors)
+	if z.MethodNameConstants == nil {
+		z.MethodNameConstants = make(map[string]bool, zb0014)
+	} else if len(z.MethodNameConstants) > 0 {
+		clear(z.MethodNameConstants)
 	}
 	for zb0014 > 0 {
 		var za0019 bool
@@ -564,15 +569,42 @@ func (z *pkgCache) UnmarshalMsg(bts []byte) (o []byte, err error) {
 		var za0018 string
 		za0018, bts, err = msgp.ReadStringBytes(bts)
 		if err != nil {
-			err = msgp.WrapError(err, "PureConstructors")
+			err = msgp.WrapError(err, "MethodNameConstants")
 			return
 		}
 		za0019, bts, err = msgp.ReadBoolBytes(bts)
 		if err != nil {
-			err = msgp.WrapError(err, "PureConstructors", za0018)
+			err = msgp.WrapError(err, "MethodNameConstants", za0018)
 			return
 		}
-		z.PureConstructors[za0018] = za0019
+		z.MethodNameConstants[za0018] = za0019
+	}
+	var zb0015 uint32
+	zb0015, bts, err = msgp.ReadMapHeaderBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "PureConstructors")
+		return
+	}
+	if z.PureConstructors == nil {
+		z.PureConstructors = make(map[string]bool, zb0015)
+	} else if len(z.PureConstructors) > 0 {
+		clear(z.PureConstructors)
+	}
+	for zb0015 > 0 {
+		var za0021 bool
+		zb0015--
+		var za0020 string
+		za0020, bts, err = msgp.ReadStringBytes(bts)
+		if err != nil {
+			err = msgp.WrapError(err, "PureConstructors")
+			return
+		}
+		za0021, bts, err = msgp.ReadBoolBytes(bts)
+		if err != nil {
+			err = msgp.WrapError(err, "PureConstructors", za0020)
+			return
+		}
+		z.PureConstructors[za0020] = za0021
 	}
 	o = bts
 	return
@@ -643,10 +675,17 @@ func (z *pkgCache) Msgsize() (s int) {
 		}
 	}
 	s += msgp.MapHeaderSize
-	if z.PureConstructors != nil {
-		for za0018, za0019 := range z.PureConstructors {
+	if z.MethodNameConstants != nil {
+		for za0018, za0019 := range z.MethodNameConstants {
 			_ = za0019
 			s += msgp.StringPrefixSize + len(za0018) + msgp.BoolSize
+		}
+	}
+	s += msgp.MapHeaderSize
+	if z.PureConstructors != nil {
+		for za0020, za0021 := range z.PureConstructors {
+			_ = za0021
+			s += msgp.StringPrefixSize + len(za0020) + msgp.BoolSize
 		}
 	}
 	return

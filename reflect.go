@@ -400,14 +400,17 @@ func (ri *reflectInspector) indexParamSummaries() {
 	// path as for ordinary Go containers. Lookup and comparison arguments
 	// never become part of the stored value.
 	ri.containerStores = map[string][]reflectContainerStore{
-		"(*sync.Map).Store":                   {{Recv: true, Param: 0}, {Recv: true, Param: 1}},
-		"(*sync.Map).LoadOrStore":             {{Recv: true, Param: 0}, {Recv: true, Param: 1}},
-		"(*sync.Map).Swap":                    {{Recv: true, Param: 0}, {Recv: true, Param: 1}},
-		"(*sync.Map).CompareAndSwap":          {{Recv: true, Param: 2}},
-		"(*sync.Pool).Put":                    {{Recv: true, Param: 0}},
-		"(*sync/atomic.Value).Store":          {{Recv: true, Param: 0}},
-		"(*sync/atomic.Value).Swap":           {{Recv: true, Param: 0}},
-		"(*sync/atomic.Value).CompareAndSwap": {{Recv: true, Param: 1}},
+		"(*sync.Map).Store":                     {{Recv: true, Param: 0}, {Recv: true, Param: 1}},
+		"(*sync.Map).LoadOrStore":               {{Recv: true, Param: 0}, {Recv: true, Param: 1}},
+		"(*sync.Map).Swap":                      {{Recv: true, Param: 0}, {Recv: true, Param: 1}},
+		"(*sync.Map).CompareAndSwap":            {{Recv: true, Param: 2}},
+		"(*sync.Pool).Put":                      {{Recv: true, Param: 0}},
+		"(*sync/atomic.Value).Store":            {{Recv: true, Param: 0}},
+		"(*sync/atomic.Value).Swap":             {{Recv: true, Param: 0}},
+		"(*sync/atomic.Value).CompareAndSwap":   {{Recv: true, Param: 1}},
+		"(*sync/atomic.Pointer).Store":          {{Recv: true, Param: 0}},
+		"(*sync/atomic.Pointer).Swap":           {{Recv: true, Param: 0}},
+		"(*sync/atomic.Pointer).CompareAndSwap": {{Recv: true, Param: 1}},
 	}
 	for _, store := range ri.result.ReflectParamStores {
 		if store.Global != "" {
@@ -1788,7 +1791,9 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 	case *ssa.IndexAddr:
 		for _, ref := range *val.Referrers() {
 			if store, ok := ref.(*ssa.Store); ok {
-				ri.recordArgReflected(fun, store.Val, visited)
+				if param := ri.recordArgReflected(fun, store.Val, visited); param != nil {
+					ri.markReflectedParam(param.Parent(), param)
+				}
 			}
 		}
 		return ri.recordArgReflected(fun, val.X, visited)
@@ -1905,8 +1910,11 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 		if refs := val.Referrers(); refs != nil {
 			for _, ref := range *refs {
 				if update, ok := ref.(*ssa.MapUpdate); ok && update.Map == val {
-					ri.recordArgReflected(fun, update.Value, visited)
-					ri.recordArgReflected(fun, update.Key, visited)
+					for _, stored := range []ssa.Value{update.Value, update.Key} {
+						if param := ri.recordArgReflected(fun, stored, visited); param != nil {
+							ri.markReflectedParam(param.Parent(), param)
+						}
+					}
 				}
 			}
 		}
@@ -2337,8 +2345,11 @@ func (ri *reflectInspector) recordReferrersReflected(fun *ssa.Function, val ssa.
 			// A write through the map reaches the map value it was loaded
 			// from, and the entry is part of what reflection on that map sees.
 			if ref.Map == val {
-				ri.recordArgReflected(fun, ref.Value, visited)
-				ri.recordArgReflected(fun, ref.Key, visited)
+				for _, stored := range []ssa.Value{ref.Value, ref.Key} {
+					if param := ri.recordArgReflected(fun, stored, visited); param != nil {
+						ri.markReflectedParam(param.Parent(), param)
+					}
+				}
 			}
 		case *ssa.Store:
 			// Writing into the value writes part of what reflection can see.
@@ -2346,7 +2357,9 @@ func (ri *reflectInspector) recordReferrersReflected(fun *ssa.Function, val ssa.
 			// concrete type is what reflection exposes, as in a table of
 			// any values. Storing the reflected value into a local cell puts
 			// it where another closure loading that cell can reflect on it.
-			ri.recordArgReflected(fun, ref.Val, visited)
+			if param := ri.recordArgReflected(fun, ref.Val, visited); param != nil {
+				ri.markReflectedParam(param.Parent(), param)
+			}
 			if ref.Val == val {
 				switch ref.Addr.(type) {
 				case *ssa.Alloc, *ssa.FreeVar:
