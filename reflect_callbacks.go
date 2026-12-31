@@ -18,6 +18,39 @@ func callbackResult(factory string, index int) string {
 	return factory + "#" + strconv.Itoa(index)
 }
 
+// returnedClosure names a function literal that a factory returns at result
+// index Result. A closure has no declared name, so its container stores are
+// summarized under the factory it comes from.
+type returnedClosure struct {
+	Func   string
+	Result int
+}
+
+// indexReturnedClosures records, for every function literal this package
+// returns, the factory result it is returned from.
+func (ri *reflectInspector) indexReturnedClosures(ssaPkg *ssa.Package) {
+	ri.returnedClosures = make(map[*ssa.Function][]returnedClosure)
+	scanPackageInstrs(ssaPkg, func(fun *ssa.Function, inst ssa.Instruction) {
+		ret, ok := inst.(*ssa.Return)
+		if !ok {
+			return
+		}
+		name := declaredFuncName(fun)
+		if name == "" {
+			return
+		}
+		for i, value := range ret.Results {
+			if _, ok := value.Type().Underlying().(*types.Signature); !ok {
+				continue
+			}
+			for _, closure := range localCallees(value) {
+				ri.returnedClosures[closure] = appendUnique(
+					ri.returnedClosures[closure], []returnedClosure{{Func: name, Result: i}})
+			}
+		}
+	})
+}
+
 func returnedCallbackKey(v ssa.Value) string {
 	for {
 		switch x := v.(type) {
