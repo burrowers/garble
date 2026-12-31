@@ -133,6 +133,12 @@ type reflectContainerStore struct {
 	Recv      bool
 	Channel   bool   // Only a reflected receive follows sends into the container.
 	Names     string // Name pairs of a value the function constructs itself.
+	// Closure marks a store performed by a function literal that Func returns
+	// at result Result. Param then names the closure's parameter and
+	// Container/Recv the enclosing function's, which the caller passes at its
+	// own factory call.
+	Closure bool
+	Result  int
 }
 
 // reflectCallback records a call to parameter Callback of Func, possibly

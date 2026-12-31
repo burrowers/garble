@@ -229,7 +229,7 @@ func (ri *reflectInspector) extractReflectFunction(fun *ssa.Function, step int) 
 				// source are recorded here.
 				if builtin, ok := instr.Common().Value.(*ssa.Builtin); ok && builtin.Name() == "copy" {
 					if args := instr.Common().Args; len(args) >= 2 && hasInterfaceData(args[1].Type()) {
-						if _, _, ok := containerParamSource(fun, args[0]); ok || globalOfAddr(args[0]) != nil {
+						if _, _, owner, ok := ri.containerParamSource(fun, args[0]); ok && owner == fun || globalOfAddr(args[0]) != nil {
 							fn.sites = append(fn.sites, reflectSite{value: args[1]})
 						}
 					}
