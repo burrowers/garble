@@ -241,11 +241,9 @@ func usePrivateEmbedding() string {
 	return hiddenPrivateEmbedding.PrivateEmbed.Note
 }
 
-// TODO: keep the field layout compatible with unicode.Range16.
 type privateRange struct{ Lo, Hi, Stride uint16 }
 
-// var _ = unicode.Range16(privateRange{})
-var _ = unicode.Range16{}
+var _ = unicode.Range16(privateRange{})
 
 type privateFields struct {
 	SecretField int

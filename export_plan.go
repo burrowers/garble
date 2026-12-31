@@ -35,7 +35,8 @@ func loadExportPlan(patterns []string) (*packages.Module, []exportLoadedBuild, *
 		module:     module.Path,
 		embedded:   make(map[string]bool),
 		fieldNames: make(map[*types.Var]string),
-		moduleDir:  module.Dir, sources: make(map[string]bool),
+		moduleDir:  module.Dir,
+		sources:    make(map[string]bool),
 	}
 	for _, build := range builds {
 		plan.targets = append(plan.targets, build.targets...)
@@ -165,6 +166,24 @@ func (e *sourceExporter) collectAPINames(pkgs []*packages.Package) {
 	for _, pkg := range pkgs {
 		if pkg.Types == nil {
 			continue
+		}
+		// Struct conversions to dependencies outside the export must keep
+		// the same field names on both sides, even in private code.
+		if pkg.TypesInfo != nil {
+			for _, tv := range pkg.TypesInfo.Types {
+				t := tv.Type
+				if t == nil {
+					continue
+				}
+				if ptr, ok := types.Unalias(t).(*types.Pointer); ok {
+					t = ptr.Elem()
+				}
+				if named, ok := types.Unalias(t).(*types.Named); ok && !w.localNamed(named) {
+					if st, ok := named.Underlying().(*types.Struct); ok {
+						w.walkType(st)
+					}
+				}
+			}
 		}
 		rel := strings.TrimPrefix(pkg.PkgPath, e.module)
 		if strings.Contains(rel+"/", "/internal/") {
