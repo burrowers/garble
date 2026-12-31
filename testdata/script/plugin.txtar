@@ -23,13 +23,28 @@ go 1.23
 -- plugin/main.go --
 package main
 
-import "test/main/plugin/lib"
+import (
+	"test/main/plugin/lib"
+	"test/main/plugin/local"
+)
 
 var PublicVar lib.Number = lib.ImportedFunc()
 
 func privateFunc(n int) { println("Hello, number", n) }
 
 func PublicFunc() { privateFunc(int(PublicVar)) }
+
+type Payload struct {
+	Name   string
+	Count  int
+	hidden string
+}
+
+func (p Payload) Label() string { return "L:" + p.Name }
+
+var PublicStruct = Payload{Name: "alpha", Count: 7, hidden: "h"}
+
+var LocalVar = local.Inner{Detail: "delta", Extra: 13}
 
 -- plugin/lib/lib.go --
 package lib
@@ -38,13 +53,36 @@ type Number int
 
 func ImportedFunc() Number { return 4 }
 
+-- plugin/local/local.go --
+package local
+
+type Inner struct {
+	Detail string
+	Extra  int
+}
+
 -- main.go --
 package main
 
 import (
+	"encoding/json"
 	"plugin"
+	"reflect"
 	"test/main/plugin/lib"
 )
+
+func report(name string, v any) {
+	b, err := json.Marshal(v)
+	println(name, string(b), err != nil)
+	rv := reflect.ValueOf(v)
+	if rv.Kind() == reflect.Pointer {
+		rv = rv.Elem()
+	}
+	t := rv.Type()
+	f, fok := t.FieldByName("Name")
+	m, mok := t.MethodByName("Label")
+	println(name, t.Name(), f.Name, fok, m.Name, mok)
+}
 
 func main() {
 	p, err := plugin.Open("plugin.so")
@@ -65,7 +103,18 @@ func main() {
 	}
 	*n = 7
 	f.(func())()
+	for _, sym := range []string{"PublicStruct", "LocalVar"} {
+		s, err := p.Lookup(sym)
+		if err != nil {
+			panic(err)
+		}
+		report(sym, s)
+	}
 }
 
 -- main.stderr --
 Hello, number 7
+PublicStruct {"Name":"alpha","Count":7} false
+PublicStruct Payload Name true Label true
+LocalVar {"Detail":"delta","Extra":13} false
+LocalVar Inner  false  false
