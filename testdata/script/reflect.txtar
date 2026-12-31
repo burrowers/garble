@@ -883,6 +883,7 @@ func main() {
 
 	// A slice-to-array pointer conversion keeps the elements it converts.
 	checkSliceArrayReflect()
+	checkAddCleanupReflect()
 }
 
 func rangeFuncSequence(yield func(int) bool) {
@@ -4783,6 +4784,47 @@ func checkSliceArrayReflect() {
 	sliceArrayEmit("slice array pointer control", p10[0], "SliceArrayPtrControlA")
 }
 
+-- addcleanup.go --
+package main
+
+import (
+	"fmt"
+	"runtime"
+	"time"
+)
+
+type AddCleanupPayload struct {
+	AddCleanupAlpha string
+	AddCleanupBeta  int
+}
+
+type addCleanupAnchor struct{ p *int }
+
+func registerAddCleanup(out chan<- any) {
+	p := new(addCleanupAnchor)
+	runtime.AddCleanup(p, func(v any) {
+		out <- v
+	}, any(AddCleanupPayload{AddCleanupAlpha: "cleanup", AddCleanupBeta: 6}))
+}
+
+func checkAddCleanupReflect() {
+	out := make(chan any, 1)
+	registerAddCleanup(out)
+	deadline := time.After(5 * time.Second)
+	for {
+		runtime.GC()
+		select {
+		case v := <-out:
+			reportTypeField("caller container", "addcleanup any", v, "AddCleanupAlpha")
+			return
+		case <-deadline:
+			fmt.Println("caller container addcleanup any: cleanup did not run")
+			return
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
 -- main.stdout --
 M called
 ok MakeFunc
@@ -5104,6 +5146,7 @@ slice array returned element {"SliceArrayReturnedElementA":"returned-element-k",
 slice array returned ptr {"SliceArrayReturnedPtrA":"returned-ptr-l","SliceArrayReturnedPtrB":12} true
 slice array slice control {"SliceArraySliceControlA":"control-slice-i","SliceArraySliceControlB":9} true
 slice array pointer control {"SliceArrayPtrControlA":"control-ptr-j","SliceArrayPtrControlB":10} true
+caller container addcleanup any: type=AddCleanupPayload field=AddCleanupAlpha ok=true
 range defer 2
 range defer 1
 range defer 0
