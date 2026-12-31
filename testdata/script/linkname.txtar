@@ -14,11 +14,13 @@ cmp stderr main.stderr
 ! exec garble build -o blocked-bin$exe ./blocked
 stderr 'link: main: invalid reference to time.runtimeNow'
 
-# A dependency can linkname symbols of a package which imports it.
-exec garble build -o importer-bin$exe ./importer
+# A dependency can linkname symbols of a package which imports it. Under
+# -literals, the pinned main declarations named like predeclared identifiers
+# must not capture the generated decoders' references.
+exec garble -literals build -o importer-bin$exe ./importer
 ! stderr .
 exec ./importer-bin$exe
-stderr '^setting true hook called$'
+stderr '^setting true hook called pinned 42 5$'
 
 [short] stop # no need to verify this with -short
 
@@ -57,6 +59,9 @@ env GODEBUG=
 go build
 exec ./main
 cmp stderr main.stderr
+go build -o importer-plain$exe ./importer
+exec ./importer-plain$exe
+stderr '^setting true hook called pinned 42 5$'
 
 ! exec go build -o blocked-bin$exe ./blocked
 stderr 'link: main: invalid reference to time.runtimeNow'
@@ -379,7 +384,17 @@ package main
 
 import "test/main/importer/setter"
 
+// byte and string are linknamed from the getter package by name. Under
+// -literals their plaintext declarations must not shadow the generated
+// decoders' references to the predeclared identifiers.
+var byte = 42
+
+type string struct{ N int }
+
+func (s string) M() int { return s.N + 1 }
+
 func main() {
+	println("pinned main literal long enough for literal decoding")
 	setter.Setting = true
 	setter.Print()
 }
@@ -393,7 +408,7 @@ var Setting bool
 
 func hook() string { return "called" }
 
-func Print() { println("setting", getter.Setting(), "hook", getter.Hook()) }
+func Print() { println("setting", getter.Setting(), "hook", getter.Hook(), "pinned", getter.Byte(), getter.StringM()) }
 
 -- importer/getter/getter.go --
 package getter
@@ -406,9 +421,19 @@ var setting bool
 //go:linkname hook test/main/importer/setter.hook
 func hook() string
 
+//go:linkname readByte main.byte
+var readByte int
+
+//go:linkname callStringM main.string.M
+func callStringM(int) int
+
 func Setting() bool { return setting }
 
 func Hook() string { return hook() }
+
+func Byte() int { return readByte }
+
+func StringM() int { return callStringM(4) }
 
 -- big.chungus/meme/go.mod --
 module test/main
