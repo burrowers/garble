@@ -266,6 +266,7 @@ type obfRand struct {
 	proxyDispatcher *proxyDispatcher
 	stringCalls     map[string]*ast.CallExpr
 	typeParams      *typeParamSpellings
+	shadows         *shadowScopes
 }
 
 func newObfRand(rand *mathrand.Rand, file *ast.File, nameFunc NameProviderFunc) *obfRand {
