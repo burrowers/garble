@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
+	"go/printer"
 	"go/token"
 	"go/types"
 	"io/fs"
@@ -1926,6 +1927,19 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 			debugArtifacts.GarbledFiles[basename] = src
 		}
 	}
+	if src, err := tf.depMethodLinknames(transformed); err != nil {
+		return nil, err
+	} else if src != nil {
+		basename := "_garble_linkname_methods.go"
+		path, err := tf.writeSourceFile(basename, basename, src)
+		if err != nil {
+			return nil, err
+		}
+		newPaths = append(newPaths, path)
+		if debugArtifacts != nil {
+			debugArtifacts.GarbledFiles[basename] = src
+		}
+	}
 	if src := tf.mainLinknames(); src != nil {
 		basename := "_garble_main_linkname.go"
 		path, err := tf.writeSourceFile(basename, basename, src)
@@ -2116,6 +2130,396 @@ func (tf *transformer) mainLinknames() []byte {
 		fmt.Fprintf(&buf, "\n//go:linkname %s main.%s\n", hashWithPackage(tf.curPkg, name), name)
 	}
 	return buf.Bytes()
+}
+
+// parseLinknameMethodName splits "T.M" or "(*T).M" into its receiver name,
+// pointer-receiver bit and method name.
+func parseLinknameMethodName(name string) (recv string, pointer bool, method string) {
+	if rest, ok := strings.CutPrefix(name, "(*"); ok {
+		recv, method, _ = strings.Cut(rest, ").")
+		return recv, true, method
+	}
+	recv, method, _ = strings.Cut(name, ".")
+	return recv, false, method
+}
+
+// depMethodLinknames returns a Go file which defines the methods linknamed by
+// our dependencies under their original symbols. A method declaration cannot
+// carry a //go:linkname directive, so each such method gets a package-level
+// wrapper whose linker symbol is the original method name. The wrappers call
+// the obfuscated methods in the same package.
+func (tf *transformer) depMethodLinknames(files []*ast.File) ([]byte, error) {
+	pkg := tf.curPkg
+	if !pkg.toObfuscate() || pkg.Name == "main" && pkg.ForTest == "" || len(pkg.SFiles) > 0 {
+		return nil, nil
+	}
+	prefix := pkg.baseImportPath() + "."
+	var targets []string
+	for target, referrers := range sharedCache.LinknameReferrers {
+		suffix, ok := strings.CutPrefix(target, prefix)
+		if !ok || !isLinknameMethodName(suffix) || len(referrers) == 0 {
+			continue
+		}
+		if slices.ContainsFunc(referrers, pkg.hasDep) {
+			targets = append(targets, target)
+		}
+	}
+	if len(targets) == 0 {
+		return nil, nil
+	}
+	slices.Sort(targets)
+
+	// Package-scope names and identifiers used in signatures must not collide
+	// with the generated wrapper and parameter names.
+	scopeNames := make(map[string]bool)
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			switch decl := decl.(type) {
+			case *ast.FuncDecl:
+				if decl.Recv == nil {
+					scopeNames[decl.Name.Name] = true
+				}
+			case *ast.GenDecl:
+				for _, spec := range decl.Specs {
+					switch spec := spec.(type) {
+					case *ast.ValueSpec:
+						for _, name := range spec.Names {
+							scopeNames[name.Name] = true
+						}
+					case *ast.TypeSpec:
+						scopeNames[spec.Name.Name] = true
+					}
+				}
+			}
+		}
+	}
+
+	printExpr := func(expr ast.Expr, localAliases map[string]string) (string, error) {
+		type rename struct {
+			id  *ast.Ident
+			old string
+		}
+		var renames []rename
+		if len(localAliases) > 0 {
+			ast.Inspect(expr, func(n ast.Node) bool {
+				sel, ok := n.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				id, ok := sel.X.(*ast.Ident)
+				if !ok {
+					return true
+				}
+				if alias, ok := localAliases[id.Name]; ok && alias != id.Name {
+					renames = append(renames, rename{id, id.Name})
+					id.Name = alias
+				}
+				return true
+			})
+		}
+		var buf bytes.Buffer
+		cfg := printer.Config{Mode: printer.RawFormat}
+		err := cfg.Fprint(&buf, fset, expr)
+		for _, r := range renames {
+			r.id.Name = r.old
+		}
+		if err != nil {
+			return "", err
+		}
+		return buf.String(), nil
+	}
+
+	type importSpec struct {
+		local string
+		path  string
+	}
+	var (
+		importLines []string
+		seenImports = make(map[importSpec]bool)
+		seenLines   = make(map[string]bool)
+		wrappers    strings.Builder
+		nextName    = 0
+		pathAlias   = make(map[string]string)
+		usedAlias   = make(map[string]bool)
+		aliasSeq    = 0
+	)
+	// Each generated import gets its own alias, because two source files of
+	// the package can import different packages under the same local name.
+	aliasFor := func(path string) string {
+		if alias, ok := pathAlias[path]; ok {
+			return alias
+		}
+		for {
+			alias := "gximport" + strconv.Itoa(aliasSeq)
+			aliasSeq++
+			if !usedAlias[alias] && !scopeNames[alias] {
+				usedAlias[alias] = true
+				pathAlias[path] = alias
+				return alias
+			}
+		}
+	}
+	addImport := func(local, path string) {
+		key := importSpec{local, path}
+		if seenImports[key] {
+			return
+		}
+		seenImports[key] = true
+		line := path
+		if local != "" {
+			line = local + " " + path
+		}
+		if seenLines[line] {
+			return
+		}
+		seenLines[line] = true
+		importLines = append(importLines, line)
+	}
+
+	for _, target := range targets {
+		suffix := strings.TrimPrefix(target, prefix)
+		origRecv, pointer, origMethod := parseLinknameMethodName(suffix)
+		obfRecv := obfuscatedPackageObjectName(pkg, origRecv)
+		obfMethod := methodName(pkg, origMethod)
+
+		var (
+			declFile *ast.File
+			declFunc *ast.FuncDecl
+		)
+		for _, file := range files {
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Recv == nil || len(fn.Recv.List) != 1 || fn.Name.Name != obfMethod {
+					continue
+				}
+				if fn.Type.TypeParams != nil && len(fn.Type.TypeParams.List) > 0 {
+					continue // generic methods need type arguments in the symbol
+				}
+				recvType := fn.Recv.List[0].Type
+				isPtr := false
+				if star, ok := recvType.(*ast.StarExpr); ok {
+					isPtr = true
+					recvType = star.X
+				}
+				ident, ok := recvType.(*ast.Ident)
+				if !ok || ident.Name != obfRecv || isPtr != pointer {
+					continue
+				}
+				declFile, declFunc = file, fn
+				break
+			}
+			if declFunc != nil {
+				break
+			}
+		}
+		if declFunc == nil {
+			// A promoted, generic or interface method has no declaration of
+			// its own in this package; leave it to the linker diagnostic.
+			continue
+		}
+
+		localImports := make(map[string]string)
+		type dotImport struct {
+			path string
+			orig string
+		}
+		var dotImports []dotImport
+		for _, imp := range declFile.Imports {
+			local := ""
+			if imp.Name != nil {
+				local = imp.Name.Name
+			}
+			switch local {
+			case "_":
+			case ".":
+				orig := ""
+				if pn := tf.info.PkgNameOf(imp); pn != nil {
+					orig = pn.Imported().Path()
+				}
+				dotImports = append(dotImports, dotImport{path: imp.Path.Value, orig: orig})
+			default:
+				if local != "" {
+					localImports[local] = imp.Path.Value
+				}
+			}
+		}
+
+		usedLocals := make(map[string]bool)
+		usedDot := make(map[int]bool)
+		usedIdents := make(map[string]bool)
+		inspectType := func(expr ast.Expr) {
+			ast.Inspect(expr, func(n ast.Node) bool {
+				switch n := n.(type) {
+				case *ast.SelectorExpr:
+					if ident, ok := n.X.(*ast.Ident); ok {
+						if _, ok := localImports[ident.Name]; ok {
+							usedLocals[ident.Name] = true
+						}
+					}
+				case *ast.Ident:
+					usedIdents[n.Name] = true
+					obj := tf.info.ObjectOf(n)
+					if obj == nil || obj.Pkg() == nil || obj.Pkg() == tf.pkg {
+						return true
+					}
+					if _, ok := obj.(*types.PkgName); ok {
+						return true
+					}
+					for i, imp := range dotImports {
+						if imp.orig != "" && obj.Pkg().Path() == imp.orig {
+							usedDot[i] = true
+						}
+					}
+				}
+				return true
+			})
+		}
+		inspectType(declFunc.Recv.List[0].Type)
+		for _, field := range declFunc.Type.Params.List {
+			inspectType(field.Type)
+		}
+		if declFunc.Type.Results != nil {
+			for _, field := range declFunc.Type.Results.List {
+				inspectType(field.Type)
+			}
+		}
+
+		avoids := make(map[string]bool, len(scopeNames)+len(usedIdents)+len(localImports))
+		for name := range scopeNames {
+			avoids[name] = true
+		}
+		for name := range usedIdents {
+			avoids[name] = true
+		}
+		for name := range localImports {
+			avoids[name] = true
+		}
+		for _, alias := range pathAlias {
+			avoids[alias] = true
+		}
+		freshName := func(prefix string) string {
+			for {
+				name := prefix + strconv.Itoa(nextName)
+				nextName++
+				if !avoids[name] {
+					avoids[name] = true
+					return name
+				}
+			}
+		}
+
+		localAliases := make(map[string]string, len(usedLocals))
+		for _, name := range slices.Sorted(maps.Keys(usedLocals)) {
+			alias := aliasFor(localImports[name])
+			localAliases[name] = alias
+			addImport(alias, localImports[name])
+		}
+		for i := range usedDot {
+			addImport(".", dotImports[i].path)
+		}
+		hasUnsafe := false
+		for _, line := range importLines {
+			if line == `"unsafe"` || strings.HasPrefix(line, `_ "unsafe"`) || strings.HasPrefix(line, `unsafe "unsafe"`) {
+				hasUnsafe = true
+				break
+			}
+		}
+		if !hasUnsafe {
+			addImport("_", `"unsafe"`)
+		}
+
+		recvTypeText, err := printExpr(declFunc.Recv.List[0].Type, localAliases)
+		if err != nil {
+			return nil, err
+		}
+		var (
+			params []string
+			args   []string
+		)
+		recvIdent := freshName("gx")
+		params = append(params, recvIdent+" "+recvTypeText)
+		for i, field := range declFunc.Type.Params.List {
+			typeText, err := printExpr(field.Type, localAliases)
+			if err != nil {
+				return nil, err
+			}
+			isVariadic := false
+			if _, ok := field.Type.(*ast.Ellipsis); ok {
+				if count := len(field.Names); count > 1 || i != len(declFunc.Type.Params.List)-1 {
+					// Not a call the wrapper can forward as one variadic argument.
+					params = nil
+					break
+				}
+				isVariadic = true
+			}
+			count := len(field.Names)
+			if count == 0 {
+				count = 1
+			}
+			for j := 0; j < count; j++ {
+				name := freshName("gx")
+				params = append(params, name+" "+typeText)
+				if isVariadic {
+					args = append(args, name+"...")
+				} else {
+					args = append(args, name)
+				}
+			}
+		}
+		if params == nil {
+			continue
+		}
+		var results []string
+		if declFunc.Type.Results != nil {
+			for _, field := range declFunc.Type.Results.List {
+				typeText, err := printExpr(field.Type, localAliases)
+				if err != nil {
+					return nil, err
+				}
+				count := len(field.Names)
+				if count == 0 {
+					count = 1
+				}
+				for j := 0; j < count; j++ {
+					results = append(results, typeText)
+				}
+			}
+		}
+
+		wrapperName := freshName("garbleLinkname")
+		fmt.Fprintf(&wrappers, "\n//go:linkname %s %s\nfunc %s(%s)", wrapperName, target, wrapperName, strings.Join(params, ", "))
+		switch len(results) {
+		case 0:
+		case 1:
+			wrappers.WriteString(" " + results[0])
+		default:
+			wrappers.WriteString(" (" + strings.Join(results, ", ") + ")")
+		}
+		wrappers.WriteString(" {\n")
+		call := recvIdent + "." + declFunc.Name.Name + "(" + strings.Join(args, ", ") + ")"
+		if len(results) > 0 {
+			fmt.Fprintf(&wrappers, "	return %s\n", call)
+		} else {
+			fmt.Fprintf(&wrappers, "	%s\n", call)
+		}
+		wrappers.WriteString("}\n")
+	}
+
+	if wrappers.Len() == 0 {
+		return nil, nil
+	}
+	slices.Sort(importLines)
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "package %s\n\n", pkg.obfuscatedPackageName())
+	if len(importLines) > 0 {
+		buf.WriteString("import (\n")
+		for _, line := range importLines {
+			fmt.Fprintf(&buf, "	%s\n", line)
+		}
+		buf.WriteString(")\n")
+	}
+	buf.WriteString(wrappers.String())
+	return buf.Bytes(), nil
 }
 
 // listedTestVariant returns the listed external test package whose plain
