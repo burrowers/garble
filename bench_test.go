@@ -252,5 +252,5 @@ func BenchmarkAbiOriginalNames(b *testing.B) {
 			}
 		}
 	})
-	_garbleAtomicStore(&_garbleNamesState, nil)
+	_garbleNamesState = nil
 }

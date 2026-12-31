@@ -21,5 +21,9 @@ func TestPluginReflectNames(t *testing.T) {
 	if got := _originalNames("host"); got != "original" {
 		t.Fatalf("host name = %q", got)
 	}
-	// TODO: check that concurrent registrations all survive.
+	for i := range 12 {
+		if got := _originalNames(fmt.Sprintf("plugin%02d", i)); got != fmt.Sprintf("field%02d", i) {
+			t.Errorf("plugin %d name = %q", i, got)
+		}
+	}
 }

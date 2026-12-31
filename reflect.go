@@ -62,8 +62,8 @@ func abiNamePatch(path string) (string, error) {
 //go:linkname _garbleAtomicLoad internal/runtime/atomic.Loadp
 func _garbleAtomicLoad(addr *unsafe.Pointer) unsafe.Pointer
 
-//go:linkname _garbleAtomicStore internal/runtime/atomic.storePointer
-func _garbleAtomicStore(addr *unsafe.Pointer, val unsafe.Pointer)
+//go:linkname _garbleAtomicCAS internal/runtime/atomic.casPointer
+func _garbleAtomicCAS(addr *unsafe.Pointer, old, val unsafe.Pointer) bool
 
 //go:linkname _originalNameData go:garbleReflectNames
 var _originalNameData string

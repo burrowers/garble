@@ -12,8 +12,8 @@ func _garbleAtomicLoad(addr *unsafe.Pointer) unsafe.Pointer {
 	return atomic.LoadPointer(addr)
 }
 
-func _garbleAtomicStore(addr *unsafe.Pointer, val unsafe.Pointer) {
-	atomic.StorePointer(addr, val)
+func _garbleAtomicCAS(addr *unsafe.Pointer, old, val unsafe.Pointer) bool {
+	return atomic.CompareAndSwapPointer(addr, old, val)
 }
 
 // The "name" internal/abi passes to this function doesn't have to be a simple "someName",
@@ -64,16 +64,20 @@ func _originalNamesAdd(data string) {
 	if len(add) == 0 {
 		return
 	}
-	old := (*_garbleNames)(_garbleAtomicLoad(&_garbleNamesState))
-	var pairs []string
-	if old != nil {
-		pairs = append(pairs, old.pairs...)
+	// Plugin initializers can run concurrently. Retry with any table
+	// published while constructing this replacement.
+	for {
+		old := (*_garbleNames)(_garbleAtomicLoad(&_garbleNamesState))
+		var pairs []string
+		if old != nil {
+			pairs = append(pairs, old.pairs...)
+		}
+		pairs = append(pairs, add...)
+		next := &_garbleNames{pairs: pairs, replacer: _makeGenericReplacer(pairs)}
+		if _garbleAtomicCAS(&_garbleNamesState, unsafe.Pointer(old), unsafe.Pointer(next)) {
+			return
+		}
 	}
-	pairs = append(pairs, add...)
-	_garbleAtomicStore(&_garbleNamesState, unsafe.Pointer(&_garbleNames{
-		pairs:    pairs,
-		replacer: _makeGenericReplacer(pairs),
-	}))
 }
 
 func _originalNames(name string) string {
