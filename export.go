@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/build/constraint"
 	"go/printer"
 	"go/scanner"
@@ -147,9 +148,32 @@ func exportPackageErrors(pkgs []*packages.Package) error {
 }
 
 type sourceExporter struct {
-	module   string
-	paths    map[string]string
-	embedded map[string]bool
+	module    string
+	moduleDir string
+	paths     map[string]string
+	embedded  map[string]bool
+	sources   map[string]bool
+	targets   []exportTarget
+}
+
+// privatePackage reports whether an exported module package lies behind an
+// internal boundary, where every identifier including its declared package
+// name is private. Public module packages keep their names as API.
+func (e *sourceExporter) privatePackage(pkgPath string) bool {
+	if _, ok := e.paths[pkgPath]; !ok {
+		return false
+	}
+	rel := strings.TrimPrefix(pkgPath, e.module)
+	return strings.Contains(rel+"/", "/internal/")
+}
+
+// packageName returns the hashed declared name of a private internal package,
+// or "" when the package keeps its declared name.
+func (e *sourceExporter) packageName(pkgPath, name string) string {
+	if !e.privatePackage(pkgPath) {
+		return ""
+	}
+	return hashWithCustomSalt([]byte("export package "+pkgPath+"|"), name)
 }
 
 func (e *sourceExporter) name(obj types.Object) string {
@@ -157,10 +181,22 @@ func (e *sourceExporter) name(obj types.Object) string {
 		return ""
 	}
 	pkgPath, name := obj.Pkg().Path(), obj.Name()
-	if _, ok := e.paths[pkgPath]; !ok {
-		return ""
+	if pn, ok := obj.(*types.PkgName); ok {
+		if name == "." {
+			return ""
+		}
+		imported := pn.Imported()
+		if imported == nil {
+			return ""
+		}
+		if name == imported.Name() {
+			return e.packageName(imported.Path(), name)
+		}
+		// An explicit import alias is a private binding even when it renames
+		// a package whose own name stays public.
+		return hashWithCustomSalt([]byte("export import "+imported.Path()+"|"), name)
 	}
-	if _, ok := obj.(*types.PkgName); ok {
+	if _, ok := e.paths[pkgPath]; !ok {
 		return ""
 	}
 	if fn, ok := obj.(*types.Func); ok {
@@ -192,6 +228,33 @@ func (e *sourceExporter) name(obj types.Object) string {
 		return ""
 	}
 	return hashWithCustomSalt([]byte("export object "+pkgPath+"|"), name)
+}
+
+// exportPackageDocName rewrites the conventional "Package name" reference in a
+// private package's comment so documentation follows the hashed package name.
+func exportPackageDocName(text, oldName, newName string) string {
+	prefix := "Package " + oldName
+	var out strings.Builder
+	for {
+		i := strings.Index(text, prefix)
+		if i < 0 {
+			out.WriteString(text)
+			return out.String()
+		}
+		end := i + len(prefix)
+		if end < len(text) && isIdentCont(text[end]) {
+			out.WriteString(text[:end])
+			text = text[end:]
+			continue
+		}
+		out.WriteString(text[:i])
+		out.WriteString("Package " + newName)
+		text = text[end:]
+	}
+}
+
+func isIdentCont(b byte) bool {
+	return b == '_' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b >= 0x80
 }
 
 func (e *sourceExporter) writePackage(root string, pkg *packages.Package) error {
@@ -229,7 +292,18 @@ func (e *sourceExporter) writePackage(root string, pkg *packages.Package) error 
 	if len(files) > 0 {
 		literals.InsertRoots(files[0], literalRoots)
 	}
+	pkgName := e.packageName(pkg.PkgPath, pkg.Name)
 	for i, file := range files {
+		if pkgName != "" {
+			file.Name.Name = pkgName
+			// The conventional package doc names the package, which is now
+			// the hashed identifier rather than the original private name.
+			for _, group := range file.Comments {
+				for _, comment := range group.List {
+					comment.Text = exportPackageDocName(comment.Text, pkg.Name, pkgName)
+				}
+			}
+		}
 		for node := range ast.Preorder(file) {
 			id, ok := node.(*ast.Ident)
 			if !ok {
@@ -256,7 +330,11 @@ func (e *sourceExporter) writePackage(root string, pkg *packages.Package) error 
 			}
 			if newPath, ok := e.paths[oldPath]; ok && newPath != oldPath {
 				if imp.Name == nil {
-					imp.Name = ast.NewIdent(pkg.TypesInfo.PkgNameOf(imp).Name())
+					name := pkg.TypesInfo.PkgNameOf(imp).Name()
+					if newName := e.packageName(oldPath, name); newName != "" {
+						name = newName
+					}
+					imp.Name = ast.NewIdent(name)
 				}
 				imp.Path.Value = strconv.Quote(newPath)
 			}
@@ -294,7 +372,9 @@ func (e *sourceExporter) writePackage(root string, pkg *packages.Package) error 
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return fmt.Errorf("export: invalid embedded file: %s", name)
 		}
-		if strings.HasSuffix(name, ".go") {
+		if goSource, err := e.embeddedGoSource(name); err != nil {
+			return err
+		} else if goSource {
 			return fmt.Errorf("export cannot embed Go source: %s", name)
 		}
 		if err := exportCopyFile(name, filepath.Join(dir, rel)); err != nil {
@@ -302,6 +382,47 @@ func (e *sourceExporter) writePackage(root string, pkg *packages.Package) error 
 		}
 	}
 	return nil
+}
+
+// embeddedGoSource reports whether an embedded .go file would be compiled as
+// Go source in the exported module. Assets under directories ignored by Go
+// package patterns or excluded by every exported build's constraints stay
+// plaintext data; compiled package sources and test files must stay rejected.
+func (e *sourceExporter) embeddedGoSource(name string) (bool, error) {
+	if !strings.HasSuffix(name, ".go") {
+		return false, nil
+	}
+	if e.sources[filepath.Clean(name)] {
+		return true, nil
+	}
+	rel, err := filepath.Rel(e.moduleDir, name)
+	if err != nil || !filepath.IsLocal(rel) {
+		return true, nil
+	}
+	if dir := filepath.ToSlash(filepath.Dir(rel)); dir != "." {
+		for _, part := range strings.Split(dir, "/") {
+			if part == "testdata" || part == "vendor" || strings.HasPrefix(part, ".") || strings.HasPrefix(part, "_") {
+				return false, nil
+			}
+		}
+	}
+	for _, target := range e.targets {
+		ctxt := build.Default
+		ctxt.GOOS, ctxt.GOARCH = target.GOOS, target.GOARCH
+		ctxt.CgoEnabled = false
+		ctxt.BuildTags = nil
+		if target.Tags != "" {
+			ctxt.BuildTags = strings.Split(target.Tags, ",")
+		}
+		match, err := ctxt.MatchFile(filepath.Dir(name), filepath.Base(name))
+		if err != nil {
+			return true, err
+		}
+		if match {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func exportComments(file *ast.File, fset *token.FileSet, legacyEnd int) {

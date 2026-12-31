@@ -46,7 +46,7 @@ func forwardedLinkerVariables() ([]string, error) {
 }
 
 // computeLinkerVariableStrings resolves -X assignments before literal obfuscation.
-func computeLinkerVariableStrings(pkg *types.Package, files []*ast.File, isMain bool) (map[*types.Var]string, error) {
+func computeLinkerVariableStrings(pkg *types.Package, files []*ast.File, isMain bool, renamedPredeclared map[string]string) (map[*types.Var]string, error) {
 	values := make(map[*types.Var]string)
 	xflags, err := forwardedLinkerVariables()
 	if err != nil {
@@ -72,6 +72,9 @@ func computeLinkerVariableStrings(pkg *types.Package, files []*ast.File, isMain 
 		if !ok {
 			continue
 		}
+		if original := renamedPredeclared[name]; original != "" {
+			name = original
+		}
 		symbol := symPath + "." + name
 		if target, ok := linknamed[name]; ok {
 			symbol = target
@@ -88,7 +91,7 @@ func computeLinkerVariableStrings(pkg *types.Package, files []*ast.File, isMain 
 			continue // no such variable symbol; let cmd/link decide
 		}
 		if !types.Identical(obj.Type(), types.Typ[types.String]) {
-			return nil, fmt.Errorf("%s: cannot set with -X: not a var of type string (%s)", obj.Name(), obj.Type())
+			return nil, fmt.Errorf("%s: cannot set with -X: not a var of type string (%s)", fullName[strings.LastIndexByte(fullName, '.')+1:], obj.Type())
 		}
 		values[obj] = value
 	}
@@ -169,8 +172,9 @@ func typecheck(lpkg *listedPackage, files []*ast.File, origImporter importerWith
 // declaration shadows every generated reference to that name, so it gets a
 // fresh package-scope spelling and its uses follow. A declaration named by a
 // linkname directive keeps its spelling because other packages may link to
-// that symbol by name. It reports whether any declaration was renamed.
-func renameShadowedPredeclaredDecls(files []*ast.File, pkg *types.Package, info *types.Info) bool {
+// that symbol by name. It returns the mapping from each fresh spelling to the
+// original declaration name.
+func renameShadowedPredeclaredDecls(files []*ast.File, pkg *types.Package, info *types.Info) map[string]string {
 	scope := pkg.Scope()
 	protected := make(map[string]bool)
 	for _, file := range files {
@@ -198,7 +202,7 @@ func renameShadowedPredeclaredDecls(files []*ast.File, pkg *types.Package, info 
 		}
 	}
 	if len(shadowing) == 0 {
-		return false
+		return nil
 	}
 	used := make(map[string]bool, len(shadowing))
 	for _, name := range scope.Names() {
@@ -212,12 +216,15 @@ func renameShadowedPredeclaredDecls(files []*ast.File, pkg *types.Package, info 
 		}
 	}
 	renames := make(map[string]string, len(shadowing))
+	originals := make(map[string]string, len(shadowing))
 	for next := 0; len(renames) < len(shadowing); next++ {
 		candidate := fmt.Sprintf("_s2a_pkg%d", next)
 		if used[candidate] {
 			continue
 		}
-		renames[shadowing[len(renames)]] = candidate
+		oldName := shadowing[len(renames)]
+		renames[oldName] = candidate
+		originals[candidate] = oldName
 		used[candidate] = true
 	}
 	for _, file := range files {
@@ -238,7 +245,7 @@ func renameShadowedPredeclaredDecls(files []*ast.File, pkg *types.Package, info 
 			}
 		}
 	}
-	return true
+	return originals
 }
 
 // computeFieldToStruct visits every reachable type after typechecking a package
@@ -415,6 +422,11 @@ type transformer struct {
 	// The type-checking results; the package itself, and the Info struct.
 	pkg  *types.Package
 	info *types.Info
+
+	// renamedPredeclared maps the fresh spelling of a package-level
+	// declaration renamed for control-flow conversion back to its source
+	// spelling, so obfuscation keeps the symbol name other packages link.
+	renamedPredeclared map[string]string
 
 	// linkerVariableStrings records objects for variables used in -ldflags=-X flags,
 	// as well as the strings the user wants to inject them with.
@@ -1693,7 +1705,7 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 	)
 	if flagControlFlow {
 		if len(tf.curPkg.SFiles) == 0 && ctrlflow.HasDirective(files) {
-			if renameShadowedPredeclaredDecls(files, tf.pkg, tf.info) {
+			if tf.renamedPredeclared = renameShadowedPredeclaredDecls(files, tf.pkg, tf.info); len(tf.renamedPredeclared) > 0 {
 				// The generated file is type checked before obfuscation with
 				// the user scope still in place. A package-level declaration
 				// named like a predeclared identifier shadows every generated
@@ -1750,7 +1762,7 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 	tf.validateMappedSymbolNames()
 
 	if flagLiterals && tf.curPkg.toObfuscate() && !isRuntimePkgPath(tf.curPkg.baseImportPath()) {
-		if tf.linkerVariableStrings, err = computeLinkerVariableStrings(tf.pkg, files, flagValue(flags, "-p") == "main"); err != nil {
+		if tf.linkerVariableStrings, err = computeLinkerVariableStrings(tf.pkg, files, flagValue(flags, "-p") == "main", tf.renamedPredeclared); err != nil {
 			return nil, err
 		}
 	}
@@ -1969,7 +1981,11 @@ func (tf *transformer) depLinknames() []byte {
 		default:
 			continue
 		}
-		if tf.linknamedGlobals[obj] || !tf.curPkg.linknamedByDep(name) {
+		sourceName := name
+		if orig := tf.renamedPredeclared[name]; orig != "" {
+			sourceName = orig
+		}
+		if tf.linknamedGlobals[obj] || !tf.curPkg.linknamedByDep(sourceName) {
 			continue
 		}
 		if tf.linknamedGlobals == nil {
@@ -1979,7 +1995,7 @@ func (tf *transformer) depLinknames() []byte {
 		if buf.Len() == 0 {
 			fmt.Fprintf(&buf, "package %s\n\nimport _ \"unsafe\"\n", tf.curPkg.obfuscatedPackageName())
 		}
-		fmt.Fprintf(&buf, "\n//go:linkname %s %s.%s\n", obfuscatedPackageObjectName(tf.curPkg, name), tf.curPkg.baseImportPath(), name)
+		fmt.Fprintf(&buf, "\n//go:linkname %s %s.%s\n", obfuscatedPackageObjectName(tf.curPkg, sourceName), tf.curPkg.baseImportPath(), sourceName)
 	}
 	return buf.Bytes()
 }
@@ -2437,6 +2453,11 @@ func (tf *transformer) objectName(obj types.Object, forSource bool) (string, boo
 		return "", false // universe scope
 	}
 	name := obj.Name()
+	if orig := tf.renamedPredeclared[name]; orig != "" && pkg == tf.pkg && obj.Parent() == pkg.Scope() {
+		// Keep the obfuscated name the source spelling produces, because
+		// other packages' linkname targets hash that spelling.
+		name = orig
+	}
 	if fn, ok := obj.(*types.Func); ok && fn.Signature().Recv() != nil {
 		lpkg, err := listPackage(tf.curPkg, pkg.Path())
 		if err != nil {
