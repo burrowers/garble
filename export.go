@@ -147,9 +147,10 @@ func exportPackageErrors(pkgs []*packages.Package) error {
 }
 
 type sourceExporter struct {
-	module   string
-	paths    map[string]string
-	embedded map[string]bool
+	module     string
+	paths      map[string]string
+	embedded   map[string]bool
+	fieldNames map[*types.Var]string
 }
 
 func (e *sourceExporter) name(obj types.Object) string {
@@ -177,8 +178,9 @@ func (e *sourceExporter) name(obj types.Object) string {
 			if named := namedType(field.Type()); named != nil {
 				return e.name(named)
 			}
+			return ""
 		}
-		return ""
+		return e.fieldNames[field.Origin()]
 	}
 	if named, ok := obj.(*types.TypeName); ok && e.embedded[exportTypeIdentity(named)] {
 		return ""

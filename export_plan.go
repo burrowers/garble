@@ -12,6 +12,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/tools/go/packages"
@@ -29,8 +30,13 @@ func loadExportPlan(patterns []string) (*packages.Module, []exportLoadedBuild, *
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	plan := &sourceExporter{module: module.Path, embedded: make(map[string]bool)}
+	plan := &sourceExporter{
+		module:     module.Path,
+		embedded:   make(map[string]bool),
+		fieldNames: make(map[*types.Var]string),
+	}
 	var loaded []exportLoadedBuild
+	var allPkgs []*packages.Package
 	selected := make(map[string]bool)
 	for _, build := range builds {
 		config := &packages.Config{
@@ -60,10 +66,11 @@ func loadExportPlan(patterns []string) (*packages.Module, []exportLoadedBuild, *
 			}
 			selected[pkg.PkgPath] = true
 		}
-		plan.collectAPIEmbedded(pkgs)
+		allPkgs = append(allPkgs, pkgs...)
 		loaded = append(loaded, exportLoadedBuild{exportBuild: build, packages: pkgs})
 	}
 	plan.paths = exportPackagePaths(module.Path, selected)
+	plan.collectAPINames(allPkgs)
 	return module, loaded, plan, nil
 }
 
@@ -136,13 +143,17 @@ func exportTypeIdentity(named *types.TypeName) string {
 	return named.Pkg().Path() + "." + named.Name()
 }
 
-// collectAPIEmbedded records the exported named types embedded in structs that
-// are reachable from the exported API of public packages. Embedded field names
-// of those structs are part of the public API, so both the field and its type
-// must keep their spelling. Structs outside that reach, such as unexported
-// structs used only inside an implementation, keep the ordinary renaming rule.
-func (e *sourceExporter) collectAPIEmbedded(pkgs []*packages.Package) {
-	w := apiReachability{plan: e, seen: make(map[types.Type]bool)}
+// collectAPINames records the exported names that belong to the exported API
+// of public packages. Structs reachable from that API keep the plaintext
+// spelling of their exported fields, and so does any struct with the same
+// layout, because Go allows conversions between structurally identical struct
+// types across packages. Embedded exported named types keep their spelling as
+// well. Structs outside that reach, such as unexported structs used only inside
+// an implementation or internal-package structs outside the public API, keep
+// the ordinary renaming rule.
+func (e *sourceExporter) collectAPINames(pkgs []*packages.Package) {
+	reachable := make(map[exportFieldKey]bool)
+	w := apiReachability{plan: e, seen: make(map[types.Type]bool), fields: reachable}
 	for _, pkg := range pkgs {
 		if pkg.Types == nil {
 			continue
@@ -158,11 +169,58 @@ func (e *sourceExporter) collectAPIEmbedded(pkgs []*packages.Package) {
 			}
 		}
 	}
+	for _, pkg := range pkgs {
+		if pkg.TypesInfo == nil {
+			continue
+		}
+		for _, file := range pkg.Syntax {
+			for node := range ast.Preorder(file) {
+				strct, ok := node.(*ast.StructType)
+				if !ok {
+					continue
+				}
+				st, ok := pkg.TypesInfo.TypeOf(strct).(*types.Struct)
+				if !ok {
+					continue
+				}
+				e.nameFields(st, reachable)
+			}
+		}
+	}
+}
+
+// exportFieldKey identifies one field position in a struct layout, using the
+// same salt that ordinary Garble builds hash field names with.
+type exportFieldKey struct {
+	salt uint32
+	name string
+}
+
+// nameFields names every exported field of strct once, keyed by the declaring
+// field object so declarations, composite literals and selectors agree even
+// through generic instantiations. The hash depends only on the struct layout
+// and field name, not the package, so conversions between identical structs
+// across packages keep working.
+func (e *sourceExporter) nameFields(strct *types.Struct, reachable map[exportFieldKey]bool) {
+	salt := structFieldSalt(strct)
+	for i := range strct.NumFields() {
+		field := strct.Field(i)
+		if !field.Exported() || field.Embedded() {
+			continue
+		}
+		if reachable[exportFieldKey{salt: salt, name: field.Name()}] {
+			e.fieldNames[field.Origin()] = ""
+			continue
+		}
+		fieldSalt := []byte("export field " + strconv.FormatUint(uint64(salt), 10) + "|")
+		e.fieldNames[field.Origin()] = hashWithCustomSalt(fieldSalt, field.Name())
+	}
 }
 
 type apiReachability struct {
-	plan *sourceExporter
-	seen map[types.Type]bool
+	plan   *sourceExporter
+	seen   map[types.Type]bool
+	fields map[exportFieldKey]bool
 }
 
 func (w *apiReachability) walkObject(obj types.Object) {
@@ -218,8 +276,12 @@ func (w *apiReachability) walkType(t types.Type) {
 			}
 		}
 	case *types.Struct:
+		salt := structFieldSalt(t)
 		for i := range t.NumFields() {
 			field := t.Field(i)
+			if field.Exported() {
+				w.fields[exportFieldKey{salt: salt, name: field.Name()}] = true
+			}
 			if field.Embedded() {
 				if named := namedType(field.Type()); named != nil && named.Exported() {
 					w.plan.embedded[exportTypeIdentity(named)] = true
