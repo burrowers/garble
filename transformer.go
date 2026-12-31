@@ -1846,6 +1846,17 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 			debugArtifacts.GarbledFiles[basename] = bytes.Clone(src)
 		}
 	}
+	if src := tf.pluginReflectNames(); src != nil {
+		basename := "_garble_plugin.go"
+		path, err := tf.writeSourceFile(basename, basename, src)
+		if err != nil {
+			return nil, err
+		}
+		newPaths = append(newPaths, path)
+		if debugArtifacts != nil {
+			debugArtifacts.GarbledFiles[basename] = src
+		}
+	}
 	if src := tf.depLinknames(); src != nil {
 		// The go command ignores files with this prefix, so it cannot clash.
 		basename := "_garble_linkname.go"
@@ -1949,6 +1960,33 @@ func (tf *transformer) transformDirectives(comments []*ast.CommentGroup) error {
 		}
 	}
 	return nil
+}
+
+// pluginReflectNames returns a Go file for a plugin's main package that merges
+// the plugin's reflection name table into the host's name replacer when the
+// plugin loads, or nil for every other package.
+//
+// The host and the plugin are separate links, so the host's reflection name
+// table never contains the plugin's own types. The linker writes the plugin's
+// table into the symbol named here rather than into internal/abi's variable,
+// which the host defines first and which the plugin's reads would otherwise
+// resolve to.
+func (tf *transformer) pluginReflectNames() []byte {
+	if !tf.curPkg.isPluginMain() {
+		return nil
+	}
+	abiPkg, err := listPackage(tf.curPkg, "internal/abi")
+	if err != nil {
+		return nil
+	}
+	tableSym := "go:garbleReflectNames." + tf.curPkg.ImportPath
+	addSym := abiPkg.obfuscatedImportPath() + "." + obfuscatedPackageObjectName(abiPkg, "_originalNamesAdd")
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "package %s\n\nimport _ \"unsafe\"\n\n", tf.curPkg.obfuscatedPackageName())
+	fmt.Fprintf(&buf, "//go:linkname _garblePluginNames %s\nvar _garblePluginNames string\n\n", tableSym)
+	fmt.Fprintf(&buf, "//go:linkname _garbleAddReflectNames %s\nfunc _garbleAddReflectNames(string)\n\n", addSym)
+	fmt.Fprintf(&buf, "func init() { _garbleAddReflectNames(_garblePluginNames) }\n")
+	return buf.Bytes()
 }
 
 // depLinknames returns a Go file which emits the symbols linknamed by our
