@@ -19,6 +19,7 @@ exec garble build -o importer-bin$exe ./importer
 ! stderr .
 exec ./importer-bin$exe
 stderr '^setting true hook called$'
+stderr '^methods 4 9 13 9 ok 10 14$'
 
 [short] stop # no need to verify this with -short
 
@@ -382,23 +383,65 @@ import "test/main/importer/setter"
 func main() {
 	setter.Setting = true
 	setter.Print()
+	setter.Methods()
 }
 
 -- importer/setter/setter.go --
 package setter
 
-import "test/main/importer/getter"
+import (
+	"test/main/importer/getter"
+	"time"
+	"unsafe"
+)
 
 var Setting bool
 
 func hook() string { return "called" }
+
+type Payload struct{ V int }
+
+func (p *Payload) Get() int { return p.V }
+
+func (p *Payload) Offset(d time.Duration) (int, string) { return p.V + int(d), "ok" }
+
+func (p *Payload) Add(nums ...int) int {
+	total := p.V
+	for _, n := range nums {
+		total += n
+	}
+	return total
+}
+
+func (p *Payload) Bump(n int) { p.V += n }
+
+type Counter struct{ N int }
+
+func (c Counter) Value() int { return 9 }
+
+type hidden struct{ V int }
+
+func (h *hidden) Secret() int { return h.V }
+
+func Methods() {
+	p := &Payload{V: 4}
+	c := Counter{N: 5}
+	h := &hidden{V: 13}
+	payloadGet := getter.PayloadGet(unsafe.Pointer(p))
+	counterValue := getter.CounterValue(unsafe.Pointer(&c))
+	hiddenSecret := getter.HiddenSecret(unsafe.Pointer(h))
+	offset, text := getter.PayloadOffset(unsafe.Pointer(p), 5)
+	added := getter.PayloadAdd(unsafe.Pointer(p), 1, 2, 3)
+	getter.PayloadBump(unsafe.Pointer(p), 10)
+	println("methods", payloadGet, counterValue, hiddenSecret, offset, text, added, getter.PayloadGet(unsafe.Pointer(p)))
+}
 
 func Print() { println("setting", getter.Setting(), "hook", getter.Hook()) }
 
 -- importer/getter/getter.go --
 package getter
 
-import _ "unsafe"
+import "unsafe"
 
 //go:linkname setting test/main/importer/setter.Setting
 var setting bool
@@ -406,9 +449,39 @@ var setting bool
 //go:linkname hook test/main/importer/setter.hook
 func hook() string
 
+//go:linkname payloadGet test/main/importer/setter.(*Payload).Get
+func payloadGet(unsafe.Pointer) int
+
+//go:linkname payloadOffset test/main/importer/setter.(*Payload).Offset
+func payloadOffset(unsafe.Pointer, int64) (int, string)
+
+//go:linkname payloadAdd test/main/importer/setter.(*Payload).Add
+func payloadAdd(unsafe.Pointer, ...int) int
+
+//go:linkname payloadBump test/main/importer/setter.(*Payload).Bump
+func payloadBump(unsafe.Pointer, int)
+
+//go:linkname counterValue test/main/importer/setter.Counter.Value
+func counterValue(unsafe.Pointer) int
+
+//go:linkname hiddenSecret test/main/importer/setter.(*hidden).Secret
+func hiddenSecret(unsafe.Pointer) int
+
 func Setting() bool { return setting }
 
 func Hook() string { return hook() }
+
+func PayloadGet(p unsafe.Pointer) int { return payloadGet(p) }
+
+func PayloadOffset(p unsafe.Pointer, d int64) (int, string) { return payloadOffset(p, d) }
+
+func PayloadAdd(p unsafe.Pointer, nums ...int) int { return payloadAdd(p, nums...) }
+
+func PayloadBump(p unsafe.Pointer, n int) { payloadBump(p, n) }
+
+func CounterValue(p unsafe.Pointer) int { return counterValue(p) }
+
+func HiddenSecret(p unsafe.Pointer) int { return hiddenSecret(p) }
 
 -- big.chungus/meme/go.mod --
 module test/main
