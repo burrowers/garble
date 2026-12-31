@@ -183,28 +183,30 @@ func TestReverseTestFile(t *testing.T) {
 	fmt.Printf("test frame: %s:%d:%t\n", file, line, ok)
 }
 
+// recoverTestPanic recovers a test's panic and prints the test function's own
+// frame line, failing the test when the panic or the frame is missing.
+func recoverTestPanic(t *testing.T, label, missingPanic, missingFrame string, entry uintptr) {
+	if recover() == nil {
+		t.Fatal(missingPanic)
+	}
+	var pcs [32]uintptr
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(0, pcs[:])])
+	for {
+		frame, more := frames.Next()
+		if frame.Entry == entry {
+			fmt.Printf("%s: %s:%d\n", label, frame.File, frame.Line)
+			return
+		}
+		if !more {
+			t.Fatal(missingFrame)
+		}
+	}
+}
+
 // A decoded multi-line literal before a panic in the same test statement must
 // still report plain Go's line after reverse.
 func TestReverseLiteralLinePanic(t *testing.T) {
-	pc, _, _, _ := runtime.Caller(0)
-	entry := runtime.FuncForPC(pc).Entry()
-	defer func() {
-		if recover() == nil {
-			t.Fatal("missing test literal line panic")
-		}
-		var pcs [32]uintptr
-		frames := runtime.CallersFrames(pcs[:runtime.Callers(0, pcs[:])])
-		for {
-			frame, more := frames.Next()
-			if frame.Entry == entry {
-				fmt.Printf("test literal line panic: %s:%d\n", frame.File, frame.Line)
-				return
-			}
-			if !more {
-				t.Fatal("missing test literal line panic frame")
-			}
-		}
-	}()
+	defer recoverTestPanic(t, "test literal line panic", "missing test literal line panic", "missing test literal line panic frame", panicEntry())
 	_ = any(literalTake(`line1
 line2
 line3
@@ -218,25 +220,7 @@ line8`, 1)).(string)
 // A selector whose receiver contains a decoded multi-line literal is positioned
 // at its dot token, which must still report plain Go's line after reverse.
 func TestReverseLiteralSelectorPanic(t *testing.T) {
-	pc, _, _, _ := runtime.Caller(0)
-	entry := runtime.FuncForPC(pc).Entry()
-	defer func() {
-		if recover() == nil {
-			t.Fatal("missing test literal selector panic")
-		}
-		var pcs [32]uintptr
-		frames := runtime.CallersFrames(pcs[:runtime.Callers(0, pcs[:])])
-		for {
-			frame, more := frames.Next()
-			if frame.Entry == entry {
-				fmt.Printf("test literal selector panic: %s:%d\n", frame.File, frame.Line)
-				return
-			}
-			if !more {
-				t.Fatal("missing test literal selector panic frame")
-			}
-		}
-	}()
+	defer recoverTestPanic(t, "test literal selector panic", "missing test literal selector panic", "missing test literal selector panic frame", panicEntry())
 	_ = testSelectorPtr(`line1
 line2
 line3
@@ -259,25 +243,7 @@ func testSelectorPtr(s string) *testSelectorTarget {
 // A selector split after its dot whose receiver contains a decoded multi-line
 // literal still reports plain Go's dot line after reverse.
 func TestReverseLiteralSplitSelectorPanic(t *testing.T) {
-	pc, _, _, _ := runtime.Caller(0)
-	entry := runtime.FuncForPC(pc).Entry()
-	defer func() {
-		if recover() == nil {
-			t.Fatal("missing test literal split selector panic")
-		}
-		var pcs [32]uintptr
-		frames := runtime.CallersFrames(pcs[:runtime.Callers(0, pcs[:])])
-		for {
-			frame, more := frames.Next()
-			if frame.Entry == entry {
-				fmt.Printf("test literal split selector panic: %s:%d\n", frame.File, frame.Line)
-				return
-			}
-			if !more {
-				t.Fatal("missing test literal split selector panic frame")
-			}
-		}
-	}()
+	defer recoverTestPanic(t, "test literal split selector panic", "missing test literal split selector panic", "missing test literal split selector panic frame", panicEntry())
 	_ = testSelectorPtr(`line1
 line2
 line3

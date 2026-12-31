@@ -11,6 +11,7 @@ import (
 	"go/types"
 	"maps"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,6 +35,10 @@ func loadExportPlan(patterns []string) (*packages.Module, []exportLoadedBuild, *
 		module:     module.Path,
 		embedded:   make(map[string]bool),
 		fieldNames: make(map[*types.Var]string),
+		moduleDir:  module.Dir, sources: make(map[string]bool),
+	}
+	for _, build := range builds {
+		plan.targets = append(plan.targets, build.targets...)
 	}
 	var loaded []exportLoadedBuild
 	var allPkgs []*packages.Package
@@ -63,6 +68,9 @@ func loadExportPlan(patterns []string) (*packages.Module, []exportLoadedBuild, *
 			}
 			if err := plan.checkPackage(pkg); err != nil {
 				return nil, nil, nil, err
+			}
+			for _, file := range pkg.CompiledGoFiles {
+				plan.sources[filepath.Clean(file)] = true
 			}
 			selected[pkg.PkgPath] = true
 		}
