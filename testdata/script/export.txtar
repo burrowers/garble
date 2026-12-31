@@ -182,6 +182,7 @@ package library
 
 import (
 	_ "embed"
+	"unicode"
 
 	_ "example.com/exported/internal/a"
 	_ "example.com/exported/internal/b"
@@ -239,6 +240,12 @@ var hiddenPrivateEmbedding privateEmbedding
 func usePrivateEmbedding() string {
 	return hiddenPrivateEmbedding.PrivateEmbed.Note
 }
+
+// TODO: keep the field layout compatible with unicode.Range16.
+type privateRange struct{ Lo, Hi, Stride uint16 }
+
+// var _ = unicode.Range16(privateRange{})
+var _ = unicode.Range16{}
 
 type privateFields struct {
 	SecretField int
