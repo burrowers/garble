@@ -16,6 +16,16 @@ exec garble -seed=AAAAAAAAAAA build
 exec ./main
 cmp stderr main.stderr
 
+# The literal plugin also links when its graph has no reflect import:
+# standard archives carry reflection-name records, while internal/abi's
+# table variable belongs to the host runtime.
+exec garble -seed=AAAAAAAAAAA -literals build -buildmode=plugin ./plugin
+binsubstr plugin.so 'PublicVar' 'PublicFunc'
+! binsubstr plugin.so 'privateFunc'
+exec garble -seed=AAAAAAAAAAA -literals build
+exec ./main
+cmp stderr main.stderr
+
 -- go.mod --
 module test/main
 
