@@ -7,10 +7,10 @@ Read per-package name records while loading the exact archives for the
 link. Use one sorted table for internal/abi and for typelink sorting.
 ---
  cmd/link/internal/ld/data.go           | 26 +-----------
- cmd/link/internal/ld/garble_reflect.go | 74 ++++++++++++++++++++++++++
+ cmd/link/internal/ld/garble_reflect.go | 85 +++++++++++++++++++++++++++++++++
  cmd/link/internal/ld/lib.go            |  4 ++
  cmd/link/internal/ld/link.go           |  4 ++
- 4 files changed, 84 insertions(+), 24 deletions(-)
+ 4 files changed, 95 insertions(+), 24 deletions(-)
  create mode 100644 src/cmd/link/internal/ld/garble_reflect.go
 
 diff --git a/cmd/link/internal/ld/data.go b/cmd/link/internal/ld/data.go
@@ -69,7 +69,7 @@ new file mode 100644
 index 00000000..5475130f
 --- /dev/null
 +++ b/cmd/link/internal/ld/garble_reflect.go
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,85 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -137,10 +137,21 @@ index 00000000..5475130f
 +		pairs = append(pairs, name, ctxt.garbleReflectPairs[name])
 +	}
 +	const symName = "go:garbleReflectNames" // internal/abi's injected string variable
-+	if s := ctxt.loader.Lookup(symName, 0); s == 0 || !ctxt.loader.AttrReachable(s) {
-+		Exitf("garble reflection table has no reachable %s variable", symName)
++	s := ctxt.loader.Lookup(symName, 0)
++	if s == 0 {
++		Exitf("garble reflection table has no %s variable", symName)
 +	}
-+	addstrdata(ctxt.Arch, ctxt.loader, symName, strings.Join(pairs, "\n")+"\n")
++	if !ctxt.loader.AttrReachable(s) {
++		// A plugin shares its runtime with the host, which initializes
++		// internal/abi. A plugin that does not import reflect has no
++		// reachable reader of the variable, so its pairs do not need to
++		// be embedded.
++		if ctxt.BuildMode != BuildModePlugin {
++			Exitf("garble reflection table has no reachable %s variable", symName)
++		}
++	} else {
++		addstrdata(ctxt.Arch, ctxt.loader, symName, strings.Join(pairs, "\n")+"\n")
++	}
 +	ctxt.garbleReflectNames = strings.NewReplacer(pairs...)
 +	ctxt.garbleReflectPairs = nil
 +}

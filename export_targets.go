@@ -82,6 +82,7 @@ func discoverExportBuilds(patterns []string) (*packages.Module, []exportBuild, e
 	if err != nil {
 		return nil, nil, err
 	}
+	tags.minRelease = exportModuleRelease(goEnv.GOMOD)
 	roots, err := exportPatternRoots(patterns, goEnv.GOMOD, env)
 	if err != nil {
 		return nil, nil, err

@@ -9,11 +9,11 @@ import (
 	mathrand "math/rand"
 )
 
-// generatedPredeclared reports whether name is a predeclared identifier that
-// the literal decoders generated in this package reference. Keep this list in
-// sync with the ASTs built in obfuscators.go, seed.go, split.go, swap.go,
-// shuffle.go, shared.go, literals.go and asthelper.ByteSliceType.
-func generatedPredeclared(name string) bool {
+// GeneratedPredeclared reports whether name is a predeclared identifier that
+// the literal decoders generated in this package reference unqualified. Keep
+// this list in sync with the ASTs built in obfuscators.go, seed.go, split.go,
+// swap.go, shuffle.go, shared.go, literals.go and asthelper.ByteSliceType.
+func GeneratedPredeclared(name string) bool {
 	switch name {
 	case "byte", "int", "string", "uint8", "uint16", "uint32", "uint64", "len", "make":
 		return true
@@ -35,7 +35,7 @@ func renameShadowedImports(file *ast.File, info *types.Info, rand *mathrand.Rand
 	renamed := make(map[*types.PkgName]string)
 	for _, imp := range file.Imports {
 		pkgName := info.PkgNameOf(imp)
-		if pkgName == nil || !generatedPredeclared(pkgName.Name()) {
+		if pkgName == nil || !GeneratedPredeclared(pkgName.Name()) {
 			continue
 		}
 		newName := nameFunc(rand, "import_"+pkgName.Name())
