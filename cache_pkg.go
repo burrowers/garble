@@ -397,6 +397,12 @@ func computePkgCache(fsCache *cache.Cache, lpkg *listedPackage, pkg *types.Packa
 	if ssaPkg == nil {
 		ssaPkg = ssaBuildPkg(pkg, files, info)
 	}
+	// A host reflecting on a value that comes out of a plugin never sees the
+	// plugin's declarations in its own build. Record every declared type of
+	// the plugin's own packages so the plugin's name table covers them.
+	if sharedCache != nil && pluginBuildMode() && !lpkg.Standard {
+		inspector.recordPluginTypeNames()
+	}
 	// TypeFor can receive a type through generic wrappers rather than an SSA
 	// value. Conservatively retain method metadata for type arguments; method
 	// identifiers still use the global hash, and fields/type names are untouched.

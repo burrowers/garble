@@ -59,6 +59,12 @@ func abiNamePatch(path string) (string, error) {
 
 	_, code, _ := strings.Cut(reflectAbiCode, "// Injected code below this line.")
 	return str + code + `
+//go:linkname _garbleAtomicLoad internal/runtime/atomic.Loadp
+func _garbleAtomicLoad(addr *unsafe.Pointer) unsafe.Pointer
+
+//go:linkname _garbleAtomicCAS internal/runtime/atomic.casPointer
+func _garbleAtomicCAS(addr *unsafe.Pointer, old, val unsafe.Pointer) bool
+
 //go:linkname _originalNameData go:garbleReflectNames
 var _originalNameData string
 
@@ -2928,6 +2934,25 @@ func (ri *reflectInspector) obfuscatedObjectName(obj types.Object, parent *types
 		}
 	}
 	return obfuscatedPackageObjectName(lpkg, obj.Name())
+}
+
+// recordPluginTypeNames records the declared types of a package compiled into
+// a plugin. The host that loads the plugin reflects over values of these types
+// without listing their package, so no reflection analysis in either build can
+// discover them; every declared type and its fields, methods and nested types
+// has to be recoverable from the plugin's own name table. Exported variables
+// and functions contribute the types their signatures expose, which can belong
+// to standard packages missing from the host's graph.
+func (ri *reflectInspector) recordPluginTypeNames() {
+	scope := ri.pkg.Scope()
+	for _, name := range scope.Names() {
+		obj := scope.Lookup(name)
+		_, isType := obj.(*types.TypeName)
+		if !isType && !obj.Exported() {
+			continue
+		}
+		ri.recursivelyRecordUsedForReflect(obj.Type())
+	}
 }
 
 // recordUsedForReflect records the objects whose names we cannot obfuscate due to reflection.

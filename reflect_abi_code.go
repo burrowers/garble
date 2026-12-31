@@ -1,5 +1,21 @@
 package main
 
+import (
+	"sync/atomic"
+	"unsafe"
+)
+
+// These two helpers exist only in this file's standalone package main form;
+// the injected copy of the code below gets linknamed definitions from
+// abiNamePatch, because internal/abi cannot import sync/atomic.
+func _garbleAtomicLoad(addr *unsafe.Pointer) unsafe.Pointer {
+	return atomic.LoadPointer(addr)
+}
+
+func _garbleAtomicCAS(addr *unsafe.Pointer, old, val unsafe.Pointer) bool {
+	return atomic.CompareAndSwapPointer(addr, old, val)
+}
+
 // The "name" internal/abi passes to this function doesn't have to be a simple "someName",
 // it can also be for function names like "*pkgName.FuncName" (obfuscated)
 // or for structs the entire struct definition, like
@@ -18,28 +34,58 @@ package main
 //
 // Injected code below this line.
 
-var _originalNamesReplacer *_genericReplacer
+// _garbleNamesState holds the name table currently in use. A second link, such
+// as a plugin, can contribute pairs at load time, so the state is replaced as a
+// whole and never mutated.
+type _garbleNames struct {
+	pairs    []string
+	replacer *_genericReplacer
+}
+
+var _garbleNamesState unsafe.Pointer
 
 // The linker emits the obfuscated and original names on alternating lines.
 func _originalNamesInit(data string) {
-	var pairs []string
+	_originalNamesAdd(data)
+}
+
+// _originalNamesAdd merges another name table into the one already in use.
+//
+//go:linkname _originalNamesAdd
+func _originalNamesAdd(data string) {
+	var add []string
 	start := 0
 	for i := range len(data) {
 		if data[i] == '\n' {
-			pairs = append(pairs, data[start:i])
+			add = append(add, data[start:i])
 			start = i + 1
 		}
 	}
-	if len(pairs) > 0 {
-		_originalNamesReplacer = _makeGenericReplacer(pairs)
+	if len(add) == 0 {
+		return
+	}
+	// Plugin initializers can run concurrently. Retry with any table
+	// published while constructing this replacement.
+	for {
+		old := (*_garbleNames)(_garbleAtomicLoad(&_garbleNamesState))
+		var pairs []string
+		if old != nil {
+			pairs = append(pairs, old.pairs...)
+		}
+		pairs = append(pairs, add...)
+		next := &_garbleNames{pairs: pairs, replacer: _makeGenericReplacer(pairs)}
+		if _garbleAtomicCAS(&_garbleNamesState, unsafe.Pointer(old), unsafe.Pointer(next)) {
+			return
+		}
 	}
 }
 
 func _originalNames(name string) string {
-	if _originalNamesReplacer == nil {
+	state := (*_garbleNames)(_garbleAtomicLoad(&_garbleNamesState))
+	if state == nil {
 		return name
 	}
-	return _originalNamesReplacer.Replace(name)
+	return state.replacer.Replace(name)
 }
 
 // -- Lifted from internal/stringslite --

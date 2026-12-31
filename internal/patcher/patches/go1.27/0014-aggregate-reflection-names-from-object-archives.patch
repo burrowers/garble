@@ -7,10 +7,10 @@ Read per-package name records while loading the exact archives for the
 link. Use one sorted table for internal/abi and for typelink sorting.
 ---
  cmd/link/internal/ld/data.go           | 26 +-----------
- cmd/link/internal/ld/garble_reflect.go | 85 +++++++++++++++++++++++++++++++++
+ cmd/link/internal/ld/garble_reflect.go | 91 +++++++++++++++++++++++++++++++++
  cmd/link/internal/ld/lib.go            |  4 ++
  cmd/link/internal/ld/link.go           |  4 ++
- 4 files changed, 95 insertions(+), 24 deletions(-)
+ 4 files changed, 101 insertions(+), 24 deletions(-)
  create mode 100644 src/cmd/link/internal/ld/garble_reflect.go
 
 diff --git a/cmd/link/internal/ld/data.go b/cmd/link/internal/ld/data.go
@@ -69,7 +69,7 @@ new file mode 100644
 index 00000000..5475130f
 --- /dev/null
 +++ b/cmd/link/internal/ld/garble_reflect.go
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,91 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -136,7 +136,13 @@ index 00000000..5475130f
 +	for _, name := range slices.Sorted(maps.Keys(ctxt.garbleReflectPairs)) {
 +		pairs = append(pairs, name, ctxt.garbleReflectPairs[name])
 +	}
-+	const symName = "go:garbleReflectNames" // internal/abi's injected string variable
++	// A plugin is a separate link whose host already defines internal/abi's
++	// name variable. Emit the plugin's table under a plugin-specific symbol
++	// that the plugin's generated init merges into the host's replacer.
++	symName := "go:garbleReflectNames" // internal/abi's injected string variable
++	if ctxt.BuildMode == BuildModePlugin {
++		symName += "." + *flagPluginPath
++	}
 +	s := ctxt.loader.Lookup(symName, 0)
 +	if s == 0 {
 +		Exitf("garble reflection table has no %s variable", symName)

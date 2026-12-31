@@ -514,8 +514,14 @@ func (p *listedPackage) obfuscatedSourceDir() string {
 }
 
 func (p *listedPackage) isPluginMain() bool {
-	return p.Name == "main" && p.ForTest == "" &&
-		flagValue(effectiveBuildFlags(sharedCache.GoEnv.GOFLAGS, sharedCache.ForwardBuildFlags), "-buildmode") == "plugin"
+	return p.Name == "main" && p.ForTest == "" && pluginBuildMode()
+}
+
+// pluginBuildMode reports whether this garble invocation builds a plugin. Every
+// package it compiles needs the same answer, because a plugin's types are
+// reflected by a host built in a different invocation.
+func pluginBuildMode() bool {
+	return flagValue(effectiveBuildFlags(sharedCache.GoEnv.GOFLAGS, sharedCache.ForwardBuildFlags), "-buildmode") == "plugin"
 }
 
 // obfuscatedImportPath returns a package's obfuscated import path,
