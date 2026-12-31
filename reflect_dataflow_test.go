@@ -261,3 +261,64 @@ func aCallbacks() {
 		}
 	}
 }
+
+func TestReflectAddCleanupCallback(t *testing.T) {
+	setupReflectFlowCache(t)
+	pkg := buildTestSSAPackage(t, `package flow
+import (
+	"reflect"
+	"runtime"
+)
+
+type Anchor struct{ p *int }
+type CleanupReflected struct{ CleanupField string }
+type CleanupPtr struct{ PtrField string }
+type CleanupSlice struct{ SliceField string }
+type CleanupForwarded struct{ ForwardedField string }
+type CleanupUnreflected struct{ UnusedField string }
+
+func forwardCleanup(out chan<- any, arg any) {
+	p := new(Anchor)
+	runtime.AddCleanup(p, func(v any) { out <- v }, arg)
+}
+
+func entry() {
+	out := make(chan any, 4)
+	p := new(Anchor)
+	runtime.AddCleanup(p, func(v any) { out <- v }, any(CleanupReflected{CleanupField: "a"}))
+	runtime.AddCleanup(p, func(v any) { reflect.TypeOf(v) }, any(&CleanupPtr{PtrField: "b"}))
+	runtime.AddCleanup(p, func(v any) { reflect.TypeOf(v) }, any([]CleanupSlice{{SliceField: "c"}}))
+	forwardCleanup(out, CleanupForwarded{ForwardedField: "d"})
+	runtime.AddCleanup(p, func(v any) {}, any(CleanupUnreflected{UnusedField: "e"}))
+	reflect.TypeOf(<-out)
+}
+`)
+	ri := &reflectInspector{
+		pkg:                  pkg.Pkg,
+		lpkg:                 &listedPackage{ImportPath: pkg.Pkg.Path()},
+		propagatedInstr:      make(map[ssa.Instruction]bool),
+		walkedInstantiations: make(map[types.Type]bool),
+		result: pkgCache{
+			ReflectAPIs:        map[string]map[int]bool{"reflect.TypeOf": {0: true}},
+			ReflectedObjects:   make(map[string]bool),
+			ReflectObjectNames: make(map[string]string),
+		},
+	}
+	ri.recordReflection(pkg)
+	names := slices.Collect(maps.Values(ri.result.ReflectObjectNames))
+	for _, want := range []string{
+		"CleanupReflected", "CleanupField",
+		"CleanupPtr", "PtrField",
+		"CleanupSlice", "SliceField",
+		"CleanupForwarded", "ForwardedField",
+	} {
+		if !slices.Contains(names, want) {
+			t.Errorf("runtime.AddCleanup missed reflected name %s (got %v)", want, names)
+		}
+	}
+	for _, unwanted := range []string{"CleanupUnreflected", "UnusedField"} {
+		if slices.Contains(names, unwanted) {
+			t.Errorf("unrelated runtime.AddCleanup callback preserved %s", unwanted)
+		}
+	}
+}

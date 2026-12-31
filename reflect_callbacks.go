@@ -282,6 +282,10 @@ func (ri *reflectInspector) indexCallbacks(pkg *ssa.Package) {
 	for _, fact := range imported {
 		add(fact)
 	}
+	// runtime is skipped by reflection analysis and AddCleanup invokes its
+	// cleanup callback asynchronously through the GC rather than directly in
+	// Go SSA, so seed the flow from arg (param 2) into cleanup's param 0.
+	add(reflectCallback{Func: "runtime.AddCleanup", Callback: 1, Arg: 0, Param: 2})
 	for _, call := range calls {
 		keys := results[call.fn]
 		if name := declaredFuncName(call.fn); name != "" {
