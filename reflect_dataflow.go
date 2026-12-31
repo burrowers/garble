@@ -374,9 +374,33 @@ func (ri *reflectInspector) applyReflectCall(fun *ssa.Function, site *reflectCal
 		combined := make(map[int]bool)
 		maps.Copy(combined, known)
 		for _, use := range site.callbacks {
-			if pos := ri.reflectedCallbackParam(use); pos >= 0 {
-				combined[pos] = true
+			if use.source != nil {
+				if ri.callbackArgReflected(use) {
+					if p := ri.recordArgReflected(fun, use.source, make(map[ssa.Value]bool)); p != nil {
+						if ppos := reflectParamPosition(fun, p); ppos >= 0 {
+							params[ppos] = true
+						}
+					}
+				}
+				continue
 			}
+			pos := ri.reflectedCallbackParam(use)
+			if pos < 0 {
+				continue
+			}
+			if use.factory != nil {
+				argPos := callArgPos(use.factory, pos, false)
+				if argPos < 0 {
+					continue
+				}
+				if p := ri.recordArgReflected(fun, use.factory.Args[argPos], make(map[ssa.Value]bool)); p != nil {
+					if ppos := reflectParamPosition(fun, p); ppos >= 0 {
+						params[ppos] = true
+					}
+				}
+				continue
+			}
+			combined[pos] = true
 		}
 		known = combined
 	}

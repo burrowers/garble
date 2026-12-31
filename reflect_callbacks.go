@@ -3,6 +3,7 @@ package main
 import (
 	"go/token"
 	"go/types"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -33,6 +34,48 @@ func returnedCallbackKey(v ssa.Value) string {
 		default:
 			return ""
 		}
+	}
+}
+
+// returnedFactoryCall returns the call which produced a returned callback, so
+// a callback fact of that factory can resolve its parameter position there
+// rather than at the invocation of the returned closure.
+func returnedFactoryCall(v ssa.Value) *ssa.CallCommon {
+	for {
+		switch x := v.(type) {
+		case *ssa.ChangeType:
+			v = x.X
+		case *ssa.Call:
+			return &x.Call
+		case *ssa.Extract:
+			if producer, ok := x.Tuple.(*ssa.Call); ok {
+				return &producer.Call
+			}
+			return nil
+		default:
+			return nil
+		}
+	}
+}
+
+// isFactoryCallbackKey reports whether a callback fact is keyed by the result
+// of a factory function rather than by a named helper.
+func isFactoryCallbackKey(name string) bool {
+	return strings.ContainsRune(name, '#')
+}
+
+// The slices and maps packages do not depend on reflect, so their callback
+// summaries are not computed. Seed the iterator factories whose yielded values
+// derive from their container parameter.
+func stdlibIteratorCallbacks() []reflectCallback {
+	return []reflectCallback{
+		{Func: "slices.Values#0", Callback: 0, Arg: 0, Param: 0},
+		{Func: "slices.All#0", Callback: 0, Arg: 1, Param: 0},
+		{Func: "slices.Backward#0", Callback: 0, Arg: 1, Param: 0},
+		{Func: "maps.Keys#0", Callback: 0, Arg: 0, Param: 0},
+		{Func: "maps.Values#0", Callback: 0, Arg: 0, Param: 0},
+		{Func: "maps.All#0", Callback: 0, Arg: 0, Param: 0},
+		{Func: "maps.All#0", Callback: 0, Arg: 1, Param: 0},
 	}
 }
 
@@ -195,6 +238,7 @@ func (ri *reflectInspector) indexCallbacks(pkg *ssa.Package) {
 	}
 	var calls []invocation
 	results := make(map[*ssa.Function][]string)
+	keyOwners := make(map[string]*ssa.Function)
 	scanPackageInstrs(pkg, func(fn *ssa.Function, instr ssa.Instruction) {
 		switch instr := instr.(type) {
 		case *ssa.Return:
@@ -203,6 +247,7 @@ func (ri *reflectInspector) indexCallbacks(pkg *ssa.Package) {
 					continue
 				}
 				if key := callbackResult(declaredFuncName(fn), i); key != "" {
+					keyOwners[key] = fn
 					for _, closure := range localCallees(value) {
 						results[closure] = append(results[closure], key)
 					}
@@ -224,21 +269,44 @@ func (ri *reflectInspector) indexCallbacks(pkg *ssa.Package) {
 	})
 
 	ri.callbacks = make(map[string][]reflectCallback)
+	ri.localCallbacks = make(map[*ssa.Function][]reflectCallback)
 	seen := make(map[reflectCallback]bool)
+	type localCallback struct {
+		fn   *ssa.Function
+		fact reflectCallback
+	}
+	localSeen := make(map[localCallback]bool)
 	names := make(map[types.Type]string)
 	// A recursive helper can pass h.Next to itself. Do not grow an
 	// unbounded path by following that forwarding cycle.
 	active := make(map[string]bool)
 	var add func(reflectCallback)
-	source := func(fn *ssa.Function, fact reflectCallback, arg ssa.Value) {
-		for _, pos := range ri.paramSources(fn, arg) {
+	var addLocal func(*ssa.Function, reflectCallback)
+	source := func(owner *ssa.Function, fact reflectCallback, arg ssa.Value, local bool) {
+		for _, pos := range ri.paramSources(owner, arg) {
 			fact.Param = pos
-			add(fact)
+			if local {
+				addLocal(owner, fact)
+			} else {
+				add(fact)
+			}
 		}
 		if data := ri.concreteValueNames(arg, names); data != "" {
 			fact.Param, fact.Names = -1, data
-			add(fact)
+			if local {
+				addLocal(owner, fact)
+			} else {
+				add(fact)
+			}
 		}
+	}
+	addLocal = func(fn *ssa.Function, fact reflectCallback) {
+		key := localCallback{fn, fact}
+		if localSeen[key] {
+			return
+		}
+		localSeen[key] = true
+		ri.localCallbacks[fn] = append(ri.localCallbacks[fn], fact)
 	}
 	add = func(fact reflectCallback) {
 		if seen[fact] || active[fact.Func] {
@@ -272,7 +340,7 @@ func (ri *reflectInspector) indexCallbacks(pkg *ssa.Package) {
 			if fact.Param < 0 {
 				add(next)
 			} else if fact.Param < len(args) {
-				source(fn, next, args[fact.Param])
+				source(fn, next, args[fact.Param], false)
 			}
 		}
 		delete(active, fact.Func)
@@ -286,37 +354,81 @@ func (ri *reflectInspector) indexCallbacks(pkg *ssa.Package) {
 	// cleanup callback asynchronously through the GC rather than directly in
 	// Go SSA, so seed the flow from arg (param 2) into cleanup's param 0.
 	add(reflectCallback{Func: "runtime.AddCleanup", Callback: 1, Arg: 0, Param: 2})
+	for _, fact := range stdlibIteratorCallbacks() {
+		if !slices.Contains(ri.callbacks[fact.Func], fact) {
+			ri.callbacks[fact.Func] = append(ri.callbacks[fact.Func], fact)
+		}
+	}
 	for _, call := range calls {
 		keys := results[call.fn]
 		if name := declaredFuncName(call.fn); name != "" {
 			keys = append(keys, name)
 		}
+		if len(keys) == 0 {
+			if declaredFuncName(call.fn) == "" {
+				for i, arg := range call.args {
+					fact := call.fact
+					fact.Arg = i
+					source(call.fn, fact, arg, true)
+				}
+			}
+			continue
+		}
 		for _, key := range keys {
+			owner := call.fn
+			if factory, ok := keyOwners[key]; ok {
+				owner = factory
+			}
 			fact := call.fact
 			fact.Func = key
 			for i, arg := range call.args {
 				fact.Arg = i
-				source(call.fn, fact, arg)
+				source(owner, fact, arg, false)
 			}
 		}
 	}
 
 }
 
+// isIteratorInvocation reports whether a call invokes an iter.Seq-style
+// iterator: one callback parameter returning bool and no results.
+func isIteratorInvocation(sig *types.Signature) bool {
+	if sig == nil || sig.Results().Len() != 0 || sig.Params().Len() != 1 {
+		return false
+	}
+	cb, ok := sig.Params().At(0).Type().Underlying().(*types.Signature)
+	if !ok || cb.Params().Len() == 0 || cb.Results().Len() != 1 {
+		return false
+	}
+	basic, ok := cb.Results().At(0).Type().Underlying().(*types.Basic)
+	return ok && basic.Kind() == types.Bool
+}
+
 // A use depends on the reflected positions of one specific callback. Register
 // the dependency during extraction so a later discovery reschedules the caller.
 type callbackUse struct {
-	fact   reflectCallback
-	target reflectFact
+	fact    reflectCallback
+	target  reflectFact
+	factory *ssa.CallCommon
+	source  ssa.Value
 }
 
 func (ri *reflectInspector) callbackUses(call *ssa.CallCommon, site *reflectCallSite, step int) []callbackUse {
 	var uses []callbackUse
 	key := site.name
+	var factory *ssa.CallCommon
 	if call.StaticCallee() == nil {
 		key = returnedCallbackKey(call.Value)
+		factory = returnedFactoryCall(call.Value)
 	}
-	for _, fact := range ri.callbacks[key] {
+	facts := append([]reflectCallback(nil), ri.callbacks[key]...)
+	for _, local := range localCallees(call.Value) {
+		facts = append(facts, ri.localCallbacks[local]...)
+	}
+	for _, fact := range facts {
+		if isFactoryCallbackKey(fact.Func) && factory == nil {
+			continue
+		}
 		index := site.firstParam + fact.Callback
 		if index < 0 || index >= len(site.args) {
 			continue
@@ -327,21 +439,51 @@ func (ri *reflectInspector) callbackUses(call *ssa.CallCommon, site *reflectCall
 				target = reflectFact{kind: reflectAPIFact, name: name}
 			}
 			ri.work.watch(target, step)
-			uses = append(uses, callbackUse{fact, target})
+			useFactory := factory
+			if !isFactoryCallbackKey(fact.Func) {
+				useFactory = nil
+			}
+			uses = append(uses, callbackUse{fact, target, useFactory, nil})
+		}
+	}
+	if call.StaticCallee() == nil && !call.IsInvoke() && isIteratorInvocation(call.Signature()) {
+		index := site.firstParam
+		if index >= 0 && index < len(site.args) {
+			for _, fn := range callbackValues(site.args[index], "") {
+				target := reflectFact{kind: reflectLocalFact, local: fn}
+				if name := declaredFuncName(fn); name != "" {
+					target = reflectFact{kind: reflectAPIFact, name: name}
+				}
+				for i := range fn.Signature.Params().Len() {
+					if !hasInterfaceData(fn.Signature.Params().At(i).Type()) {
+						continue
+					}
+					ri.work.watch(target, step)
+					uses = append(uses, callbackUse{
+						fact:   reflectCallback{Arg: i},
+						target: target,
+						source: call.Value,
+					})
+				}
+			}
 		}
 	}
 	return uses
 }
 
-func (ri *reflectInspector) reflectedCallbackParam(use callbackUse) int {
+func (ri *reflectInspector) callbackArgReflected(use callbackUse) bool {
 	positions := ri.result.ReflectAPIs[use.target.name]
 	if use.target.local != nil {
 		positions = ri.localReflectAPIs[use.target.local]
 	}
-	fact := use.fact
-	if !positions[fact.Arg] {
+	return positions[use.fact.Arg]
+}
+
+func (ri *reflectInspector) reflectedCallbackParam(use callbackUse) int {
+	if !ri.callbackArgReflected(use) {
 		return -1
 	}
+	fact := use.fact
 	if fact.Param < 0 {
 		ri.recordNamePairs(fact.Names)
 	}
