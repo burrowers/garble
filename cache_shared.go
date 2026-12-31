@@ -426,13 +426,24 @@ func (p *listedPackage) isMainLinknameTarget(name string) bool {
 	return p.Name == "main" && p.ForTest == "" && slices.Contains(sharedCache.MainLinknameTargets, name)
 }
 
+// isLinknameMethodName reports whether name is a receiver-qualified method
+// name such as "T.M" or "(*T).M" whose receiver and method are identifiers.
+func isLinknameMethodName(name string) bool {
+	if rest, ok := strings.CutPrefix(name, "(*"); ok {
+		recv, method, ok := strings.Cut(rest, ").")
+		return ok && token.IsIdentifier(recv) && token.IsIdentifier(method)
+	}
+	recv, method, ok := strings.Cut(name, ".")
+	return ok && token.IsIdentifier(recv) && token.IsIdentifier(method)
+}
+
 // linknamedByDep reports whether a dependency of p linknames p's package-level
-// name. That dependency compiles without knowing p's identity, so p has to emit
-// the symbol under its original name. This is safe to cache, as p's build ID
-// covers its dependencies.
+// name or one of its methods. That dependency compiles without knowing p's
+// identity, so p has to emit the symbol under its original name. This is safe
+// to cache, as p's build ID covers its dependencies.
 func (p *listedPackage) linknamedByDep(name string) bool {
 	referrers := sharedCache.LinknameReferrers[p.baseImportPath()+"."+name]
-	if len(referrers) == 0 || !token.IsIdentifier(name) {
+	if len(referrers) == 0 || !token.IsIdentifier(name) && !isLinknameMethodName(name) {
 		return false
 	}
 	// Main's symbols do not use its import path; see MainLinknameTargets.
