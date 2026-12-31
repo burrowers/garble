@@ -110,14 +110,10 @@ func appendExprPositions(dst []token.Pos, node ast.Node) []token.Pos {
 	switch expr := node.(type) {
 	case *ast.SendStmt:
 		return append(dst, expr.Arrow)
-	case *ast.CallExpr:
+	case *ast.CallExpr, *ast.UnaryExpr, *ast.StarExpr:
 		return append(dst, expr.Pos())
 	case *ast.BinaryExpr:
 		return append(dst, expr.Pos(), expr.OpPos)
-	case *ast.UnaryExpr:
-		return append(dst, expr.Pos())
-	case *ast.StarExpr:
-		return append(dst, expr.Pos())
 	case *ast.SelectorExpr:
 		return append(dst, expr.Pos(), expr.Sel.Pos())
 	case *ast.IndexExpr:
@@ -345,6 +341,14 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 		}
 		dst[printedFile.Offset(printedPos)] = origPosition{pos: pos, file: file, logical: logicalPositions}
 	}
+	recordSequence := func(dst map[int]origPosition, orig, printed []token.Pos) {
+		if len(orig) != len(printed) {
+			return
+		}
+		for i, printedPos := range printed {
+			record(dst, orig, i, printedPos)
+		}
+	}
 	callIndex, stmtIndex, blockIndex := 0, 0, 0
 	typeEnds := make(map[int]token.Pos, len(origTypeEnds))
 	typeEndIndex := 0
@@ -383,20 +387,10 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 	// The printed tree keeps the expressions of the transformed file, so the
 	// anchor lists line up. If a future printer change breaks that, skip the
 	// extra markers rather than shifting every later position.
-	if len(origExprPositions) == len(printedExprPositions) {
-		for i, printedPos := range printedExprPositions {
-			if printedPos.IsValid() {
-				record(exprPositions, origExprPositions, i, printedPos)
-			}
-		}
-	}
+	recordSequence(exprPositions, origExprPositions, printedExprPositions)
 
 	selectorDotPositions := make(map[int]origPosition, len(origSelectorDots))
-	if len(origSelectorDots) == len(printedSelectorDots) {
-		for i, printedPos := range printedSelectorDots {
-			record(selectorDotPositions, origSelectorDots, i, printedPos)
-		}
-	}
+	recordSequence(selectorDotPositions, origSelectorDots, printedSelectorDots)
 
 	valuePositions := make(map[int]origPosition, len(origValuePositions))
 	valueIndex := 0
@@ -447,9 +441,6 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 	// hashedMarkerName returns the filename used to obfuscate the source
 	// position origPos, shared by the call and statement markers.
 	hashedMarkerName := func(orig origPosition) string {
-		if flagTiny {
-			return ""
-		}
 		if orig.logical {
 			return hashWithPackage(lpkg, fmt.Sprintf("%s:%d", filepath.Base(orig.pos.Filename), orig.pos.Line)) + ".go"
 		}
@@ -474,6 +465,11 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 		fmt.Fprintf(&printBuf2, " /*line %s%s:%d*/ ", newPrefix, hashedMarkerName(orig), orig.pos.Line)
 		markerAtLine, markerLine = printedLine, orig.pos.Line
 		haveMarker = true
+	}
+	writeMarkerOnDrift := func(pos token.Pos, line int, orig origPosition) {
+		if want := markerLine + (line - markerAtLine); !haveMarker || want != orig.pos.Line {
+			writeMarker(fsetFile.Position(pos).Offset, line, orig)
+		}
 	}
 	generated := false
 	generatedLine := 0
@@ -504,34 +500,26 @@ func printFile(lpkg *listedPackage, file *ast.File) ([]byte, error) {
 			// block ends only need one when go/printer changed the line
 			// spacing or a transform moved code, as their line would
 			// otherwise drift.
-			if want := markerLine + (line - markerAtLine); !haveMarker || want != origPos.pos.Line {
-				writeMarker(fsetFile.Position(pos).Offset, line, origPos)
-			}
+			writeMarkerOnDrift(pos, line, origPos)
 		}
 		if origPos, ok := valuePositions[fsetFile.Offset(pos)]; ok && !generated {
 			// A package-level initializer runs before any statement, so the
 			// file's name reaches the runtime only through one of its own
 			// markers. Like a statement, it needs one on drift.
-			if want := markerLine + (line - markerAtLine); !haveMarker || want != origPos.pos.Line {
-				writeMarker(fsetFile.Position(pos).Offset, line, origPos)
-			}
+			writeMarkerOnDrift(pos, line, origPos)
 		}
 		if origPos, ok := exprPositions[fsetFile.Offset(pos)]; ok && !generated {
 			// A decoded multi-line literal shrinks to a shorter call, so a
 			// later expression in the same statement, or a send arrow, drifts
 			// unless it marks its own line. Write a marker only when the line
 			// changed.
-			if want := markerLine + (line - markerAtLine); !haveMarker || want != origPos.pos.Line {
-				writeMarker(fsetFile.Position(pos).Offset, line, origPos)
-			}
+			writeMarkerOnDrift(pos, line, origPos)
 		}
 		if origPos, ok := selectorDotPositions[fsetFile.Offset(pos)]; ok && !generated {
 			// The compiler attributes a selector to its dot token, which the
 			// receiver-start and field-identifier markers leave uncovered when
 			// a decoded literal compresses the receiver.
-			if want := markerLine + (line - markerAtLine); !haveMarker || want != origPos.pos.Line {
-				writeMarker(fsetFile.Position(pos).Offset, line, origPos)
-			}
+			writeMarkerOnDrift(pos, line, origPos)
 		}
 		// A package-level type declaration closes its own brace at depth one,
 		// so only a type inside a function body can belong to a statement.

@@ -42,26 +42,24 @@ func (tc *TypeConverter) bindingName(name string) string {
 // than as a substitute such as its underlying type or an emulated interface for
 // an unexported type of another package.
 func (tc *TypeConverter) canName(typ types.Type) bool {
+	var obj *types.TypeName
 	switch typ := typ.(type) {
 	case *types.Alias:
 		// Predeclared aliases such as any keep the spelling of their
 		// underlying type.
-		obj := typ.Obj()
+		obj = typ.Obj()
 		if obj.Pkg() == nil {
 			return false
 		}
-		if obj.Parent() != obj.Pkg().Scope() {
-			return false
-		}
-		return tc.resolver(obj.Pkg()) == nil || token.IsExported(obj.Name())
 	case *types.Named:
-		obj := typ.Obj()
-		if obj.Pkg() != nil && obj.Parent() != obj.Pkg().Scope() {
-			return false
-		}
-		return tc.resolver(obj.Pkg()) == nil || token.IsExported(obj.Name())
+		obj = typ.Obj()
+	default:
+		return false
 	}
-	return false
+	if obj.Pkg() != nil && obj.Parent() != obj.Pkg().Scope() {
+		return false
+	}
+	return tc.resolver(obj.Pkg()) == nil || token.IsExported(obj.Name())
 }
 
 // aliasExpr writes an alias declared at package scope through its own name.
@@ -401,43 +399,35 @@ func (tc *TypeConverter) writesExact(typ types.Type) bool {
 	var expanding []*types.Named
 	var checkName func(types.Type) bool
 	checkName = func(t types.Type) bool {
+		checkArgs := func(args *types.TypeList) bool {
+			for i := range args.Len() {
+				if !spellableAs(args.At(i), checkName) {
+					return false
+				}
+			}
+			return true
+		}
 		switch t := t.(type) {
 		case *types.Alias:
-			obj := t.Obj()
-			if obj.Pkg() == nil || obj.Parent() != obj.Pkg().Scope() {
+			if !tc.canName(t) {
 				return false
+			}
+			return checkArgs(t.TypeArgs())
+		case *types.Named:
+			if obj := t.Obj(); obj.Pkg() != nil && obj.Parent() != obj.Pkg().Scope() {
+				// A recursive local type has no finite anonymous spelling.
+				if slices.Contains(expanding, t) {
+					return false
+				}
+				expanding = append(expanding, t)
+				ok := spellableAs(t.Underlying(), checkName)
+				expanding = expanding[:len(expanding)-1]
+				return ok
 			}
 			if !tc.canName(t) {
 				return false
 			}
-			for i := range t.TypeArgs().Len() {
-				if !spellableAs(t.TypeArgs().At(i), checkName) {
-					return false
-				}
-			}
-			return true
-		case *types.Named:
-			named := t
-			obj := named.Obj()
-			if obj.Pkg() != nil && obj.Parent() != obj.Pkg().Scope() {
-				// A recursive local type has no finite anonymous spelling.
-				if slices.Contains(expanding, named) {
-					return false
-				}
-				expanding = append(expanding, named)
-				ok := spellableAs(named.Underlying(), checkName)
-				expanding = expanding[:len(expanding)-1]
-				return ok
-			}
-			if !tc.canName(named) {
-				return false
-			}
-			for i := range named.TypeArgs().Len() {
-				if !spellableAs(named.TypeArgs().At(i), checkName) {
-					return false
-				}
-			}
-			return true
+			return checkArgs(t.TypeArgs())
 		}
 		return false
 	}

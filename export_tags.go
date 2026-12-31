@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"go/build"
 	"go/build/constraint"
@@ -69,6 +70,32 @@ type exportTags struct {
 	seen             map[string]bool
 	custom, external map[string]bool
 	guards           map[string]constraint.Expr
+	// minRelease is the release number required by the module's go directive.
+	// Consumers of the exported module cannot use an older toolchain, so older
+	// go1.N release tags are always true.
+	minRelease int
+}
+
+// exportModuleRelease returns the minimum Go release required by go.mod, or 0
+// when the file cannot be read or carries no go directive.
+func exportModuleRelease(goMod string) int {
+	if goMod == "" {
+		return 0
+	}
+	data, err := os.ReadFile(goMod)
+	if err != nil {
+		return 0
+	}
+	mod, err := modfile.ParseLax(goMod, data, nil)
+	if err != nil || mod.Go == nil || mod.Go.Version == "" {
+		return 0
+	}
+	lang := "go" + mod.Go.Version
+	if !version.IsValid(lang) {
+		return 0
+	}
+	n, _ := exportReleaseNumber(version.Lang(lang))
+	return n
 }
 
 func newExportTags(pairs []string) (*exportTags, error) {
@@ -287,14 +314,41 @@ func (tags *exportTags) constraintSatisfiable(expr constraint.Expr) bool {
 	return false
 }
 
+// exportReleaseNumber reports the release number of a go1.N build tag.
+// go/build sets release tags cumulatively from go1.1 through the toolchain
+// release, so values for go1.M and go1.N with M < N cannot vary independently.
+func exportReleaseNumber(tag string) (int, bool) {
+	rest, ok := strings.CutPrefix(tag, "go1.")
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.Atoi(rest)
+	if err != nil || n < 1 || strconv.Itoa(n) != rest {
+		return 0, false
+	}
+	return n, true
+}
+
 func (tags *exportTags) targetSatisfies(expr constraint.Expr, target exportTarget) bool {
 	values := make(map[string]bool)
+	var releaseTags []string
 	expr.Eval(func(tag string) bool {
 		if value, fixed := tags.exportFixedTag(tag, target); fixed {
 			values[tag] = value
+		} else if _, ok := exportReleaseNumber(tag); ok {
+			releaseTags = append(releaseTags, tag)
 		}
 		return false
 	})
+	// Release tags are a prefix: a toolchain matching go1.N also matches every
+	// older release. Try each possible cutoff instead of treating them as
+	// independent custom tags.
+	slices.SortFunc(releaseTags, func(a, b string) int {
+		an, _ := exportReleaseNumber(a)
+		bn, _ := exportReleaseNumber(b)
+		return cmp.Compare(an, bn)
+	})
+	releaseTags = slices.Compact(releaseTags)
 	// Bound the search per target. If undecided, keep the file so export
 	// still diagnoses unsupported modes instead of silently omitting them.
 	budget := 1 << 14
@@ -317,7 +371,21 @@ func (tags *exportTags) targetSatisfies(expr constraint.Expr, target exportTarge
 		delete(values, next)
 		return ok
 	}
-	return possible()
+	minTrue := 0
+	for _, tag := range releaseTags {
+		if n, _ := exportReleaseNumber(tag); n <= tags.minRelease {
+			minTrue++
+		}
+	}
+	for trueThrough := minTrue; trueThrough <= len(releaseTags); trueThrough++ {
+		for i, tag := range releaseTags {
+			values[tag] = i < trueThrough
+		}
+		if possible() {
+			return true
+		}
+	}
+	return false
 }
 
 // exportFeatureArches lists the GOARCH names whose build tags include
