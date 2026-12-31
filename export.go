@@ -148,12 +148,13 @@ func exportPackageErrors(pkgs []*packages.Package) error {
 }
 
 type sourceExporter struct {
-	module    string
-	moduleDir string
-	paths     map[string]string
-	embedded  map[string]bool
-	sources   map[string]bool
-	targets   []exportTarget
+	fieldNames map[*types.Var]string
+	module     string
+	moduleDir  string
+	paths      map[string]string
+	embedded   map[string]bool
+	sources    map[string]bool
+	targets    []exportTarget
 }
 
 // privatePackage reports whether an exported module package lies behind an
@@ -213,8 +214,9 @@ func (e *sourceExporter) name(obj types.Object) string {
 			if named := namedType(field.Type()); named != nil {
 				return e.name(named)
 			}
+			return ""
 		}
-		return ""
+		return e.fieldNames[field.Origin()]
 	}
 	if named, ok := obj.(*types.TypeName); ok && e.embedded[exportTypeIdentity(named)] {
 		return ""

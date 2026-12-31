@@ -104,7 +104,7 @@ stdout 'THE SOFTWARE IS PROVIDED WITHOUT WARRANTY'
 stdout '//go:embed data/message.txt'
 stdout '//go:embed testdata/sample.go'
 stdout '//go:linkname\tinertTab example\.com/exported\.Target'
-! stdout '\b(privateOffset|privateOrder|privatePayload|privateSample|privateIgnored|privateEmbedded|privateField|privateMethod|privateResult|privateResultField|privateIdentity|selectedValue|InternalValue|InternalAdjust|PlainResult|PrivateEmbed)\b'
+! stdout '\b(privateOffset|privateOrder|privatePayload|privateSample|privateIgnored|privateEmbedded|privateField|privateMethod|privateResult|privateResultField|privateIdentity|selectedValue|InternalValue|InternalAdjust|PlainResult|PrivateEmbed|SecretField|PtrSecret|FieldSecret|GenericSecret)\b'
 ! stdout '\b(SecretInput|ParamValue|ResultValue|LocalValue|JumpLabel|OwnerName|MethodArg|MethodResult|InterfaceParam)\b'
 # Internal package names, their package docs and explicit import aliases are private.
 ! stdout '\b(arithmetic|nested|labels|stateAlias)\b'
@@ -137,6 +137,8 @@ grep 'EMBEDDED_GENERIC_DOC' $WORK/encoded/example.com/exported/api.go
 grep 'EMBEDDED_MULTI_GENERIC_DOC' $WORK/encoded/example.com/exported/api.go
 grep 'opaque exported literal' $WORK/out/example.com/exported/literal.go
 ! grep 'opaque exported literal' $WORK/encoded/example.com/exported/literal.go
+exec gofmt $WORK/encoded
+! stdout '\b(SecretField|PtrSecret|FieldSecret|GenericSecret)\b'
 
 # Multi-line godoc must stay one attached comment group.
 grep 'New constructs a Box\.\n// Its result supports ordinary Go interfaces\.' $WORK/out/example.com/exported/api.go
@@ -180,6 +182,7 @@ package library
 
 import (
 	_ "embed"
+	"unicode"
 
 	_ "example.com/exported/internal/a"
 	_ "example.com/exported/internal/b"
@@ -236,6 +239,68 @@ var hiddenPrivateEmbedding privateEmbedding
 
 func usePrivateEmbedding() string {
 	return hiddenPrivateEmbedding.PrivateEmbed.Note
+}
+
+type privateRange struct{ Lo, Hi, Stride uint16 }
+
+var _ = unicode.Range16(privateRange{})
+
+type privateFields struct {
+	SecretField int
+	privateNote int
+}
+
+var hiddenFields = privateFields{SecretField: 1, privateNote: 2}
+
+func usePrivateFields() int {
+	return hiddenFields.SecretField + (&privateFields{SecretField: 3}).SecretField
+}
+
+type privatePointer struct {
+	PtrSecret int
+}
+
+var hiddenPointer = &privatePointer{PtrSecret: 4}
+
+func usePrivatePointer() int {
+	return hiddenPointer.PtrSecret
+}
+
+type privateGeneric[T any] struct {
+	GenericSecret T
+}
+
+var hiddenGeneric = privateGeneric[int]{GenericSecret: 10}
+
+func usePrivateGeneric() int {
+	return hiddenGeneric.GenericSecret
+}
+
+type localFields struct {
+	FieldSecret int
+}
+
+var hiddenInternalFields arithmetic.PrivateFields
+
+func useHiddenInternalFields() int {
+	return arithmetic.PrivateFields(localFields{FieldSecret: 6}).FieldSecret + hiddenInternalFields.FieldSecret
+}
+
+type localResult struct {
+	Value              int
+	privateResultField int
+}
+
+func useResultConversion() int {
+	return privateResult(localResult{Value: 8, privateResultField: 9}).Value
+}
+
+type localPlain struct {
+	Value int
+}
+
+func usePlainConversion() int {
+	return arithmetic.PlainResult(localPlain{Value: 11}).Value
 }
 
 // MakePlain returns an internal type without naming it.
@@ -614,6 +679,10 @@ type InternalEmbed struct {
 
 type PrivateEmbed struct {
 	Note string
+}
+
+type PrivateFields struct {
+	FieldSecret int
 }
 
 type PlainResult struct {
