@@ -154,8 +154,47 @@ func checkCrossPackageInterfaceOrder() {
 	}
 }
 
+type localCommon interface{ common() bool }
+
+type mainReflectMix interface {
+	localCommon
+	reflect.Type
+}
+
+func checkMainPackageInterfaceOrder() {
+	local := reflect.TypeFor[localCommon]().Method(0).Type
+	typ := reflect.TypeFor[mainReflectMix]()
+	first, ok := typ.MethodByName("common")
+	if !ok || first.Type != local {
+		panic("main-package interface MethodByName order")
+	}
+	var ordered []reflect.Type
+	for i := 0; i < typ.NumMethod(); i++ {
+		method := typ.Method(i)
+		if method.Name != "common" {
+			continue
+		}
+		if method.Index != i {
+			panic("main-package interface method identity")
+		}
+		ordered = append(ordered, method.Type)
+	}
+	if len(ordered) != 2 || ordered[0] != local || ordered[1] == local {
+		panic("main-package interface method order")
+	}
+	for method := range typ.Methods() {
+		if method.Name == "common" {
+			if method.Type != local {
+				panic("main-package interface method iterator order")
+			}
+			break
+		}
+	}
+}
+
 func checkMethodOrder() {
 	checkCrossPackageInterfaceOrder()
+	checkMainPackageInterfaceOrder()
 	for _, test := range []struct {
 		typ  reflect.Type
 		name string

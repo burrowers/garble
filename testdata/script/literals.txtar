@@ -843,6 +843,7 @@ func main() {
 	aliasOfStringCheck()
 	genericStringCheck()
 	typeParamCheck()
+	namedStringShadowCheck()
 
 	strArray := [2]string{"1: literal in", "an secret array"}
 	println(strArray[0], strArray[1])
@@ -1163,6 +1164,127 @@ const (
 	iota1
 )
 
+// A function-local declaration can shadow a named string type without
+// affecting the source, since none of these positions spell the type itself.
+// The conversion inserted for the literal must not name the shadowed spelling.
+type namedShadowHolder struct{ F namedStringType }
+type namedShadowAlias = namedStringType
+
+func namedShadowValue() namedStringType             { return "named shadow init" }
+func namedShadowTake(v namedStringType) string      { return string(v) }
+func namedShadowMap() map[string]namedStringType    { return map[string]namedStringType{} }
+func namedShadowChan() chan namedStringType         { return make(chan namedStringType, 1) }
+func namedShadowSlice() []namedStringType           { return make([]namedStringType, 1) }
+
+func namedShadowField() string {
+	namedStringType := 1
+	_ = namedStringType
+	v := namedShadowHolder{F: "named shadow field secret"}
+	return string(v.F)
+}
+
+func namedShadowAssign() string {
+	namedStringType := 1
+	_ = namedStringType
+	e := namedShadowValue()
+	e = "named shadow assign secret"
+	return string(e)
+}
+
+func namedShadowReturn() namedStringType {
+	namedStringType := 1
+	_ = namedStringType
+	return "named shadow return secret"
+}
+
+func namedShadowArg() string {
+	namedStringType := 1
+	_ = namedStringType
+	return namedShadowTake("named shadow arg secret")
+}
+
+func namedShadowMapValue() string {
+	namedStringType := 1
+	_ = namedStringType
+	m := namedShadowMap()
+	m["k"] = "named shadow map secret"
+	return string(m["k"])
+}
+
+func namedShadowChanValue() string {
+	namedStringType := 1
+	_ = namedStringType
+	ch := namedShadowChan()
+	ch <- "named shadow chan secret"
+	return string(<-ch)
+}
+
+func namedShadowSliceValue() string {
+	namedStringType := 1
+	_ = namedStringType
+	s := namedShadowSlice()
+	s[0] = "named shadow slice secret"
+	return string(s[0])
+}
+
+func namedShadowConst() string {
+	const namedStringType = 5
+	_ = namedStringType
+	v := namedShadowHolder{F: "named shadow const secret"}
+	return string(v.F)
+}
+
+func namedShadowType() string {
+	type namedStringType int
+	v := namedShadowHolder{F: "named shadow type secret"}
+	return string(v.F)
+}
+
+func namedShadowParam(namedStringType int) namedStringType {
+	return "named shadow param secret"
+}
+
+func namedShadowResult() (namedStringType namedStringType) {
+	namedStringType = "named shadow init"
+	return "named shadow result secret"
+}
+
+func namedShadowTypeParam[namedStringType ~string]() string {
+	v := namedShadowHolder{F: "named shadow typeparam secret"}
+	return string(v.F)
+}
+
+func namedShadowGeneric() string {
+	genericStringType := 1
+	_ = genericStringType
+	h := genericStringHolder{Field: "named shadow generic secret"}
+	return string(h.Field)
+}
+
+func namedShadowAliasField() string {
+	namedStringType := 1
+	_ = namedStringType
+	v := struct{ F namedShadowAlias }{F: "named shadow alias secret"}
+	return string(v.F)
+}
+
+func namedStringShadowCheck() {
+	println(namedShadowField())
+	println(namedShadowAssign())
+	println(string(namedShadowReturn()))
+	println(namedShadowArg())
+	println(namedShadowMapValue())
+	println(namedShadowChanValue())
+	println(namedShadowSliceValue())
+	println(namedShadowConst())
+	println(namedShadowType())
+	println(string(namedShadowParam(1)))
+	println(string(namedShadowResult()))
+	println(namedShadowTypeParam[string]())
+	println(namedShadowGeneric())
+	println(namedShadowAliasField())
+}
+
 // Our inserted code used to break due to the shadowed builtins.
 // The name "fnc" is used as a func var name in garble's inserted code.
 func shadowTest() {
@@ -1471,5 +1593,19 @@ typeparam array secret
 typeparam closure secret
 typeparam method local secret
 true
+named shadow field secret
+named shadow assign secret
+named shadow return secret
+named shadow arg secret
+named shadow map secret
+named shadow chan secret
+named shadow slice secret
+named shadow const secret
+named shadow type secret
+named shadow param secret
+named shadow result secret
+named shadow typeparam secret
+named shadow generic secret
+named shadow alias secret
 1: literal in an secret array
 2: literal in a secret slice

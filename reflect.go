@@ -2992,7 +2992,15 @@ func (ri *reflectInspector) recordMethodPackageOrder(fn *types.Func) {
 		}
 	}
 	key := reflectPkgOrderPrefix + lpkg.obfuscatedImportPath() + ":" + fn.Name()
-	ri.result.ReflectObjectNames[key] = lpkg.baseImportPath() + "." + fn.Name()
+	// cmd/compile records a main package's methods under the package
+	// identity "main", not its module path, and plain Go's types.Object.Id
+	// ordering follows that identity. A test variant or an ordinary library
+	// keeps its import path.
+	orderPath := lpkg.baseImportPath()
+	if lpkg.Name == "main" && lpkg.ForTest == "" {
+		orderPath = "main"
+	}
+	ri.result.ReflectObjectNames[key] = orderPath + "." + fn.Name()
 }
 
 func (ri *reflectInspector) recordReflectName(obfName, name string) {

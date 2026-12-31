@@ -77,6 +77,7 @@ func ObfuscateWithGlobalInits(rand *mathrand.Rand, file *ast.File, info *types.I
 	}
 	or := newObfRand(rand, file, nameFunc)
 	or.typeParams = newTypeParamSpellings(file, info)
+	or.shadows = newShadowScopes(file, info)
 	nosplitPositions := noSplitDirectivePositions(file)
 	var globalInits []GlobalInit
 	// Package initializers, including their function literals, keep a shared
@@ -286,7 +287,7 @@ func ObfuscateWithGlobalInits(rand *mathrand.Rand, file *ast.File, info *types.I
 				if basic, ok := named.Underlying().(*types.Basic); ok && basic.Kind() == types.String {
 					value := constant.StringVal(typeAndValue.Value)
 					if stringLiteralText(node) && len(value) >= MinSize {
-						if typeExpr := namedTypeExpr(file, info, named); typeExpr != nil {
+						if typeExpr := namedTypeExpr(file, info, named); typeExpr != nil && !or.shadows.shadowed(node.Pos(), typeExpr) {
 							cursor.Replace(withPos(ah.CallExpr(typeExpr, obfuscateString(or, value)), node.Pos()))
 							return false
 						}
