@@ -3555,6 +3555,43 @@ func StoreCallerUnsafeGeneric[T any](p unsafe.Pointer, v T) { *(*any)(p) = v }
 // StoreCallerUnsafeIndirect converts the caller's *any parameter with unsafe.
 func StoreCallerUnsafeIndirect(p *any, v any) { *(*any)(unsafe.Pointer(p)) = v }
 
+// NewCallerSliceStore returns a closure storing its parameter into the caller's slice.
+func NewCallerSliceStore(s []any) func(any) {
+	return func(v any) { s[0] = v }
+}
+
+// NewCallerMapStore returns a closure storing its parameter into the caller's map.
+func NewCallerMapStore(m map[string]any) func(any) {
+	return func(v any) { m["k"] = v }
+}
+
+// CallerClosureHolder is the struct a returned closure writes through a pointer.
+type CallerClosureHolder struct{ Val any }
+
+// NewCallerFieldStore returns a closure storing its parameter into the caller's field.
+func NewCallerFieldStore(h *CallerClosureHolder) func(any) {
+	return func(v any) { h.Val = v }
+}
+
+// CallerClosureRecv holds a caller slice a returned closure appends into.
+type CallerClosureRecv struct{ list []any }
+
+// Setter returns a closure storing its parameter into the receiver's slice.
+func (r *CallerClosureRecv) Setter() func(any) {
+	return func(v any) { r.list[0] = v }
+}
+
+// NewCallerClosureRecv wraps the caller's slice in a receiver type.
+func NewCallerClosureRecv(s []any) *CallerClosureRecv { return &CallerClosureRecv{list: s} }
+
+// ClosureConcrete is this package's own struct type stored by a returned closure.
+type ClosureConcrete struct{ ClosureConcreteAlpha string }
+
+// NewCallerConcreteStore returns a closure with a concrete parameter type.
+func NewCallerConcreteStore(s []any) func(ClosureConcrete) {
+	return func(v ClosureConcrete) { s[0] = v }
+}
+
 -- caller_container.go --
 package main
 
@@ -4014,7 +4051,44 @@ func checkCallerContainers() {
 
 	*(*any)(unsafe.Pointer(&callerUnsafeGlobal)) = callerUnsafeGlobalPayload{CallerUnsafeGlobalAlpha: "r", CallerUnsafeGlobalBeta: 18}
 	reportTypeField("caller container", "unsafe global", callerUnsafeGlobal, "CallerUnsafeGlobalAlpha")
+
+	closureSlice := make([]any, 1)
+	foreignstore.NewCallerSliceStore(closureSlice)(callerClosureSlicePayload{CallerClosureSliceAlpha: "a"})
+	reportTypeField("caller container", "returned closure slice", closureSlice[0], "CallerClosureSliceAlpha")
+
+	closureMap := map[string]any{}
+	foreignstore.NewCallerMapStore(closureMap)(callerClosureMapPayload{CallerClosureMapAlpha: "b"})
+	reportTypeField("caller container", "returned closure map", closureMap["k"], "CallerClosureMapAlpha")
+
+	var closureField foreignstore.CallerClosureHolder
+	foreignstore.NewCallerFieldStore(&closureField)(callerClosureFieldPayload{CallerClosureFieldAlpha: "c"})
+	reportTypeField("caller container", "returned closure field", closureField.Val, "CallerClosureFieldAlpha")
+
+	closureRecvSlice := make([]any, 1)
+	closureRecv := foreignstore.NewCallerClosureRecv(closureRecvSlice)
+	closureRecv.Setter()(callerClosureRecvPayload{CallerClosureRecvAlpha: "d"})
+	reportTypeField("caller container", "returned closure receiver", closureRecvSlice[0], "CallerClosureRecvAlpha")
+
+	closureConcrete := make([]any, 1)
+	foreignstore.NewCallerConcreteStore(closureConcrete)(foreignstore.ClosureConcrete{ClosureConcreteAlpha: "e"})
+	reportTypeField("caller container", "returned closure concrete", closureConcrete[0], "ClosureConcreteAlpha")
+
+	closureVariableSlice := make([]any, 1)
+	closureStore := foreignstore.NewCallerSliceStore(closureVariableSlice)
+	closureStore(callerClosureVariablePayload{CallerClosureVariableAlpha: "f"})
+	reportTypeField("caller container", "returned closure variable", closureVariableSlice[0], "CallerClosureVariableAlpha")
+
+	direct := make([]any, 1)
+	foreignstore.StoreCallerSlice(direct, callerClosureDirectPayload{CallerClosureDirectAlpha: "g"})
+	reportTypeField("caller container", "closure direct control", direct[0], "CallerClosureDirectAlpha")
 }
+
+type callerClosureSlicePayload struct{ CallerClosureSliceAlpha string }
+type callerClosureMapPayload struct{ CallerClosureMapAlpha string }
+type callerClosureFieldPayload struct{ CallerClosureFieldAlpha string }
+type callerClosureRecvPayload struct{ CallerClosureRecvAlpha string }
+type callerClosureVariablePayload struct{ CallerClosureVariableAlpha string }
+type callerClosureDirectPayload struct{ CallerClosureDirectAlpha string }
 
 -- array_value.go --
 package main
@@ -5069,6 +5143,13 @@ caller container unsafe indirect: type=callerUnsafeIndirectPayload field=CallerU
 caller container unsafe slice: type=callerUnsafeSlicePayload field=CallerUnsafeSliceAlpha ok=true
 caller container unsafe field: type=callerUnsafeFieldPayload field=CallerUnsafeFieldAlpha ok=true
 caller container unsafe global: type=callerUnsafeGlobalPayload field=CallerUnsafeGlobalAlpha ok=true
+caller container returned closure slice: type=callerClosureSlicePayload field=CallerClosureSliceAlpha ok=true
+caller container returned closure map: type=callerClosureMapPayload field=CallerClosureMapAlpha ok=true
+caller container returned closure field: type=callerClosureFieldPayload field=CallerClosureFieldAlpha ok=true
+caller container returned closure receiver: type=callerClosureRecvPayload field=CallerClosureRecvAlpha ok=true
+caller container returned closure concrete: type=ClosureConcrete field=ClosureConcreteAlpha ok=true
+caller container returned closure variable: type=callerClosureVariablePayload field=CallerClosureVariableAlpha ok=true
+caller container closure direct control: type=callerClosureDirectPayload field=CallerClosureDirectAlpha ok=true
 array value range literal: type=arrayRangeLiteralPayload field=ArrayRangeLiteralAlpha ok=true
 array value range variable: type=arrayRangeVariablePayload field=ArrayRangeVariableAlpha ok=true
 array value range named: type=arrayRangeNamedPayload field=ArrayRangeNamedAlpha ok=true
