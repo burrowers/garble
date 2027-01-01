@@ -1029,6 +1029,13 @@ func (ri *reflectInspector) paramSources(fun *ssa.Function, value ssa.Value) []i
 						walk(value.Call.Args[argPos])
 					}
 				}
+			} else if value.Call.StaticCallee() == nil && !value.Call.IsInvoke() {
+				// A function value call has no callee summary to consult.
+				// An argument with the same interface-carrying type could be
+				// what the callee returns, as an identity function does.
+				for _, arg := range dynamicReturnedArgs(&value.Call, 0) {
+					walk(arg)
+				}
 			}
 		case *ssa.Extract:
 			// Range keys and values, and comma-ok results, arrive as extracts
@@ -1189,6 +1196,39 @@ func (ri *reflectInspector) recordReturnedParam(fun *ssa.Function, call *ssa.Cal
 		}
 		ri.markCallArgument(fun, call, returned.Param, visited)
 	}
+	if len(summaries) > 0 {
+		return
+	}
+	// A call through a function value has no resolved callee, so its
+	// parameter-return summaries are invisible here. Any argument with the
+	// result's interface-carrying type could be the value it returns, as an
+	// identity function does.
+	for _, arg := range dynamicReturnedArgs(call, result) {
+		if param := ri.recordArgReflected(fun, arg, visited); param != nil {
+			ri.markReflectedParam(param.Parent(), param)
+		}
+	}
+}
+
+func dynamicReturnedArgs(call *ssa.CallCommon, result int) []ssa.Value {
+	if call.StaticCallee() != nil || call.IsInvoke() {
+		return nil
+	}
+	sig := call.Signature()
+	if sig == nil || result < 0 || result >= sig.Results().Len() {
+		return nil
+	}
+	resultType := sig.Results().At(result).Type()
+	if !hasInterfaceData(resultType) {
+		return nil
+	}
+	var args []ssa.Value
+	for _, arg := range call.Args {
+		if types.Identical(arg.Type(), resultType) {
+			args = append(args, arg)
+		}
+	}
+	return args
 }
 
 // receiverPath names the storage a call receives: a root value and the field
