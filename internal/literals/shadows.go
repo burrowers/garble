@@ -139,41 +139,23 @@ func (s *shadowScopes) shadowed(pos token.Pos, typeExpr ast.Expr) bool {
 // package or file scope. A selector's selected name is not resolved lexically,
 // so only its left side is visited.
 func eachLexicalIdent(expr ast.Expr, visit func(*ast.Ident)) {
-	switch expr := expr.(type) {
-	case *ast.Ident:
-		visit(expr)
-	case *ast.SelectorExpr:
-		eachLexicalIdent(expr.X, visit)
-	case *ast.ParenExpr:
-		eachLexicalIdent(expr.X, visit)
-	case *ast.StarExpr:
-		eachLexicalIdent(expr.X, visit)
-	case *ast.Ellipsis:
-		if expr.Elt != nil {
-			eachLexicalIdent(expr.Elt, visit)
+	ast.Inspect(expr, func(node ast.Node) bool {
+		switch node := node.(type) {
+		case *ast.Ident:
+			visit(node)
+		case *ast.SelectorExpr:
+			eachLexicalIdent(node.X, visit)
+			return false
+		case *ast.FuncType:
+			eachFieldListIdents(node.Params, visit)
+			eachFieldListIdents(node.Results, visit)
+			return false
+		case *ast.Ellipsis, *ast.ArrayType, *ast.MapType, *ast.ChanType,
+			*ast.IndexExpr, *ast.IndexListExpr, *ast.ParenExpr, *ast.StarExpr:
+			return true
 		}
-	case *ast.ArrayType:
-		if expr.Len != nil {
-			eachLexicalIdent(expr.Len, visit)
-		}
-		eachLexicalIdent(expr.Elt, visit)
-	case *ast.MapType:
-		eachLexicalIdent(expr.Key, visit)
-		eachLexicalIdent(expr.Value, visit)
-	case *ast.ChanType:
-		eachLexicalIdent(expr.Value, visit)
-	case *ast.IndexExpr:
-		eachLexicalIdent(expr.X, visit)
-		eachLexicalIdent(expr.Index, visit)
-	case *ast.IndexListExpr:
-		eachLexicalIdent(expr.X, visit)
-		for _, index := range expr.Indices {
-			eachLexicalIdent(index, visit)
-		}
-	case *ast.FuncType:
-		eachFieldListIdents(expr.Params, visit)
-		eachFieldListIdents(expr.Results, visit)
-	}
+		return false
+	})
 }
 
 func eachFieldListIdents(list *ast.FieldList, visit func(*ast.Ident)) {
