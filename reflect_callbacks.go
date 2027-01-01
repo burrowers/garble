@@ -3,6 +3,7 @@ package main
 import (
 	"go/token"
 	"go/types"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -278,6 +279,19 @@ func (ri *reflectInspector) indexCallbacks(pkg *ssa.Package) {
 		delete(active, fact.Func)
 	}
 	imported := ri.result.ReflectCallbacks
+	// runtime.AddCleanup stores its cleanup function and argument in a
+	// cleanup record, and the cleanup wheel invokes the function through a
+	// pointer loaded from memory. SSA never sees a call through the cleanup
+	// parameter, so the runtime package cannot derive the callback summary
+	// itself; seed the transfer from the argument parameter to the callback's
+	// argument so concrete values still reach reflection through the cleanup.
+	for _, fact := range []reflectCallback{
+		{Func: "runtime.AddCleanup", Callback: 1, Arg: 0, Param: 2},
+	} {
+		if !slices.Contains(imported, fact) {
+			imported = append(imported, fact)
+		}
+	}
 	ri.result.ReflectCallbacks = nil
 	for _, fact := range imported {
 		add(fact)
