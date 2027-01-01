@@ -515,6 +515,21 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 				// source at the caller, so the summary carries the names
 				// recorded where its type is declared. A composite that
 				// also carries a parameter has both facts.
+				if container, recv, pos, ok := pointerFieldParamSource(fun, inst.Addr); ok {
+					if data := ri.concreteValueNames(inst.Val, names); data != "" {
+						ri.addContainerStore(reflectContainerStore{
+							Func: name, Param: -1, Container: container, Recv: recv,
+							Type: pos.typ, Field: pos.field, Names: data,
+						})
+					}
+					for _, param := range params {
+						ri.addContainerStore(reflectContainerStore{
+							Func: name, Param: param, Container: container, Recv: recv,
+							Type: pos.typ, Field: pos.field,
+						})
+					}
+					return
+				}
 				if container, recv, ok := containerParamSource(fun, inst.Addr); ok {
 					if data := ri.concreteValueNames(inst.Val, names); data != "" {
 						ri.addContainerStore(reflectContainerStore{
@@ -757,7 +772,7 @@ func (ri *reflectInspector) resolveInterfaceContainerStores(ssaPkg *ssa.Package)
 			stores = append(stores, list...)
 		}
 		for _, store := range stores {
-			if store.Recv {
+			if store.Recv || store.Type != "" {
 				continue
 			}
 			for _, containerEdge := range edges[reflectParam{store.Func, store.Container}] {
@@ -881,6 +896,33 @@ func localChannel(ch ssa.Value) bool {
 		}
 	}
 	return true
+}
+
+// pointerFieldParamSource reports when addr is the pointer value loaded from a
+// pointer field of a named struct supplied through a parameter or receiver, so
+// a store through addr writes into the pointee the caller passed in that field.
+func pointerFieldParamSource(fun *ssa.Function, addr ssa.Value) (param int, recv bool, pos fieldPosition, ok bool) {
+	load, ok := addr.(*ssa.UnOp)
+	if !ok || load.Op != token.MUL {
+		return 0, false, fieldPosition{}, false
+	}
+	field, ok := load.X.(*ssa.FieldAddr)
+	if !ok {
+		return 0, false, fieldPosition{}, false
+	}
+	typ := types.Unalias(field.X.Type())
+	if pointer, ok := typ.Underlying().(*types.Pointer); ok {
+		typ = pointer.Elem()
+	}
+	named, ok := types.Unalias(typ).(*types.Named)
+	if !ok {
+		return 0, false, fieldPosition{}, false
+	}
+	param, recv, ok = containerParamSource(fun, field.X)
+	if !ok {
+		return 0, false, fieldPosition{}, false
+	}
+	return param, recv, fieldPosition{typ: channelContainerName(named), field: field.Field}, true
 }
 
 // containerParamSource traces a channel or other container back to the
@@ -2064,6 +2106,7 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 		/* fmt.Printf("recording val %v \n", *val.Referrers()) */
 		ri.recursivelyRecordUsedForReflect(val.Type())
 		ri.recordReferrersReflected(fun, val, visited)
+		ri.recordPointerFieldTargets(fun, val, visited)
 
 		// relatedParam needs to revisit nodes so create an empty map
 		visited := make(map[ssa.Value]bool)
@@ -2458,6 +2501,114 @@ func (ri *reflectInspector) recordContainerStoreCalls(fun *ssa.Function, contain
 			ri.markContainerStoreArguments(fun, call.Common(), container, false, visited)
 		}
 	}
+}
+
+// recordPointerFieldTargets marks the arguments a callee writes through a
+// pointer field of a struct value which holds the reflected address.
+func (ri *reflectInspector) recordPointerFieldTargets(fun *ssa.Function, val ssa.Value, visited map[ssa.Value]bool) {
+	refs := val.Referrers()
+	if refs == nil {
+		return
+	}
+	for _, ref := range *refs {
+		store, ok := ref.(*ssa.Store)
+		if !ok || store.Val != val {
+			continue
+		}
+		field, ok := store.Addr.(*ssa.FieldAddr)
+		if !ok {
+			continue
+		}
+		pos, ok := fieldPositionOfAddr(field)
+		if !ok {
+			continue
+		}
+		ri.markPointerFieldCallArguments(fun, field.X, pos, visited)
+	}
+}
+
+// markPointerFieldCallArguments walks the uses of the struct value which holds
+// a reflected address in one of its fields and marks the arguments of calls
+// that write through that pointer field.
+func (ri *reflectInspector) markPointerFieldCallArguments(fun *ssa.Function, holder ssa.Value, pos fieldPosition, visited map[ssa.Value]bool) {
+	seen := make(map[ssa.Value]bool)
+	queue := []ssa.Value{holder}
+	for len(queue) > 0 {
+		val := queue[0]
+		queue = queue[1:]
+		if val == nil || seen[val] {
+			continue
+		}
+		seen[val] = true
+		refs := val.Referrers()
+		if refs == nil {
+			continue
+		}
+		for _, ref := range *refs {
+			switch ref := ref.(type) {
+			case *ssa.UnOp:
+				if ref.Op == token.MUL {
+					queue = append(queue, ref)
+				}
+			case *ssa.ChangeType:
+				queue = append(queue, ref)
+			case *ssa.ChangeInterface:
+				queue = append(queue, ref)
+			case *ssa.Convert:
+				queue = append(queue, ref)
+			case *ssa.MakeInterface:
+				queue = append(queue, ref)
+			case *ssa.Phi:
+				queue = append(queue, ref)
+			case *ssa.Store:
+				if ref.Val == val {
+					if _, ok := ref.Addr.(*ssa.Alloc); ok {
+						queue = append(queue, ref.Addr)
+					} else if _, ok := ref.Addr.(*ssa.FreeVar); ok {
+						queue = append(queue, ref.Addr)
+					}
+				}
+			case ssa.CallInstruction:
+				ri.markPointerFieldCall(fun, ref.Common(), val, pos, visited)
+			}
+		}
+	}
+}
+
+// markPointerFieldCall marks the arguments of call whose callee writes through
+// the pointer field pos of the struct value holder passes as its receiver or
+// container parameter.
+func (ri *reflectInspector) markPointerFieldCall(fun *ssa.Function, call *ssa.CallCommon, holder ssa.Value, pos fieldPosition, visited map[ssa.Value]bool) {
+	name := staticCallName(call)
+	if call.IsInvoke() && call.Method != nil {
+		name, _ = stripTypeArgs(reflectFuncName(call.Method))
+	}
+	if name == "" {
+		return
+	}
+	for _, store := range ri.containerStores[name] {
+		if store.Type != pos.typ || store.Field != pos.field {
+			continue
+		}
+		if !callPassesContainer(call, store.Container, store.Recv, holder) {
+			continue
+		}
+		if store.Param < 0 {
+			ri.recordNamePairs(store.Names)
+			continue
+		}
+		ri.markCallArgument(fun, call, store.Param, visited)
+	}
+}
+
+// callPassesContainer reports whether call supplies holder as the receiver or
+// container parameter of a container store summary.
+func callPassesContainer(call *ssa.CallCommon, container int, recv bool, holder ssa.Value) bool {
+	if call.IsInvoke() && recv {
+		return call.Value == holder
+	}
+	argPos := callArgPos(call, container, recv)
+	return argPos >= 0 && call.Args[argPos] == holder
 }
 
 // markContainerStoreArguments marks the arguments this package passes to a

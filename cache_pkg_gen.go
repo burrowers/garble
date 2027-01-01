@@ -814,14 +814,16 @@ func (z *reflectCallback) Msgsize() (s int) {
 // MarshalMsg implements msgp.Marshaler
 func (z *reflectContainerStore) MarshalMsg(b []byte) (o []byte, err error) {
 	o = msgp.Require(b, z.Msgsize())
-	// array header, size 6
-	o = append(o, 0x96)
+	// array header, size 8
+	o = append(o, 0x98)
 	o = msgp.AppendString(o, z.Func)
 	o = msgp.AppendInt(o, z.Param)
 	o = msgp.AppendInt(o, z.Container)
 	o = msgp.AppendBool(o, z.Recv)
 	o = msgp.AppendBool(o, z.Channel)
 	o = msgp.AppendString(o, z.Names)
+	o = msgp.AppendString(o, z.Type)
+	o = msgp.AppendInt(o, z.Field)
 	return
 }
 
@@ -833,8 +835,8 @@ func (z *reflectContainerStore) UnmarshalMsg(bts []byte) (o []byte, err error) {
 		err = msgp.WrapError(err)
 		return
 	}
-	if zb0001 != 6 {
-		err = msgp.ArrayError{Wanted: 6, Got: zb0001}
+	if zb0001 != 8 {
+		err = msgp.ArrayError{Wanted: 8, Got: zb0001}
 		return
 	}
 	z.Func, bts, err = msgp.ReadStringBytes(bts)
@@ -867,13 +869,23 @@ func (z *reflectContainerStore) UnmarshalMsg(bts []byte) (o []byte, err error) {
 		err = msgp.WrapError(err, "Names")
 		return
 	}
+	z.Type, bts, err = msgp.ReadStringBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "Type")
+		return
+	}
+	z.Field, bts, err = msgp.ReadIntBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err, "Field")
+		return
+	}
 	o = bts
 	return
 }
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z *reflectContainerStore) Msgsize() (s int) {
-	s = 1 + msgp.StringPrefixSize + len(z.Func) + msgp.IntSize + msgp.IntSize + msgp.BoolSize + msgp.BoolSize + msgp.StringPrefixSize + len(z.Names)
+	s = 1 + msgp.StringPrefixSize + len(z.Func) + msgp.IntSize + msgp.IntSize + msgp.BoolSize + msgp.BoolSize + msgp.StringPrefixSize + len(z.Names) + msgp.StringPrefixSize + len(z.Type) + msgp.IntSize
 	return
 }
 
