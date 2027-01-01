@@ -2643,8 +2643,18 @@ func (tf *transformer) transformLinkname(localName, newName string) (string, str
 		if errors.Is(err, ErrNotDependency) {
 			// Importing a package which already imports us would be a cycle;
 			// it declares the symbol under its original name instead.
-			if importer, _ := sharedCache.ListedPackages.get(pkgPath); importer.linknamedByDep(newName[pkgSplit:]) {
+			importer, _ := sharedCache.ListedPackages.get(pkgPath)
+			if importer != nil && importer.linknamedByDep(newName[pkgSplit:]) {
 				return localName, newName
+			}
+			if importer != nil && importer.hasDep(tf.curPkg.baseImportPath()) &&
+				(token.IsIdentifier(newName[pkgSplit:]) || isLinknameMethodName(newName[pkgSplit:])) {
+				// An assembly-bearing target is excluded from linknamedByDep
+				// because its own assembly keeps using the obfuscated symbol.
+				// Rewrite the directive to that symbol as for a direct import.
+				lpkg = importer
+				foreignName = newName[pkgSplit:]
+				break
 			}
 			fmt.Fprintf(os.Stderr,
 				"//go:linkname refers to %s - add `import _ %q` for garble to find the package",
