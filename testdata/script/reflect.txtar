@@ -3555,6 +3555,16 @@ func StoreCallerUnsafeGeneric[T any](p unsafe.Pointer, v T) { *(*any)(p) = v }
 // StoreCallerUnsafeIndirect converts the caller's *any parameter with unsafe.
 func StoreCallerUnsafeIndirect(p *any, v any) { *(*any)(unsafe.Pointer(p)) = v }
 
+// PointerHolder stores through a pointer field supplied by the caller.
+type PointerHolder struct{ P *any }
+
+func (h PointerHolder) SetPointerField(v any) { *h.P = v }
+
+// PointerParamHolder stores a parameter through its own pointer field.
+type PointerParamHolder struct{ P *any }
+
+func StorePointerFieldParam(h PointerParamHolder, v any) { *h.P = v }
+
 -- caller_container.go --
 package main
 
@@ -4014,6 +4024,8 @@ func checkCallerContainers() {
 
 	*(*any)(unsafe.Pointer(&callerUnsafeGlobal)) = callerUnsafeGlobalPayload{CallerUnsafeGlobalAlpha: "r", CallerUnsafeGlobalBeta: 18}
 	reportTypeField("caller container", "unsafe global", callerUnsafeGlobal, "CallerUnsafeGlobalAlpha")
+
+	checkPointerFields()
 }
 
 -- array_value.go --
@@ -4822,6 +4834,90 @@ func checkSliceArrayReflect() {
 	sliceArrayEmit("slice array pointer control", p10[0], "SliceArrayPtrControlA")
 }
 
+-- pointer_field.go --
+package main
+
+import (
+	"test/main/foreignstore"
+)
+
+type pointerValuePayload struct {
+	PointerValueAlpha string
+	PointerValueBeta  int
+}
+
+type pointerPtrPayload struct {
+	PointerPtrAlpha string
+	PointerPtrBeta  int
+}
+
+type pointerParamPayload struct {
+	PointerParamAlpha string
+	PointerParamBeta  int
+}
+
+type pointerIfacePayload struct {
+	PointerIfaceAlpha string
+	PointerIfaceBeta  int
+}
+
+type pointerForeignPayload struct {
+	PointerForeignAlpha string
+	PointerForeignBeta  int
+}
+
+type pointerForeignParamPayload struct {
+	PointerForeignParamAlpha string
+	PointerForeignParamBeta  int
+}
+
+type pointerRecvHolder struct{ P *any }
+
+func (h pointerRecvHolder) SetPointerField(v any) { *h.P = v }
+
+type pointerPtrHolder struct{ P *any }
+
+func (h *pointerPtrHolder) SetPointerFieldPtr(v any) { *h.P = v }
+
+type pointerParamHolder struct{ P *any }
+
+func storePointerFieldParam(h pointerParamHolder, v any) { *h.P = v }
+
+type pointerIfaceSetter interface{ SetPointerFieldIface(any) }
+
+type pointerIfaceHolder struct{ P *any }
+
+func (h pointerIfaceHolder) SetPointerFieldIface(v any) { *h.P = v }
+
+func checkPointerFields() {
+	var valueReceiver any
+	pointerRecvHolder{P: &valueReceiver}.SetPointerField(pointerValuePayload{PointerValueAlpha: "a", PointerValueBeta: 1})
+	reportTypeField("caller container", "pointer field value receiver", valueReceiver, "PointerValueAlpha")
+
+	var pointerReceiver any
+	holder := pointerPtrHolder{P: &pointerReceiver}
+	holder.SetPointerFieldPtr(pointerPtrPayload{PointerPtrAlpha: "b", PointerPtrBeta: 2})
+	reportTypeField("caller container", "pointer field pointer receiver", pointerReceiver, "PointerPtrAlpha")
+
+	var param any
+	storePointerFieldParam(pointerParamHolder{P: &param}, pointerParamPayload{PointerParamAlpha: "c", PointerParamBeta: 3})
+	reportTypeField("caller container", "pointer field param", param, "PointerParamAlpha")
+
+	var iface any
+	ifaceHolder := pointerIfaceHolder{P: &iface}
+	var setter pointerIfaceSetter = ifaceHolder
+	setter.SetPointerFieldIface(pointerIfacePayload{PointerIfaceAlpha: "d", PointerIfaceBeta: 4})
+	reportTypeField("caller container", "pointer field interface", iface, "PointerIfaceAlpha")
+
+	var foreign any
+	foreignstore.PointerHolder{P: &foreign}.SetPointerField(pointerForeignPayload{PointerForeignAlpha: "e", PointerForeignBeta: 5})
+	reportTypeField("caller container", "pointer field foreign", foreign, "PointerForeignAlpha")
+
+	var foreignParam any
+	foreignstore.StorePointerFieldParam(foreignstore.PointerParamHolder{P: &foreignParam}, pointerForeignParamPayload{PointerForeignParamAlpha: "f", PointerForeignParamBeta: 6})
+	reportTypeField("caller container", "pointer field foreign param", foreignParam, "PointerForeignParamAlpha")
+}
+
 -- main.stdout --
 M called
 ok MakeFunc
@@ -5069,6 +5165,12 @@ caller container unsafe indirect: type=callerUnsafeIndirectPayload field=CallerU
 caller container unsafe slice: type=callerUnsafeSlicePayload field=CallerUnsafeSliceAlpha ok=true
 caller container unsafe field: type=callerUnsafeFieldPayload field=CallerUnsafeFieldAlpha ok=true
 caller container unsafe global: type=callerUnsafeGlobalPayload field=CallerUnsafeGlobalAlpha ok=true
+caller container pointer field value receiver: type=pointerValuePayload field=PointerValueAlpha ok=true
+caller container pointer field pointer receiver: type=pointerPtrPayload field=PointerPtrAlpha ok=true
+caller container pointer field param: type=pointerParamPayload field=PointerParamAlpha ok=true
+caller container pointer field interface: type=pointerIfacePayload field=PointerIfaceAlpha ok=true
+caller container pointer field foreign: type=pointerForeignPayload field=PointerForeignAlpha ok=true
+caller container pointer field foreign param: type=pointerForeignParamPayload field=PointerForeignParamAlpha ok=true
 array value range literal: type=arrayRangeLiteralPayload field=ArrayRangeLiteralAlpha ok=true
 array value range variable: type=arrayRangeVariablePayload field=ArrayRangeVariableAlpha ok=true
 array value range named: type=arrayRangeNamedPayload field=ArrayRangeNamedAlpha ok=true
