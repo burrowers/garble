@@ -922,6 +922,10 @@ func main() {
 
 	// A slice-to-array pointer conversion keeps the elements it converts.
 	checkSliceArrayReflect()
+
+	// A value passed through a dynamically called function value keeps its
+	// declared reflected names.
+	checkDynamicResultReflect()
 }
 
 func rangeFuncSequence(yield func(int) bool) {
@@ -1369,6 +1373,85 @@ func closure() {
 	}
 
 	alias.Security = outer()
+}
+
+-- dynamic_result.go --
+package main
+
+import (
+	"fmt"
+	"reflect"
+
+	"test/main/importedpkg"
+)
+
+type dynFieldPayload struct{ DynFieldAlpha string }
+type dynMapPayload struct{ DynMapAlpha string }
+type dynSlicePayload struct{ DynSliceAlpha string }
+type dynClosurePayload struct{ DynClosureAlpha string }
+type dynHelperPayload struct{ DynHelperAlpha string }
+type dynMethodPayload struct{ DynMethodAlpha string }
+type dynDepFuncPayload struct{ DynDepFuncAlpha string }
+type dynDepClosurePayload struct{ DynDepClosureAlpha string }
+type dynDepMethodPayload struct{ DynDepMethodAlpha string }
+type dynArrayPayload struct{ DynArrayAlpha string }
+type dynGlobalPayload struct{ DynGlobalAlpha string }
+type dynGenericPayload struct{ DynGenericAlpha string }
+type dynLocalControlPayload struct{ DynLocalControlAlpha string }
+
+type dynMethodHolder struct{}
+
+func (dynMethodHolder) DynCall(v any, tag int) any { return v }
+
+var dynGlobalFn = func(v any, tag int) any { return v }
+
+func dynIdentity[T any](v T, tag int) T { return v }
+
+func dynShow(route string, v any, field string) {
+	t := reflect.TypeOf(v)
+	f, ok := t.FieldByName(field)
+	fmt.Printf("dynamic result %s: type=%s field=%s ok=%v\n", route, t.Name(), f.Name, ok)
+}
+
+func dynApply(fn func(any, int) any, v any, tag int) any { return fn(v, tag) }
+
+func checkDynamicResultReflect() {
+	field := struct{ fn func(any, int) any }{fn: func(v any, tag int) any { return v }}
+	dynShow("struct field", field.fn(dynFieldPayload{DynFieldAlpha: "a"}, 0), "DynFieldAlpha")
+
+	byMap := map[string]func(any, int) any{"f": func(v any, tag int) any { return v }}
+	dynShow("map value", byMap["f"](dynMapPayload{DynMapAlpha: "b"}, 0), "DynMapAlpha")
+
+	bySlice := []func(any, int) any{func(v any, tag int) any { return v }}
+	dynShow("slice elem", bySlice[0](dynSlicePayload{DynSliceAlpha: "c"}, 0), "DynSliceAlpha")
+
+	rf := func() func(any, int) any { return func(v any, tag int) any { return v } }()
+	dynShow("returned closure", rf(dynClosurePayload{DynClosureAlpha: "d"}, 0), "DynClosureAlpha")
+
+	dynShow("helper param", dynApply(func(v any, tag int) any { return v }, dynHelperPayload{DynHelperAlpha: "e"}, 0), "DynHelperAlpha")
+
+	methodField := struct{ mv func(any, int) any }{mv: dynMethodHolder{}.DynCall}
+	dynShow("method value field", methodField.mv(dynMethodPayload{DynMethodAlpha: "f"}, 0), "DynMethodAlpha")
+
+	depFunc := struct{ fn func(any, int) any }{fn: importedpkg.DynamicIdentity}
+	dynShow("dep func field", depFunc.fn(dynDepFuncPayload{DynDepFuncAlpha: "g"}, 0), "DynDepFuncAlpha")
+
+	depClosure := struct{ fn func(any, int) any }{fn: importedpkg.DynamicEcho()}
+	dynShow("dep closure field", depClosure.fn(dynDepClosurePayload{DynDepClosureAlpha: "h"}, 0), "DynDepClosureAlpha")
+
+	depMethod := struct{ mv func(any, int) any }{mv: importedpkg.DynamicHolder{}.DynCall}
+	dynShow("dep method value field", depMethod.mv(dynDepMethodPayload{DynDepMethodAlpha: "i"}, 0), "DynDepMethodAlpha")
+
+	byArray := [1]func(any, int) any{func(v any, tag int) any { return v }}
+	dynShow("array elem", byArray[0](dynArrayPayload{DynArrayAlpha: "k"}, 0), "DynArrayAlpha")
+
+	dynShow("global var", dynGlobalFn(dynGlobalPayload{DynGlobalAlpha: "l"}, 0), "DynGlobalAlpha")
+
+	genField := struct{ fn func(any, int) any }{fn: dynIdentity[any]}
+	dynShow("generic field", genField.fn(dynGenericPayload{DynGenericAlpha: "m"}, 0), "DynGenericAlpha")
+
+	localFn := func(v any, tag int) any { return v }
+	dynShow("local var control", localFn(dynLocalControlPayload{DynLocalControlAlpha: "j"}, 0), "DynLocalControlAlpha")
 }
 
 -- anytable.go --
@@ -2887,6 +2970,16 @@ func CallbackSeqLocal() iter.Seq[any] {
 	return func(yield func(any) bool) {
 		yield(callbackSeqRow{CallbackSeqAlpha: "seq", CallbackSeqBeta: 4})
 	}
+}
+
+func DynamicIdentity(v any, tag int) any { return v }
+
+type DynamicHolder struct{}
+
+func (DynamicHolder) DynCall(v any, tag int) any { return v }
+
+func DynamicEcho() func(any, int) any {
+	return func(v any, tag int) any { return v }
 }
 
 -- importedpkg2/imported2.go --
@@ -5143,6 +5236,19 @@ slice array returned element {"SliceArrayReturnedElementA":"returned-element-k",
 slice array returned ptr {"SliceArrayReturnedPtrA":"returned-ptr-l","SliceArrayReturnedPtrB":12} true
 slice array slice control {"SliceArraySliceControlA":"control-slice-i","SliceArraySliceControlB":9} true
 slice array pointer control {"SliceArrayPtrControlA":"control-ptr-j","SliceArrayPtrControlB":10} true
+dynamic result struct field: type=dynFieldPayload field=DynFieldAlpha ok=true
+dynamic result map value: type=dynMapPayload field=DynMapAlpha ok=true
+dynamic result slice elem: type=dynSlicePayload field=DynSliceAlpha ok=true
+dynamic result returned closure: type=dynClosurePayload field=DynClosureAlpha ok=true
+dynamic result helper param: type=dynHelperPayload field=DynHelperAlpha ok=true
+dynamic result method value field: type=dynMethodPayload field=DynMethodAlpha ok=true
+dynamic result dep func field: type=dynDepFuncPayload field=DynDepFuncAlpha ok=true
+dynamic result dep closure field: type=dynDepClosurePayload field=DynDepClosureAlpha ok=true
+dynamic result dep method value field: type=dynDepMethodPayload field=DynDepMethodAlpha ok=true
+dynamic result array elem: type=dynArrayPayload field=DynArrayAlpha ok=true
+dynamic result global var: type=dynGlobalPayload field=DynGlobalAlpha ok=true
+dynamic result generic field: type=dynGenericPayload field=DynGenericAlpha ok=true
+dynamic result local var control: type=dynLocalControlPayload field=DynLocalControlAlpha ok=true
 range defer 2
 range defer 1
 range defer 0
