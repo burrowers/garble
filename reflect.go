@@ -2,6 +2,7 @@ package main
 
 import (
 	_ "embed"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"iter"
@@ -464,6 +465,11 @@ func (ri *reflectInspector) indexParamSummaries() {
 		}
 	}
 	for _, result := range []reflectResultParam{
+		// errors keeps wrapped errors in unexported wrapper structs, so
+		// reflecting on a recovered error reaches the caller's values only
+		// through these constructors and the single-value unwrapper.
+		{Func: "errors.Join", Param: 0, Result: 0},
+		{Func: "errors.Unwrap", Param: 0, Result: 0},
 		{Func: "maps.Clone", Param: 0, Result: 0},
 		{Func: "slices.Concat", Param: 0, Result: 0},
 		{Func: "slices.Insert", Param: 0, Result: 0},
@@ -1084,6 +1090,13 @@ func (ri *reflectInspector) paramSources(fun *ssa.Function, value ssa.Value) []i
 						walk(value.Call.Args[argPos])
 					}
 				}
+				// fmt.Errorf's unexported wrapper carries the arguments a %w
+				// verb formatted, and fmt is skipped by reflection analysis.
+				if name == "fmt.Errorf" && fmtErrorWraps(&value.Call) {
+					if argPos := callArgPos(&value.Call, 1, false); argPos >= 0 {
+						walk(value.Call.Args[argPos])
+					}
+				}
 			} else if value.Call.StaticCallee() == nil && !value.Call.IsInvoke() {
 				// A function value call has no callee summary to consult.
 				// An argument with the same interface-carrying type could be
@@ -1250,6 +1263,9 @@ func (ri *reflectInspector) recordReturnedParam(fun *ssa.Function, call *ssa.Cal
 			continue
 		}
 		ri.markCallArgument(fun, call, returned.Param, visited)
+	}
+	if result == 0 && staticCallName(call) == "fmt.Errorf" && fmtErrorWraps(call) {
+		ri.markCallArgument(fun, call, 1, visited)
 	}
 	if len(summaries) > 0 {
 		return
@@ -2812,6 +2828,41 @@ func callArgPos(call *ssa.CallCommon, param int, recv bool) int {
 		return -1
 	}
 	return argPos
+}
+
+// fmtErrorWraps reports whether a fmt.Errorf call's format may wrap one of its
+// arguments with %w. A non-constant format conservatively counts as wrapping;
+// a constant format without %w returns an error which holds none of the
+// arguments.
+func fmtErrorWraps(call *ssa.CallCommon) bool {
+	pos := callArgPos(call, 0, false)
+	if pos < 0 {
+		return false
+	}
+	format, ok := call.Args[pos].(*ssa.Const)
+	if !ok || format.Value == nil || format.Value.Kind() != constant.String {
+		return true
+	}
+	return wrapsErrorFormat(constant.StringVal(format.Value))
+}
+
+func wrapsErrorFormat(format string) bool {
+	for {
+		_, rest, found := strings.Cut(format, "%")
+		if !found {
+			return false
+		}
+		// Skip flags, width, precision and argument indexes. Consume one
+		// verb so the second percent in %% cannot start another directive.
+		rest = strings.TrimLeft(rest, "+-# 0.123456789*[]")
+		if rest == "" {
+			return false
+		}
+		if rest[0] == 'w' {
+			return true
+		}
+		format = rest[1:]
+	}
 }
 
 // recordReferrersReflected records the values derived from a reflected value,

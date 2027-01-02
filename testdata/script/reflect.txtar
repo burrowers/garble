@@ -4,7 +4,7 @@ exec garble -seed=0002deadbeef build
 exec ./main
 cmp stdout main.stdout
 
-! binsubstr main$exe 'garble_main.go' 'test/main' 'importedpkg.','IndirectObfuscated' 'IndirectNamedWithoutReflect' 'AliasIndirectNamedWithReflect' 'AliasIndirectNamedWithoutReflect' 'FmtTypeField' 'LocalObfuscated' 'CallResultObfuscated' 'RecurField'
+! binsubstr main$exe 'garble_main.go' 'test/main' 'importedpkg.','IndirectObfuscated' 'IndirectNamedWithoutReflect' 'AliasIndirectNamedWithReflect' 'AliasIndirectNamedWithoutReflect' 'FmtTypeField' 'LocalObfuscated' 'CallResultObfuscated' 'RecurField' 'errorNoWrapPayload' 'ErrorNoWrapField'
 binsubstr main$exe 'ReflectInDefined' 'ExportedField2' 'TypeForValueMap' 'TypeForValueField' 'TypeForValueArg' 'TypeForValueMethod' 'TypeForValueReceiver' 'unexportedField2' 'IndirectUnobfuscated' 'IndirectNamedWithReflect' 'ForeignNamedType' 'DownstreamField' 'SiblingField' 'anyTableRow' 'PanicCarriedAlpha' 'GenericPanicAlpha' 'InterfacePanicAlpha' 'DepPanicAlpha' 'RecursiveGenericName' 'RecursiveGenericArgName'
 stderr '^\*main\.StoredEarly$'
 stderr '^\*main\.TaintedLate$'
@@ -926,6 +926,9 @@ func main() {
 	// A value passed through a dynamically called function value keeps its
 	// declared reflected names.
 	checkDynamicResultReflect()
+
+	// Wrapped errors keep their wrapped values reachable through reflection.
+	checkErrorWrappers()
 }
 
 func rangeFuncSequence(yield func(int) bool) {
@@ -4989,6 +4992,134 @@ func checkSliceArrayReflect() {
 	sliceArrayEmit("slice array pointer control", p10[0], "SliceArrayPtrControlA")
 }
 
+-- error_wrappers.go --
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+
+	"test/main/errorwrap"
+)
+
+type ErrorLocalJoinPayload struct{ ErrorLocalJoinField string }
+
+func (p ErrorLocalJoinPayload) Error() string { return "local-join:" + p.ErrorLocalJoinField }
+
+type ErrorLocalFmtPayload struct{ ErrorLocalFmtField string }
+
+func (p ErrorLocalFmtPayload) Error() string { return "local-fmt:" + p.ErrorLocalFmtField }
+
+type ErrorLocalNestedPayload struct{ ErrorLocalNestedField string }
+
+func (p ErrorLocalNestedPayload) Error() string { return "local-nested:" + p.ErrorLocalNestedField }
+
+type errorNoWrapPayload struct{ ErrorNoWrapField string }
+
+func (p errorNoWrapPayload) Error() string { return p.ErrorNoWrapField }
+
+// errorLeaves returns the concrete values an error wrapper carries. Both
+// errors.Join and fmt.Errorf hide them in unexported wrapper structs, and
+// errors.Unwrap only steps through the single-value part of the chain.
+func errorLeaves(err error) []any {
+	if m, ok := err.(interface{ Unwrap() []error }); ok {
+		var out []any
+		for _, inner := range m.Unwrap() {
+			out = append(out, errorLeaves(inner)...)
+		}
+		return out
+	}
+	if inner := errors.Unwrap(err); inner != nil {
+		return errorLeaves(inner)
+	}
+	return []any{err}
+}
+
+func describeErrorWrapper(name string, err error) {
+	for i, v := range errorLeaves(err) {
+		if reflect.TypeOf(v).Kind() != reflect.Struct {
+			continue
+		}
+		out, _ := json.Marshal(v)
+		t := reflect.TypeOf(v)
+		fields := []string{}
+		for j := 0; j < t.NumField(); j++ {
+			fields = append(fields, t.Field(j).Name)
+		}
+		fmt.Printf("%s[%d] json=%s type=%s fields=%v\n", name, i, out, t.Name(), fields)
+	}
+}
+
+func checkErrorWrappers() {
+	describeErrorWrapper("errors join one", errorwrap.JoinOne("j1"))
+	describeErrorWrapper("errors join two", errorwrap.JoinTwo("j2"))
+	describeErrorWrapper("errors fmt one", errorwrap.FmtOne("f1"))
+	describeErrorWrapper("errors fmt two", errorwrap.FmtTwo("f2"))
+	describeErrorWrapper("errors nested fmt join", errorwrap.Nested("n1"))
+	describeErrorWrapper("errors nested join fmt", errorwrap.JoinFmt("n2"))
+	describeErrorWrapper("errors chain", errorwrap.Chain("c1"))
+	describeErrorWrapper("errors local join", errors.Join(ErrorLocalJoinPayload{"lj"}))
+	describeErrorWrapper("errors local fmt", fmt.Errorf("local: %w", ErrorLocalFmtPayload{"lf"}))
+	describeErrorWrapper("errors local fmt two", fmt.Errorf("%w and %w", ErrorLocalFmtPayload{"l2"}, errors.New("tail")))
+	describeErrorWrapper("errors local nested", fmt.Errorf("outer: %w", errors.Join(ErrorLocalNestedPayload{"ln"})))
+
+	noWrap := fmt.Errorf("no wrap: %v", errorNoWrapPayload{"nw"})
+	out, _ := json.Marshal(noWrap)
+	fmt.Printf("errors no wrap: %s\n", out)
+}
+-- errorwrap/errorwrap.go --
+package errorwrap
+
+import (
+	"errors"
+	"fmt"
+)
+
+type ErrorJoinPayload struct{ ErrorJoinField string }
+
+func (p ErrorJoinPayload) Error() string { return "join:" + p.ErrorJoinField }
+
+type ErrorFmtPayload struct{ ErrorFmtField string }
+
+func (p ErrorFmtPayload) Error() string { return "fmt:" + p.ErrorFmtField }
+
+type ErrorNestedPayload struct{ ErrorNestedField string }
+
+func (p ErrorNestedPayload) Error() string { return "nested:" + p.ErrorNestedField }
+
+type ErrorJoinFmtPayload struct{ ErrorJoinFmtField string }
+
+func (p ErrorJoinFmtPayload) Error() string { return "join-fmt:" + p.ErrorJoinFmtField }
+
+type ErrorChainPayload struct{ ErrorChainField string }
+
+func (p ErrorChainPayload) Error() string { return "chain:" + p.ErrorChainField }
+
+func JoinOne(s string) error { return errors.Join(ErrorJoinPayload{s}) }
+
+func JoinTwo(s string) error {
+	return errors.Join(ErrorJoinPayload{s}, errors.New("tail"))
+}
+
+func FmtOne(s string) error { return fmt.Errorf("wrap: %w", ErrorFmtPayload{s}) }
+
+func FmtTwo(s string) error {
+	return fmt.Errorf("%w and %w", ErrorFmtPayload{s}, errors.New("tail"))
+}
+
+func Nested(s string) error {
+	return fmt.Errorf("outer: %w", errors.Join(ErrorNestedPayload{s}))
+}
+
+func JoinFmt(s string) error {
+	return errors.Join(fmt.Errorf("inner: %w", ErrorJoinFmtPayload{s}))
+}
+
+func Chain(s string) error {
+	return fmt.Errorf("a: %w", fmt.Errorf("b: %w", ErrorChainPayload{s}))
+}
 -- main.stdout --
 M called
 ok MakeFunc
@@ -5330,6 +5461,18 @@ dynamic result array elem: type=dynArrayPayload field=DynArrayAlpha ok=true
 dynamic result global var: type=dynGlobalPayload field=DynGlobalAlpha ok=true
 dynamic result generic field: type=dynGenericPayload field=DynGenericAlpha ok=true
 dynamic result local var control: type=dynLocalControlPayload field=DynLocalControlAlpha ok=true
+errors join one[0] json={"ErrorJoinField":"j1"} type=ErrorJoinPayload fields=[ErrorJoinField]
+errors join two[0] json={"ErrorJoinField":"j2"} type=ErrorJoinPayload fields=[ErrorJoinField]
+errors fmt one[0] json={"ErrorFmtField":"f1"} type=ErrorFmtPayload fields=[ErrorFmtField]
+errors fmt two[0] json={"ErrorFmtField":"f2"} type=ErrorFmtPayload fields=[ErrorFmtField]
+errors nested fmt join[0] json={"ErrorNestedField":"n1"} type=ErrorNestedPayload fields=[ErrorNestedField]
+errors nested join fmt[0] json={"ErrorJoinFmtField":"n2"} type=ErrorJoinFmtPayload fields=[ErrorJoinFmtField]
+errors chain[0] json={"ErrorChainField":"c1"} type=ErrorChainPayload fields=[ErrorChainField]
+errors local join[0] json={"ErrorLocalJoinField":"lj"} type=ErrorLocalJoinPayload fields=[ErrorLocalJoinField]
+errors local fmt[0] json={"ErrorLocalFmtField":"lf"} type=ErrorLocalFmtPayload fields=[ErrorLocalFmtField]
+errors local fmt two[0] json={"ErrorLocalFmtField":"l2"} type=ErrorLocalFmtPayload fields=[ErrorLocalFmtField]
+errors local nested[0] json={"ErrorLocalNestedField":"ln"} type=ErrorLocalNestedPayload fields=[ErrorLocalNestedField]
+errors no wrap: {}
 range defer 2
 range defer 1
 range defer 0
