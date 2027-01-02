@@ -146,11 +146,16 @@ stderr 'predeclared shadow b 9 2 10 2 10 2 10 2 8 2 6 0 6 5 7 3 5 2'
 # Package-level declarations named like predeclared identifiers shadow the
 # generated file's unqualified references to them. In this package the user
 # code spells no basic type, so the names remain shadowed while the converter
-# still emits them.
+# still emits them. The package also carries an assembly file on amd64 and an
+# imported package has a linkname-protected declaration named new, so neither
+# the assembly file nor the linkname directive may exempt a shadow from the
+# rename.
 exec garble build -ldflags='-X main.error=linked' -o=predeclared-bin$exe ./predeclared
 exec ./predeclared-bin$exe
 stdout '116 5 16 true false 2.5 111'
 stdout 'link: 42 42 x! x! linked'
+stdout 'protect: p!'
+stdout 'pin: 6'
 
 # An unexported foreign type with an exported generic method still crosses a
 # block boundary through its ordinary methods: an emulated interface cannot
@@ -2002,14 +2007,23 @@ var (
 	float64 = 16
 	uint8   = 17
 )
+
+const uintptr = 2
+
+type int8 struct {
+	A byte
+	B byte
+}
 -- predeclared/main.go --
 package main
 
 import (
 	"fmt"
 
+	"test/main/predeclared/linkprotect"
 	"test/main/predeclared/linkuse"
 	"test/main/predeclared/other"
+	"test/main/predeclared/pinuse"
 )
 
 var (
@@ -2022,6 +2036,9 @@ var (
 	false  = 12
 	error  = "old"
 )
+
+// targetNew is the link target of the declaration named new in linkprotect.
+func targetNew() {}
 
 //garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
 func main() {
@@ -2045,6 +2062,8 @@ func main() {
 	ne := 1 == 2
 	li, ll, lg, lf := linkuse.Values()
 	fmt.Println("link:", li, ll, lg, lf, error)
+	fmt.Println("protect:", linkprotect.RoundTrip("p"))
+	fmt.Println("pin:", pinuse.Get())
 	fmt.Println(x, bool, float64, eq, ne, fl, z)
 }
 -- predeclared/linkdef/def.go --
@@ -2095,6 +2114,56 @@ func defLen() int
 
 func Values() (int, int, string, string) {
 	return defInt, defLen(), linkdef.Get(), linkdeffn.Get()
+}
+-- predeclared/asm_amd64.go --
+//go:build amd64
+
+package main
+
+// asmNop is defined in asm_amd64.s, so this package carries an assembly file.
+func asmNop()
+-- predeclared/asm_amd64.s --
+#include "textflag.h"
+#include "go_asm.h"
+
+// go_asm.h names the renamed declarations' source spelling, which the
+// assembler uses for constants and struct layout.
+TEXT ·asmNop(SB), NOSPLIT, $0-0
+	MOVQ $const_uintptr, AX
+	MOVQ $int8__size, BX
+	MOVQ $int8_A, CX
+	RET
+-- predeclared/pinuse/use.go --
+package pinuse
+
+import _ "unsafe"
+
+// A dependency pins a main declaration named like a predeclared identifier, so
+// main keeps that symbol while avoiding its shadow in the generated file.
+//
+//go:linkname defNew main.new
+var defNew int
+
+func Get() int { return defNew }
+-- predeclared/linkprotect/def.go --
+package linkprotect
+
+import _ "unsafe"
+
+// The declaration named new shadows the predeclared builtin in the generated
+// file, and its linkname directive may not keep that spelling: the directive
+// follows the renamed declaration while the linker symbol stays main.targetNew.
+//
+//go:linkname new main.targetNew
+func new()
+
+//garble:controlflow flatten_passes=1 junk_jumps=0 block_splits=0 trash_blocks=0
+func RoundTrip(s string) string {
+	p := &s
+	if len(s) > 0 {
+		*p = s + "!"
+	}
+	return *p
 }
 -- main.stderr --
 LittleEndian

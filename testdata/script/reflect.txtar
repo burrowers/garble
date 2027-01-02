@@ -923,6 +923,10 @@ func main() {
 	// A slice-to-array pointer conversion keeps the elements it converts.
 	checkSliceArrayReflect()
 
+	// A value passed through a dynamically called function value keeps its
+	// declared reflected names.
+	checkDynamicResultReflect()
+
 	// Wrapped errors keep their wrapped values reachable through reflection.
 	checkErrorWrappers()
 }
@@ -1372,6 +1376,85 @@ func closure() {
 	}
 
 	alias.Security = outer()
+}
+
+-- dynamic_result.go --
+package main
+
+import (
+	"fmt"
+	"reflect"
+
+	"test/main/importedpkg"
+)
+
+type dynFieldPayload struct{ DynFieldAlpha string }
+type dynMapPayload struct{ DynMapAlpha string }
+type dynSlicePayload struct{ DynSliceAlpha string }
+type dynClosurePayload struct{ DynClosureAlpha string }
+type dynHelperPayload struct{ DynHelperAlpha string }
+type dynMethodPayload struct{ DynMethodAlpha string }
+type dynDepFuncPayload struct{ DynDepFuncAlpha string }
+type dynDepClosurePayload struct{ DynDepClosureAlpha string }
+type dynDepMethodPayload struct{ DynDepMethodAlpha string }
+type dynArrayPayload struct{ DynArrayAlpha string }
+type dynGlobalPayload struct{ DynGlobalAlpha string }
+type dynGenericPayload struct{ DynGenericAlpha string }
+type dynLocalControlPayload struct{ DynLocalControlAlpha string }
+
+type dynMethodHolder struct{}
+
+func (dynMethodHolder) DynCall(v any, tag int) any { return v }
+
+var dynGlobalFn = func(v any, tag int) any { return v }
+
+func dynIdentity[T any](v T, tag int) T { return v }
+
+func dynShow(route string, v any, field string) {
+	t := reflect.TypeOf(v)
+	f, ok := t.FieldByName(field)
+	fmt.Printf("dynamic result %s: type=%s field=%s ok=%v\n", route, t.Name(), f.Name, ok)
+}
+
+func dynApply(fn func(any, int) any, v any, tag int) any { return fn(v, tag) }
+
+func checkDynamicResultReflect() {
+	field := struct{ fn func(any, int) any }{fn: func(v any, tag int) any { return v }}
+	dynShow("struct field", field.fn(dynFieldPayload{DynFieldAlpha: "a"}, 0), "DynFieldAlpha")
+
+	byMap := map[string]func(any, int) any{"f": func(v any, tag int) any { return v }}
+	dynShow("map value", byMap["f"](dynMapPayload{DynMapAlpha: "b"}, 0), "DynMapAlpha")
+
+	bySlice := []func(any, int) any{func(v any, tag int) any { return v }}
+	dynShow("slice elem", bySlice[0](dynSlicePayload{DynSliceAlpha: "c"}, 0), "DynSliceAlpha")
+
+	rf := func() func(any, int) any { return func(v any, tag int) any { return v } }()
+	dynShow("returned closure", rf(dynClosurePayload{DynClosureAlpha: "d"}, 0), "DynClosureAlpha")
+
+	dynShow("helper param", dynApply(func(v any, tag int) any { return v }, dynHelperPayload{DynHelperAlpha: "e"}, 0), "DynHelperAlpha")
+
+	methodField := struct{ mv func(any, int) any }{mv: dynMethodHolder{}.DynCall}
+	dynShow("method value field", methodField.mv(dynMethodPayload{DynMethodAlpha: "f"}, 0), "DynMethodAlpha")
+
+	depFunc := struct{ fn func(any, int) any }{fn: importedpkg.DynamicIdentity}
+	dynShow("dep func field", depFunc.fn(dynDepFuncPayload{DynDepFuncAlpha: "g"}, 0), "DynDepFuncAlpha")
+
+	depClosure := struct{ fn func(any, int) any }{fn: importedpkg.DynamicEcho()}
+	dynShow("dep closure field", depClosure.fn(dynDepClosurePayload{DynDepClosureAlpha: "h"}, 0), "DynDepClosureAlpha")
+
+	depMethod := struct{ mv func(any, int) any }{mv: importedpkg.DynamicHolder{}.DynCall}
+	dynShow("dep method value field", depMethod.mv(dynDepMethodPayload{DynDepMethodAlpha: "i"}, 0), "DynDepMethodAlpha")
+
+	byArray := [1]func(any, int) any{func(v any, tag int) any { return v }}
+	dynShow("array elem", byArray[0](dynArrayPayload{DynArrayAlpha: "k"}, 0), "DynArrayAlpha")
+
+	dynShow("global var", dynGlobalFn(dynGlobalPayload{DynGlobalAlpha: "l"}, 0), "DynGlobalAlpha")
+
+	genField := struct{ fn func(any, int) any }{fn: dynIdentity[any]}
+	dynShow("generic field", genField.fn(dynGenericPayload{DynGenericAlpha: "m"}, 0), "DynGenericAlpha")
+
+	localFn := func(v any, tag int) any { return v }
+	dynShow("local var control", localFn(dynLocalControlPayload{DynLocalControlAlpha: "j"}, 0), "DynLocalControlAlpha")
 }
 
 -- anytable.go --
@@ -2892,6 +2975,16 @@ func CallbackSeqLocal() iter.Seq[any] {
 	}
 }
 
+func DynamicIdentity(v any, tag int) any { return v }
+
+type DynamicHolder struct{}
+
+func (DynamicHolder) DynCall(v any, tag int) any { return v }
+
+func DynamicEcho() func(any, int) any {
+	return func(v any, tag int) any { return v }
+}
+
 -- importedpkg2/imported2.go --
 package importedpkg2
 
@@ -3558,6 +3651,43 @@ func StoreCallerUnsafeGeneric[T any](p unsafe.Pointer, v T) { *(*any)(p) = v }
 // StoreCallerUnsafeIndirect converts the caller's *any parameter with unsafe.
 func StoreCallerUnsafeIndirect(p *any, v any) { *(*any)(unsafe.Pointer(p)) = v }
 
+// NewCallerSliceStore returns a closure storing its parameter into the caller's slice.
+func NewCallerSliceStore(s []any) func(any) {
+	return func(v any) { s[0] = v }
+}
+
+// NewCallerMapStore returns a closure storing its parameter into the caller's map.
+func NewCallerMapStore(m map[string]any) func(any) {
+	return func(v any) { m["k"] = v }
+}
+
+// CallerClosureHolder is the struct a returned closure writes through a pointer.
+type CallerClosureHolder struct{ Val any }
+
+// NewCallerFieldStore returns a closure storing its parameter into the caller's field.
+func NewCallerFieldStore(h *CallerClosureHolder) func(any) {
+	return func(v any) { h.Val = v }
+}
+
+// CallerClosureRecv holds a caller slice a returned closure appends into.
+type CallerClosureRecv struct{ list []any }
+
+// Setter returns a closure storing its parameter into the receiver's slice.
+func (r *CallerClosureRecv) Setter() func(any) {
+	return func(v any) { r.list[0] = v }
+}
+
+// NewCallerClosureRecv wraps the caller's slice in a receiver type.
+func NewCallerClosureRecv(s []any) *CallerClosureRecv { return &CallerClosureRecv{list: s} }
+
+// ClosureConcrete is this package's own struct type stored by a returned closure.
+type ClosureConcrete struct{ ClosureConcreteAlpha string }
+
+// NewCallerConcreteStore returns a closure with a concrete parameter type.
+func NewCallerConcreteStore(s []any) func(ClosureConcrete) {
+	return func(v ClosureConcrete) { s[0] = v }
+}
+
 -- caller_container.go --
 package main
 
@@ -4017,7 +4147,44 @@ func checkCallerContainers() {
 
 	*(*any)(unsafe.Pointer(&callerUnsafeGlobal)) = callerUnsafeGlobalPayload{CallerUnsafeGlobalAlpha: "r", CallerUnsafeGlobalBeta: 18}
 	reportTypeField("caller container", "unsafe global", callerUnsafeGlobal, "CallerUnsafeGlobalAlpha")
+
+	closureSlice := make([]any, 1)
+	foreignstore.NewCallerSliceStore(closureSlice)(callerClosureSlicePayload{CallerClosureSliceAlpha: "a"})
+	reportTypeField("caller container", "returned closure slice", closureSlice[0], "CallerClosureSliceAlpha")
+
+	closureMap := map[string]any{}
+	foreignstore.NewCallerMapStore(closureMap)(callerClosureMapPayload{CallerClosureMapAlpha: "b"})
+	reportTypeField("caller container", "returned closure map", closureMap["k"], "CallerClosureMapAlpha")
+
+	var closureField foreignstore.CallerClosureHolder
+	foreignstore.NewCallerFieldStore(&closureField)(callerClosureFieldPayload{CallerClosureFieldAlpha: "c"})
+	reportTypeField("caller container", "returned closure field", closureField.Val, "CallerClosureFieldAlpha")
+
+	closureRecvSlice := make([]any, 1)
+	closureRecv := foreignstore.NewCallerClosureRecv(closureRecvSlice)
+	closureRecv.Setter()(callerClosureRecvPayload{CallerClosureRecvAlpha: "d"})
+	reportTypeField("caller container", "returned closure receiver", closureRecvSlice[0], "CallerClosureRecvAlpha")
+
+	closureConcrete := make([]any, 1)
+	foreignstore.NewCallerConcreteStore(closureConcrete)(foreignstore.ClosureConcrete{ClosureConcreteAlpha: "e"})
+	reportTypeField("caller container", "returned closure concrete", closureConcrete[0], "ClosureConcreteAlpha")
+
+	closureVariableSlice := make([]any, 1)
+	closureStore := foreignstore.NewCallerSliceStore(closureVariableSlice)
+	closureStore(callerClosureVariablePayload{CallerClosureVariableAlpha: "f"})
+	reportTypeField("caller container", "returned closure variable", closureVariableSlice[0], "CallerClosureVariableAlpha")
+
+	direct := make([]any, 1)
+	foreignstore.StoreCallerSlice(direct, callerClosureDirectPayload{CallerClosureDirectAlpha: "g"})
+	reportTypeField("caller container", "closure direct control", direct[0], "CallerClosureDirectAlpha")
 }
+
+type callerClosureSlicePayload struct{ CallerClosureSliceAlpha string }
+type callerClosureMapPayload struct{ CallerClosureMapAlpha string }
+type callerClosureFieldPayload struct{ CallerClosureFieldAlpha string }
+type callerClosureRecvPayload struct{ CallerClosureRecvAlpha string }
+type callerClosureVariablePayload struct{ CallerClosureVariableAlpha string }
+type callerClosureDirectPayload struct{ CallerClosureDirectAlpha string }
 
 -- array_value.go --
 package main
@@ -5200,6 +5367,13 @@ caller container unsafe indirect: type=callerUnsafeIndirectPayload field=CallerU
 caller container unsafe slice: type=callerUnsafeSlicePayload field=CallerUnsafeSliceAlpha ok=true
 caller container unsafe field: type=callerUnsafeFieldPayload field=CallerUnsafeFieldAlpha ok=true
 caller container unsafe global: type=callerUnsafeGlobalPayload field=CallerUnsafeGlobalAlpha ok=true
+caller container returned closure slice: type=callerClosureSlicePayload field=CallerClosureSliceAlpha ok=true
+caller container returned closure map: type=callerClosureMapPayload field=CallerClosureMapAlpha ok=true
+caller container returned closure field: type=callerClosureFieldPayload field=CallerClosureFieldAlpha ok=true
+caller container returned closure receiver: type=callerClosureRecvPayload field=CallerClosureRecvAlpha ok=true
+caller container returned closure concrete: type=ClosureConcrete field=ClosureConcreteAlpha ok=true
+caller container returned closure variable: type=callerClosureVariablePayload field=CallerClosureVariableAlpha ok=true
+caller container closure direct control: type=callerClosureDirectPayload field=CallerClosureDirectAlpha ok=true
 array value range literal: type=arrayRangeLiteralPayload field=ArrayRangeLiteralAlpha ok=true
 array value range variable: type=arrayRangeVariablePayload field=ArrayRangeVariableAlpha ok=true
 array value range named: type=arrayRangeNamedPayload field=ArrayRangeNamedAlpha ok=true
@@ -5274,6 +5448,19 @@ slice array returned element {"SliceArrayReturnedElementA":"returned-element-k",
 slice array returned ptr {"SliceArrayReturnedPtrA":"returned-ptr-l","SliceArrayReturnedPtrB":12} true
 slice array slice control {"SliceArraySliceControlA":"control-slice-i","SliceArraySliceControlB":9} true
 slice array pointer control {"SliceArrayPtrControlA":"control-ptr-j","SliceArrayPtrControlB":10} true
+dynamic result struct field: type=dynFieldPayload field=DynFieldAlpha ok=true
+dynamic result map value: type=dynMapPayload field=DynMapAlpha ok=true
+dynamic result slice elem: type=dynSlicePayload field=DynSliceAlpha ok=true
+dynamic result returned closure: type=dynClosurePayload field=DynClosureAlpha ok=true
+dynamic result helper param: type=dynHelperPayload field=DynHelperAlpha ok=true
+dynamic result method value field: type=dynMethodPayload field=DynMethodAlpha ok=true
+dynamic result dep func field: type=dynDepFuncPayload field=DynDepFuncAlpha ok=true
+dynamic result dep closure field: type=dynDepClosurePayload field=DynDepClosureAlpha ok=true
+dynamic result dep method value field: type=dynDepMethodPayload field=DynDepMethodAlpha ok=true
+dynamic result array elem: type=dynArrayPayload field=DynArrayAlpha ok=true
+dynamic result global var: type=dynGlobalPayload field=DynGlobalAlpha ok=true
+dynamic result generic field: type=dynGenericPayload field=DynGenericAlpha ok=true
+dynamic result local var control: type=dynLocalControlPayload field=DynLocalControlAlpha ok=true
 errors join one[0] json={"ErrorJoinField":"j1"} type=ErrorJoinPayload fields=[ErrorJoinField]
 errors join two[0] json={"ErrorJoinField":"j2"} type=ErrorJoinPayload fields=[ErrorJoinField]
 errors fmt one[0] json={"ErrorFmtField":"f1"} type=ErrorFmtPayload fields=[ErrorFmtField]
