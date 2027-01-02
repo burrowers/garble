@@ -6,10 +6,8 @@ package literals
 import (
 	"go/ast"
 	"go/parser"
-	"go/token"
 	"go/types"
 	"math/rand"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -67,62 +65,23 @@ func plainString() string {
 		Defs:  make(map[*ast.Ident]types.Object),
 		Uses:  make(map[*ast.Ident]types.Object),
 	}
-	file, _ := CheckSource(t, "namedshadow", "namedshadow.go", src, parser.SkipObjectResolution, info)
-
-	markers := make(map[string]string)
-	for _, decl := range file.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Body == nil {
-			continue
-		}
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			lit, ok := n.(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
-				return true
-			}
-			if value, err := strconv.Unquote(lit.Value); err == nil && strings.Contains(value, " marker") {
-				markers[fn.Name.Name] = value
-			}
-			return true
-		})
-	}
-	if len(markers) != 5 {
-		t.Fatalf("collected %d markers, want 5: %v", len(markers), markers)
-	}
+	file, fset := CheckSource(t, "namedshadow", "namedshadow.go", src, parser.SkipObjectResolution, info)
 
 	Obfuscate(rand.New(rand.NewSource(1)), file, info, nil, nil, nil, func(r *rand.Rand, base string) string { return base })
 
-	decoded := make(map[string]bool)
-	for _, decl := range file.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Body == nil {
-			continue
-		}
-		marker := markers[fn.Name.Name]
-		present := false
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			lit, ok := n.(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
-				return true
-			}
-			if value, err := strconv.Unquote(lit.Value); err == nil && value == marker {
-				present = true
-			}
-			return true
-		})
-		decoded[fn.Name.Name] = !present
-	}
-
-	want := map[string]bool{
-		"plain":       true,
-		"other":       true,
-		"shadowed":    false,
-		"nested":      false,
-		"plainString": true,
-	}
-	for name, wantDecoded := range want {
-		if decoded[name] != wantDecoded {
-			t.Errorf("%s decoded = %v, want %v", name, decoded[name], wantDecoded)
+	for _, test := range []struct {
+		fn, marker string
+		decoded    bool
+	}{
+		{"plain", "plain field marker", true},
+		{"other", "other field marker", true},
+		{"shadowed", "shadowed field marker", false},
+		{"nested", "nested field marker", false},
+		{"plainString", "plain string marker", true},
+	} {
+		got := printedFunc(t, fset, file, test.fn)
+		if strings.Contains(got, test.marker) == test.decoded {
+			t.Errorf("%s decoded = %v, want %v", test.fn, !test.decoded, test.decoded)
 		}
 	}
 }

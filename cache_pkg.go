@@ -138,6 +138,12 @@ type reflectContainerStore struct {
 	// names the written container directly.
 	Type  string
 	Field int
+	// Closure marks a store performed by a function literal that Func returns
+	// at result Result. Param then names the closure's parameter and
+	// Container/Recv the enclosing function's, which the caller passes at its
+	// own factory call.
+	Closure bool
+	Result  int
 }
 
 // reflectCallback records a call to parameter Callback of Func, possibly
