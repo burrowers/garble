@@ -2116,6 +2116,11 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 		recv := callReceiver(&val.Call)
 		ri.recordContainerStores(fun, recv, visited)
 		ri.recordContainerStoreCalls(fun, recv, visited)
+		// A call result can itself be a container whose fields and elements
+		// this package fills, such as a slice, map or ring returned by a
+		// constructor. Walk its referrers as for a locally allocated
+		// container so those stores are part of what reflection sees.
+		ri.recordReferrersReflected(fun, val, visited)
 		// For a tuple, the Extract below selects the reflected result.
 		// Following result zero here would also mark an unrelated argument.
 		if _, tuple := val.Type().(*types.Tuple); !tuple {

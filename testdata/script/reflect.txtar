@@ -3372,9 +3372,12 @@ type RecursiveGenericArg struct{ RecursiveGenericArgName string }
 package foreignstore
 
 import (
+	"container/list"
 	"sync"
 	"sync/atomic"
 	"unsafe"
+
+	"container/ring"
 )
 
 // Box is this package's own struct type. Its Value field carries an interface
@@ -3539,6 +3542,92 @@ func FillOwnMixed(s []any, v any) {
 	s[0] = OwnValMixed{OwnValMixedAlpha: "x", OwnValMixedValue: v}
 }
 
+// OwnRingPayload is declared and boxed in this package before it is stored
+// into the field of a ring the caller obtained from ring.New.
+type OwnRingPayload struct{ OwnRingAlpha string }
+
+func FillOwnRing(r *ring.Ring) { r.Value = OwnRingPayload{OwnRingAlpha: "ring"} }
+
+// OwnRingLocalPayload is the control with a locally allocated ring.
+type OwnRingLocalPayload struct{ OwnRingLocalAlpha string }
+
+func FillOwnRingLocal(r *ring.Ring) {
+	r.Value = OwnRingLocalPayload{OwnRingLocalAlpha: "ring-local"}
+}
+
+// OwnElementPayload is stored into an element the caller obtained from a
+// container/list call.
+type OwnElementPayload struct{ OwnElementAlpha string }
+
+func FillOwnElement(e *list.Element) { e.Value = OwnElementPayload{OwnElementAlpha: "elem"} }
+
+// OwnElementLocalPayload is the control with a locally allocated element.
+type OwnElementLocalPayload struct{ OwnElementLocalAlpha string }
+
+func FillOwnElementLocal(e *list.Element) {
+	e.Value = OwnElementLocalPayload{OwnElementLocalAlpha: "elem-local"}
+}
+
+// OwnBoxCtorPayload is stored into a Box returned by a constructor.
+type OwnBoxCtorPayload struct{ OwnBoxCtorAlpha string }
+
+func NewBoxForStore() *Box { return &Box{} }
+
+func FillOwnBoxCtor(b *Box) { b.Value = OwnBoxCtorPayload{OwnBoxCtorAlpha: "ctor"} }
+
+// OwnBoxTuplePayload is stored into a Box returned in a tuple result.
+type OwnBoxTuplePayload struct{ OwnBoxTupleAlpha string }
+
+func NewBoxTupleForStore() (*Box, error) { return &Box{}, nil }
+
+func FillOwnBoxTuple(b *Box) { b.Value = OwnBoxTuplePayload{OwnBoxTupleAlpha: "tuple"} }
+
+// OwnBoxAssertPayload is stored into a Box recovered from an interface.
+type OwnBoxAssertPayload struct{ OwnBoxAssertAlpha string }
+
+func NewBoxAnyForStore() any { return &Box{} }
+
+func FillOwnBoxAssert(b *Box) { b.Value = OwnBoxAssertPayload{OwnBoxAssertAlpha: "assert"} }
+
+// OwnBoxPhiPayload is stored into a Box selected by a branch.
+type OwnBoxPhiPayload struct{ OwnBoxPhiAlpha string }
+
+func NewBoxBranch(which bool) *Box {
+	if which {
+		return &Box{}
+	}
+	return &Box{}
+}
+
+func FillOwnBoxPhi(b *Box) { b.Value = OwnBoxPhiPayload{OwnBoxPhiAlpha: "phi"} }
+
+// OwnBoxGenericPayload is stored into a Box returned by a generic constructor.
+type OwnBoxGenericPayload struct{ OwnBoxGenericAlpha string }
+
+func NewBoxGenericForStore[T any]() *Box { return &Box{} }
+
+func FillOwnBoxGeneric(b *Box) { b.Value = OwnBoxGenericPayload{OwnBoxGenericAlpha: "generic"} }
+
+// OwnSliceCallPayload is stored into a slice returned by a constructor.
+type OwnSliceCallPayload struct{ OwnSliceCallAlpha string }
+
+func NewOwnSliceForStore() []any { return make([]any, 1) }
+
+func FillOwnSliceCall(s []any) { s[0] = OwnSliceCallPayload{OwnSliceCallAlpha: "slice"} }
+
+// OwnSliceLocalStorePayload is stored into a returned slice by the caller.
+type OwnSliceLocalStorePayload struct{ OwnSliceLocalStoreAlpha string }
+
+// OwnMapCallPayload is stored into a map returned by a constructor.
+type OwnMapCallPayload struct{ OwnMapCallAlpha string }
+
+func NewOwnMapForStore() map[string]any { return map[string]any{} }
+
+func FillOwnMapCall(m map[string]any) { m["k"] = OwnMapCallPayload{OwnMapCallAlpha: "map"} }
+
+// OwnMapLocalStorePayload is stored into a returned map by the caller.
+type OwnMapLocalStorePayload struct{ OwnMapLocalStoreAlpha string }
+
 // StoreCallerMap writes the value into a map the caller supplied.
 func StoreCallerMap(m map[string]any, v any) { m["k"] = v }
 
@@ -3692,6 +3781,7 @@ func NewCallerConcreteStore(s []any) func(ClosureConcrete) {
 package main
 
 import (
+	"container/list"
 	"fmt"
 	"maps"
 	"reflect"
@@ -3699,6 +3789,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"unsafe"
+
+	"container/ring"
+	"encoding/json"
 
 	"test/main/foreignstore"
 )
@@ -3907,6 +4000,8 @@ type callerUnsafeGlobalPayload struct {
 
 var callerUnsafeGlobal any
 
+var callerBoxBranch = true
+
 func storeCallerSliceSame(s []any, v any) { s[0] = v }
 func storeCallerMapSame(m map[string]any, v any) {
 	m["k"] = v
@@ -3947,6 +4042,13 @@ func reportTypeField(kind, route string, value any, field string) {
 	t := reflect.TypeOf(value)
 	f, ok := t.FieldByName(field)
 	fmt.Printf("%s %s: type=%s field=%s ok=%v\n", kind, route, t.Name(), f.Name, ok)
+}
+
+func reportStructJSON(kind, route string, value any, field string) {
+	b, err := json.Marshal(value)
+	t := reflect.TypeOf(value)
+	f, ok := t.FieldByName(field)
+	fmt.Printf("%s %s: json=%s err=%v type=%s field=%s ok=%v\n", kind, route, b, err, t.Name(), f.Name, ok)
 }
 
 func checkCallerContainers() {
@@ -4140,6 +4242,67 @@ func checkCallerContainers() {
 	unsafeSlice := make([]any, 1)
 	*(*any)(unsafe.Pointer(&unsafeSlice[0])) = callerUnsafeSlicePayload{CallerUnsafeSliceAlpha: "p", CallerUnsafeSliceBeta: 16}
 	reportTypeField("caller container", "unsafe slice", unsafeSlice[0], "CallerUnsafeSliceAlpha")
+
+	ringCall := ring.New(1)
+	foreignstore.FillOwnRing(ringCall)
+	reportStructJSON("caller container", "ring call", ringCall.Value, "OwnRingAlpha")
+
+	var ringLocal ring.Ring
+	foreignstore.FillOwnRingLocal(&ringLocal)
+	reportStructJSON("caller container", "ring local", ringLocal.Value, "OwnRingLocalAlpha")
+
+	listCall := list.New()
+	elementCall := listCall.PushFront(nil)
+	foreignstore.FillOwnElement(elementCall)
+	reportStructJSON("caller container", "element call", elementCall.Value, "OwnElementAlpha")
+
+	elementLocal := &list.Element{}
+	foreignstore.FillOwnElementLocal(elementLocal)
+	reportStructJSON("caller container", "element local", elementLocal.Value, "OwnElementLocalAlpha")
+
+	boxCtor := foreignstore.NewBoxForStore()
+	foreignstore.FillOwnBoxCtor(boxCtor)
+	reportStructJSON("caller container", "box constructor", boxCtor.Value, "OwnBoxCtorAlpha")
+
+	boxTuple, err := foreignstore.NewBoxTupleForStore()
+	if err != nil {
+		panic(err)
+	}
+	foreignstore.FillOwnBoxTuple(boxTuple)
+	reportStructJSON("caller container", "box tuple", boxTuple.Value, "OwnBoxTupleAlpha")
+
+	boxAssert := foreignstore.NewBoxAnyForStore().(*foreignstore.Box)
+	foreignstore.FillOwnBoxAssert(boxAssert)
+	reportStructJSON("caller container", "box assert", boxAssert.Value, "OwnBoxAssertAlpha")
+
+	var boxPhi *foreignstore.Box
+	if callerBoxBranch {
+		boxPhi = foreignstore.NewBoxBranch(true)
+	} else {
+		boxPhi = foreignstore.NewBoxBranch(false)
+	}
+	foreignstore.FillOwnBoxPhi(boxPhi)
+	reportStructJSON("caller container", "box phi", boxPhi.Value, "OwnBoxPhiAlpha")
+
+	boxGeneric := foreignstore.NewBoxGenericForStore[int]()
+	foreignstore.FillOwnBoxGeneric(boxGeneric)
+	reportStructJSON("caller container", "box generic", boxGeneric.Value, "OwnBoxGenericAlpha")
+
+	sliceCall := foreignstore.NewOwnSliceForStore()
+	foreignstore.FillOwnSliceCall(sliceCall)
+	reportStructJSON("caller container", "slice call", sliceCall[0], "OwnSliceCallAlpha")
+
+	sliceLocal := foreignstore.NewOwnSliceForStore()
+	sliceLocal[0] = foreignstore.OwnSliceLocalStorePayload{OwnSliceLocalStoreAlpha: "slice-local"}
+	reportStructJSON("caller container", "slice local store", sliceLocal[0], "OwnSliceLocalStoreAlpha")
+
+	mapCall := foreignstore.NewOwnMapForStore()
+	foreignstore.FillOwnMapCall(mapCall)
+	reportStructJSON("caller container", "map call", mapCall["k"], "OwnMapCallAlpha")
+
+	mapLocal := foreignstore.NewOwnMapForStore()
+	mapLocal["k"] = foreignstore.OwnMapLocalStorePayload{OwnMapLocalStoreAlpha: "map-local"}
+	reportStructJSON("caller container", "map local store", mapLocal["k"], "OwnMapLocalStoreAlpha")
 
 	unsafeHolder := &struct{ V any }{}
 	*(*any)(unsafe.Pointer(&unsafeHolder.V)) = callerUnsafeFieldPayload{CallerUnsafeFieldAlpha: "q", CallerUnsafeFieldBeta: 17}
@@ -5365,6 +5528,19 @@ caller container unsafe helper: type=callerUnsafeHelperPayload field=CallerUnsaf
 caller container unsafe generic: type=callerUnsafeGenericPayload field=CallerUnsafeGenericAlpha ok=true
 caller container unsafe indirect: type=callerUnsafeIndirectPayload field=CallerUnsafeIndirectAlpha ok=true
 caller container unsafe slice: type=callerUnsafeSlicePayload field=CallerUnsafeSliceAlpha ok=true
+caller container ring call: json={"OwnRingAlpha":"ring"} err=<nil> type=OwnRingPayload field=OwnRingAlpha ok=true
+caller container ring local: json={"OwnRingLocalAlpha":"ring-local"} err=<nil> type=OwnRingLocalPayload field=OwnRingLocalAlpha ok=true
+caller container element call: json={"OwnElementAlpha":"elem"} err=<nil> type=OwnElementPayload field=OwnElementAlpha ok=true
+caller container element local: json={"OwnElementLocalAlpha":"elem-local"} err=<nil> type=OwnElementLocalPayload field=OwnElementLocalAlpha ok=true
+caller container box constructor: json={"OwnBoxCtorAlpha":"ctor"} err=<nil> type=OwnBoxCtorPayload field=OwnBoxCtorAlpha ok=true
+caller container box tuple: json={"OwnBoxTupleAlpha":"tuple"} err=<nil> type=OwnBoxTuplePayload field=OwnBoxTupleAlpha ok=true
+caller container box assert: json={"OwnBoxAssertAlpha":"assert"} err=<nil> type=OwnBoxAssertPayload field=OwnBoxAssertAlpha ok=true
+caller container box phi: json={"OwnBoxPhiAlpha":"phi"} err=<nil> type=OwnBoxPhiPayload field=OwnBoxPhiAlpha ok=true
+caller container box generic: json={"OwnBoxGenericAlpha":"generic"} err=<nil> type=OwnBoxGenericPayload field=OwnBoxGenericAlpha ok=true
+caller container slice call: json={"OwnSliceCallAlpha":"slice"} err=<nil> type=OwnSliceCallPayload field=OwnSliceCallAlpha ok=true
+caller container slice local store: json={"OwnSliceLocalStoreAlpha":"slice-local"} err=<nil> type=OwnSliceLocalStorePayload field=OwnSliceLocalStoreAlpha ok=true
+caller container map call: json={"OwnMapCallAlpha":"map"} err=<nil> type=OwnMapCallPayload field=OwnMapCallAlpha ok=true
+caller container map local store: json={"OwnMapLocalStoreAlpha":"map-local"} err=<nil> type=OwnMapLocalStorePayload field=OwnMapLocalStoreAlpha ok=true
 caller container unsafe field: type=callerUnsafeFieldPayload field=CallerUnsafeFieldAlpha ok=true
 caller container unsafe global: type=callerUnsafeGlobalPayload field=CallerUnsafeGlobalAlpha ok=true
 caller container returned closure slice: type=callerClosureSlicePayload field=CallerClosureSliceAlpha ok=true
