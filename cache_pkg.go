@@ -133,6 +133,11 @@ type reflectContainerStore struct {
 	Recv      bool
 	Channel   bool   // Only a reflected receive follows sends into the container.
 	Names     string // Name pairs of a value the function constructs itself.
+	// Type and Field name a pointer field of a named struct type whose pointee
+	// is written instead of the container itself. Empty Type means Container
+	// names the written container directly.
+	Type  string
+	Field int
 	// Closure marks a store performed by a function literal that Func returns
 	// at result Result. Param then names the closure's parameter and
 	// Container/Recv the enclosing function's, which the caller passes at its
