@@ -153,6 +153,9 @@ type reflectInspector struct {
 	containerStores map[string][]reflectContainerStore
 	// callbacks indexes callback invocations by helper or factory result.
 	callbacks map[string][]reflectCallback
+	// localCallbacks indexes callback invocations inside function literals,
+	// which have no name and are only called from their own package.
+	localCallbacks map[*ssa.Function][]reflectCallback
 	// returnedClosures maps a function literal to the factory results which
 	// return it, so its container stores can name the factory parameter.
 	returnedClosures map[*ssa.Function][]returnedClosure
@@ -476,6 +479,19 @@ func (ri *reflectInspector) indexParamSummaries() {
 		{Func: "slices.Insert", Param: 2, Result: 0},
 		{Func: "slices.Replace", Param: 0, Result: 0},
 		{Func: "slices.Replace", Param: 3, Result: 0},
+		// Iterator factories yield values from their container parameter, and
+		// AppendSeq and Collect place yielded values into their result. The
+		// standard-library packages declaring them do not depend on reflect,
+		// so these transfers are seeded beside the container helpers.
+		{Func: "slices.Values", Param: 0, Result: 0},
+		{Func: "slices.All", Param: 0, Result: 0},
+		{Func: "slices.Backward", Param: 0, Result: 0},
+		{Func: "maps.Keys", Param: 0, Result: 0},
+		{Func: "maps.Values", Param: 0, Result: 0},
+		{Func: "maps.All", Param: 0, Result: 0},
+		{Func: "slices.AppendSeq", Param: 0, Result: 0},
+		{Func: "slices.AppendSeq", Param: 1, Result: 0},
+		{Func: "slices.Collect", Param: 0, Result: 0},
 	} {
 		if !slices.Contains(ri.resultParams[result.Func], result) {
 			ri.resultParams[result.Func] = append(ri.resultParams[result.Func], result)
@@ -618,7 +634,8 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 				}
 			case *ssa.Return:
 				for i, result := range inst.Results {
-					if !hasInterfaceData(result.Type()) {
+					_, isFunc := result.Type().Underlying().(*types.Signature)
+					if !hasInterfaceData(result.Type()) && !isFunc {
 						continue
 					}
 					for _, param := range ri.paramSources(fun, result) {
@@ -1300,6 +1317,43 @@ func dynamicReturnedArgs(call *ssa.CallCommon, result int) []ssa.Value {
 		}
 	}
 	return args
+}
+
+// recordIteratorArgumentReflected marks the source of a value that reaches
+// reflection through Collect or AppendSeq. A closure factory's callback facts
+// name the factory parameters its yielded values derive from, and a local
+// function literal records its constructed yielded names directly.
+func (ri *reflectInspector) recordIteratorArgumentReflected(fun *ssa.Function, val ssa.Value, visited map[ssa.Value]bool) {
+	for {
+		switch x := val.(type) {
+		case *ssa.ChangeType:
+			val = x.X
+			continue
+		case *ssa.MakeInterface:
+			val = x.X
+			continue
+		}
+		break
+	}
+	if closure, ok := val.(*ssa.MakeClosure); ok {
+		if fn, ok := closure.Fn.(*ssa.Function); ok {
+			ri.recordLocalIteratorNames(fn)
+		}
+		return
+	}
+	if fn, ok := val.(*ssa.Function); ok {
+		ri.recordLocalIteratorNames(fn)
+		return
+	}
+	ri.recordArgReflected(fun, val, visited)
+}
+
+func (ri *reflectInspector) recordLocalIteratorNames(fn *ssa.Function) {
+	for _, fact := range ri.localCallbacks[fn] {
+		if fact.Param < 0 {
+			ri.recordNamePairs(fact.Names)
+		}
+	}
 }
 
 // receiverPath names the storage a call receives: a root value and the field
@@ -2125,6 +2179,30 @@ func (ri *reflectInspector) recordArgReflected(fun *ssa.Function, val ssa.Value,
 		// Following result zero here would also mark an unrelated argument.
 		if _, tuple := val.Type().(*types.Tuple); !tuple {
 			ri.recordReturnedParam(fun, &val.Call, 0, visited)
+		}
+		// A factory returning a callback carries the yielded values from the
+		// parameters its callback facts name. A value arriving through an
+		// iter.Seq from Collect or AppendSeq is followed below to its source.
+		if _, ok := val.Type().Underlying().(*types.Signature); ok {
+			if name := staticCallName(&val.Call); name != "" {
+				for _, fact := range ri.callbacks[callbackResult(name, 0)] {
+					if fact.Param < 0 {
+						continue
+					}
+					if argPos := callArgPos(&val.Call, fact.Param, false); argPos >= 0 {
+						ri.recordArgReflected(fun, val.Call.Args[argPos], visited)
+					}
+				}
+			}
+		}
+		if name := staticCallName(&val.Call); name == "slices.AppendSeq" || name == "slices.Collect" {
+			param := 0
+			if name == "slices.AppendSeq" {
+				param = 1
+			}
+			if argPos := callArgPos(&val.Call, param, false); argPos >= 0 {
+				ri.recordIteratorArgumentReflected(fun, val.Call.Args[argPos], visited)
+			}
 		}
 		// A returned slice can contain the input models after reordering.
 		// Only follow same-typed arguments rather than tainting every input.

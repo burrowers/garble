@@ -919,6 +919,7 @@ func main() {
 	// An embedded field is named after the type or alias it embeds.
 	checkEmbeddedRecords()
 	checkCallbacks()
+	checkIteratorHelpers()
 
 	// A slice-to-array pointer conversion keeps the elements it converts.
 	checkSliceArrayReflect()
@@ -1455,6 +1456,184 @@ func checkDynamicResultReflect() {
 
 	localFn := func(v any, tag int) any { return v }
 	dynShow("local var control", localFn(dynLocalControlPayload{DynLocalControlAlpha: "j"}, 0), "DynLocalControlAlpha")
+}
+
+-- iterator_helpers.go --
+package main
+
+import (
+	"iter"
+	"maps"
+	"slices"
+)
+
+type iteratorAppendSeqRow struct {
+	IteratorAppendSeqAlpha string
+}
+
+type iteratorCollectRow struct {
+	IteratorCollectAlpha string
+}
+
+type iteratorRangeValuesRow struct {
+	RangeValuesAlpha string
+}
+
+type iteratorNamedRow struct {
+	NamedSliceAlpha string
+}
+
+type iteratorNamed []any
+
+type iteratorHelperRow struct {
+	IteratorHelperAlpha string
+}
+
+type iteratorMapsValuesRow struct {
+	MapsValuesAlpha string
+}
+
+type iteratorMapsAllRow struct {
+	MapsAllAlpha string
+}
+
+type iteratorLocalClosureRow struct {
+	LocalClosureAlpha string
+}
+
+type iteratorUserRangeRow struct {
+	UserRangeAlpha string
+}
+
+type iteratorSlicesAllRow struct {
+	SlicesAllAlpha string
+}
+
+type iteratorSlicesBackwardRow struct {
+	SlicesBackwardAlpha string
+}
+
+type iteratorMapsKeysRow struct {
+	MapsKeysAlpha string
+}
+
+type iteratorHelperRangeRow struct {
+	HelperRangeAlpha string
+}
+
+type iteratorWrapperRow struct {
+	WrapperAlpha string
+}
+
+type iteratorUserCollectRow struct {
+	UserCollectAlpha string
+}
+
+type iteratorLocalCollectRow struct {
+	LocalCollectAlpha string
+}
+
+func iteratorUserValues(s []any) iter.Seq[any] {
+	return func(yield func(any) bool) {
+		for _, v := range s {
+			if !yield(v) {
+				return
+			}
+		}
+	}
+}
+
+func iteratorAppendHelper(seq iter.Seq[any]) []any {
+	return slices.AppendSeq([]any(nil), seq)
+}
+
+func iteratorCollectSeq(seq iter.Seq[any]) []any {
+	var r []any
+	for v := range seq {
+		r = append(r, v)
+	}
+	return r
+}
+
+func iteratorWrapSeq(seq iter.Seq[any]) iter.Seq[any] { return seq }
+
+func checkIteratorHelpers() {
+	s := slices.AppendSeq([]any(nil), slices.Values([]any{iteratorAppendSeqRow{"append-seq"}}))
+	reportCallbackField("iterator append seq", s[0], "IteratorAppendSeqAlpha")
+
+	c := slices.Collect(slices.Values([]any{iteratorCollectRow{"collect-seq"}}))
+	reportCallbackField("iterator collect seq", c[0], "IteratorCollectAlpha")
+
+	var rv []any
+	for v := range slices.Values([]any{iteratorRangeValuesRow{"range-values"}}) {
+		rv = append(rv, v)
+	}
+	reportCallbackField("iterator range values", rv[0], "RangeValuesAlpha")
+
+	n := slices.AppendSeq(iteratorNamed(nil), slices.Values([]any{iteratorNamedRow{"named"}}))
+	reportCallbackField("iterator named append seq", n[0], "NamedSliceAlpha")
+
+	h := iteratorAppendHelper(slices.Values([]any{iteratorHelperRow{"helper"}}))
+	reportCallbackField("iterator helper append seq", h[0], "IteratorHelperAlpha")
+
+	mv := slices.AppendSeq([]any(nil), maps.Values(map[string]any{"k": iteratorMapsValuesRow{"maps-values"}}))
+	reportCallbackField("iterator maps values", mv[0], "MapsValuesAlpha")
+
+	var rma []any
+	for _, v := range maps.All(map[string]any{"k": iteratorMapsAllRow{"maps-all"}}) {
+		rma = append(rma, v)
+	}
+	reportCallbackField("iterator range maps all", rma[0], "MapsAllAlpha")
+
+	var lc []any
+	seq := func(yield func(any) bool) {
+		yield(iteratorLocalClosureRow{"local"})
+	}
+	seq(func(v any) bool { lc = append(lc, v); return true })
+	reportCallbackField("iterator local closure", lc[0], "LocalClosureAlpha")
+
+	var ur []any
+	for v := range iteratorUserValues([]any{iteratorUserRangeRow{"user-range"}}) {
+		ur = append(ur, v)
+	}
+	reportCallbackField("iterator user range", ur[0], "UserRangeAlpha")
+
+	var sa []any
+	for i, v := range slices.All([]any{iteratorSlicesAllRow{"slices-all"}}) {
+		_, _ = i, v
+		sa = append(sa, v)
+	}
+	reportCallbackField("iterator slices all", sa[0], "SlicesAllAlpha")
+
+	var sb []any
+	for i, v := range slices.Backward([]any{iteratorSlicesBackwardRow{"slices-backward"}}) {
+		_, _ = i, v
+		sb = append(sb, v)
+	}
+	reportCallbackField("iterator slices backward", sb[0], "SlicesBackwardAlpha")
+
+	var mk []any
+	for k := range maps.Keys(map[iteratorMapsKeysRow]int{{MapsKeysAlpha: "maps-keys"}: 1}) {
+		mk = append(mk, k)
+	}
+	reportCallbackField("iterator maps keys", mk[0], "MapsKeysAlpha")
+
+	hr := iteratorCollectSeq(slices.Values([]any{iteratorHelperRangeRow{"helper-range"}}))
+	reportCallbackField("iterator helper range", hr[0], "HelperRangeAlpha")
+
+	var wr []any
+	for v := range iteratorWrapSeq(slices.Values([]any{iteratorWrapperRow{"wrapper"}})) {
+		wr = append(wr, v)
+	}
+	reportCallbackField("iterator wrapper range", wr[0], "WrapperAlpha")
+
+	uc := slices.Collect(iteratorUserValues([]any{iteratorUserCollectRow{"user-collect"}}))
+	reportCallbackField("iterator user collect", uc[0], "UserCollectAlpha")
+
+	lc2 := slices.Collect(func(yield func(any) bool) {
+		yield(iteratorLocalCollectRow{"local-collect"})
+	})
+	reportCallbackField("iterator local collect", lc2[0], "LocalCollectAlpha")
 }
 
 -- anytable.go --
@@ -5612,6 +5791,22 @@ callback box: {"Item":{"CallbackBoxAlpha":"box","CallbackBoxBeta":6},"CallbackBo
 callback field: {"CallbackFieldAlpha":"field","CallbackFieldBeta":7} <nil> true "field"
 callback map: {"CallbackMapAlpha":"map","CallbackMapBeta":8} <nil> true "map"
 callback slice: {"CallbackSliceAlpha":"slice","CallbackSliceBeta":9} <nil> true "slice"
+iterator append seq: {"IteratorAppendSeqAlpha":"append-seq"} <nil> true "append-seq"
+iterator collect seq: {"IteratorCollectAlpha":"collect-seq"} <nil> true "collect-seq"
+iterator range values: {"RangeValuesAlpha":"range-values"} <nil> true "range-values"
+iterator named append seq: {"NamedSliceAlpha":"named"} <nil> true "named"
+iterator helper append seq: {"IteratorHelperAlpha":"helper"} <nil> true "helper"
+iterator maps values: {"MapsValuesAlpha":"maps-values"} <nil> true "maps-values"
+iterator range maps all: {"MapsAllAlpha":"maps-all"} <nil> true "maps-all"
+iterator local closure: {"LocalClosureAlpha":"local"} <nil> true "local"
+iterator user range: {"UserRangeAlpha":"user-range"} <nil> true "user-range"
+iterator slices all: {"SlicesAllAlpha":"slices-all"} <nil> true "slices-all"
+iterator slices backward: {"SlicesBackwardAlpha":"slices-backward"} <nil> true "slices-backward"
+iterator maps keys: {"MapsKeysAlpha":"maps-keys"} <nil> true "maps-keys"
+iterator helper range: {"HelperRangeAlpha":"helper-range"} <nil> true "helper-range"
+iterator wrapper range: {"WrapperAlpha":"wrapper"} <nil> true "wrapper"
+iterator user collect: {"UserCollectAlpha":"user-collect"} <nil> true "user-collect"
+iterator local collect: {"LocalCollectAlpha":"local-collect"} <nil> true "local-collect"
 slice array direct {"SliceArrayDirectA":"direct-a","SliceArrayDirectB":1} true
 slice array pointer {"SliceArrayPointerA":"pointer-b","SliceArrayPointerB":2} true
 slice array helper {"SliceArrayHelperA":"helper-c","SliceArrayHelperB":3} true
