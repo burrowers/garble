@@ -435,6 +435,15 @@ func (ri *reflectInspector) indexParamSummaries() {
 		"(*sync/atomic.Pointer).Store":          {{Recv: true, Param: 0}},
 		"(*sync/atomic.Pointer).Swap":           {{Recv: true, Param: 0}},
 		"(*sync/atomic.Pointer).CompareAndSwap": {{Recv: true, Param: 1}},
+		// container/list stores through its unexported Element.Value field
+		// or moves another list's elements into the receiver. Its package does
+		// not depend on reflect, so its records are not computed.
+		"(*container/list.List).PushBack":      {{Recv: true, Param: 0}},
+		"(*container/list.List).PushFront":     {{Recv: true, Param: 0}},
+		"(*container/list.List).InsertBefore":  {{Recv: true, Param: 0}},
+		"(*container/list.List).InsertAfter":   {{Recv: true, Param: 0}},
+		"(*container/list.List).PushBackList":  {{Recv: true, Param: 0}},
+		"(*container/list.List).PushFrontList": {{Recv: true, Param: 0}},
 	}
 	for _, store := range ri.result.ReflectParamStores {
 		if store.Global != "" {
@@ -511,6 +520,9 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 	}
 	ri.paramStoresDone = true
 	names := make(map[types.Type]string)
+	// A locally built container passed whole into a seeded container store
+	// carries the names of the values the function stored in it.
+	localContainers := make(map[ssa.Value]string)
 	for first := true; ; first = false {
 		before := len(ri.result.ReflectContainerStores)
 		// The visitor sees a function's instructions together. Resolve its
@@ -525,6 +537,7 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 			}
 			if fun != last {
 				last, name = fun, declaredFuncName(fun)
+				clear(localContainers)
 				returned = ri.returnedClosures[fun]
 			}
 			if fun.Signature.Params().Len() == 0 && fun.Signature.Recv() == nil {
@@ -729,11 +742,12 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 					if containerPos < 0 {
 						continue
 					}
-					container, recv, owner, ok := ri.containerParamSource(fun, call.Args[containerPos])
-					if !ok {
-						continue
-					}
+					containerArg := call.Args[containerPos]
+					container, recv, owner, ok := ri.containerParamSource(fun, containerArg)
 					if store.Param < 0 {
+						if !ok {
+							continue
+						}
 						addStore(container, recv, owner, reflectContainerStore{
 							Param: -1, Container: container, Recv: recv, Channel: store.Channel, Names: store.Names,
 						})
@@ -743,12 +757,24 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 					if valPos < 0 {
 						continue
 					}
-					if data := ri.concreteValueNames(call.Args[valPos], names); data != "" {
+					valArg := call.Args[valPos]
+					if !ok {
+						if data := ri.concreteValueNames(valArg, names); data != "" {
+							localContainers[containerArg] += data
+						}
+						continue
+					}
+					if data := ri.concreteValueNames(valArg, names); data != "" {
 						addStore(container, recv, owner, reflectContainerStore{
 							Param: -1, Container: container, Recv: recv, Channel: store.Channel, Names: data,
 						})
 					}
-					for _, param := range ri.paramSources(fun, call.Args[valPos]) {
+					if data := localContainers[valArg]; data != "" {
+						addStore(container, recv, owner, reflectContainerStore{
+							Param: -1, Container: container, Recv: recv, Channel: store.Channel, Names: data,
+						})
+					}
+					for _, param := range ri.paramSources(fun, valArg) {
 						addStore(container, recv, owner, reflectContainerStore{
 							Param: param, Container: container, Recv: recv, Channel: store.Channel,
 						})

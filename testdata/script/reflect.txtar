@@ -3701,6 +3701,49 @@ type OwnValSwap struct{ OwnValSwapAlpha string }
 
 func FillOwnSwap(p *sync.Map) { p.Swap("key", OwnValSwap{OwnValSwapAlpha: "o"}) }
 
+type OwnValListPushBack struct{ OwnValListPushBackAlpha string }
+
+func FillOwnListPushBack(l *list.List) { l.PushBack(OwnValListPushBack{OwnValListPushBackAlpha: "lb"}) }
+
+type OwnValListPushFront struct{ OwnValListPushFrontAlpha string }
+
+func FillOwnListPushFront(l *list.List) {
+	l.PushFront(OwnValListPushFront{OwnValListPushFrontAlpha: "lf"})
+}
+
+type OwnValListInsertBefore struct{ OwnValListInsertBeforeAlpha string }
+
+func FillOwnListInsertBefore(l *list.List) {
+	mark := l.PushFront("anchor")
+	l.InsertBefore(OwnValListInsertBefore{OwnValListInsertBeforeAlpha: "lib"}, mark)
+}
+
+type OwnValListInsertAfter struct{ OwnValListInsertAfterAlpha string }
+
+func FillOwnListInsertAfter(l *list.List) {
+	mark := l.PushFront("anchor")
+	l.InsertAfter(OwnValListInsertAfter{OwnValListInsertAfterAlpha: "lia"}, mark)
+}
+
+type OwnValListPushBackList struct{ OwnValListPushBackListAlpha string }
+
+func FillOwnListPushBackList(l *list.List) {
+	inner := list.New()
+	inner.PushBack(OwnValListPushBackList{OwnValListPushBackListAlpha: "lbl"})
+	l.PushBackList(inner)
+}
+
+type OwnValListPushFrontList struct{ OwnValListPushFrontListAlpha string }
+
+func FillOwnListPushFrontList(l *list.List) {
+	inner := list.New()
+	inner.PushBack(OwnValListPushFrontList{OwnValListPushFrontListAlpha: "lfl"})
+	l.PushFrontList(inner)
+}
+
+// CallerListPushBack stores a caller-supplied value through a list method.
+func CallerListPushBack(l *list.List, v any) { l.PushBack(v) }
+
 type OwnValHolder struct{ OwnValHolderAlpha string }
 
 type OwnHolder struct{ Val any }
@@ -4010,6 +4053,11 @@ func (h *callerIfaceSliceHolder) PutCallerSlice(dst []any, v any) { dst[0] = v }
 type callerSlicePayload struct {
 	CallerSliceAlpha string
 	CallerSliceBeta  int
+}
+
+type callerListPayload struct {
+	CallerListAlpha string
+	CallerListBeta  int
 }
 
 type callerCloneMapPayload struct {
@@ -4425,6 +4473,34 @@ func checkCallerContainers() {
 	var unsafeGeneric any
 	foreignstore.StoreCallerUnsafeGeneric(unsafe.Pointer(&unsafeGeneric), callerUnsafeGenericPayload{CallerUnsafeGenericAlpha: "n", CallerUnsafeGenericBeta: 14})
 	reportTypeField("caller container", "unsafe generic", unsafeGeneric, "CallerUnsafeGenericAlpha")
+
+	listPushBack := list.New()
+	foreignstore.FillOwnListPushBack(listPushBack)
+	reportTypeField("caller container", "list own push back", listPushBack.Front().Value, "OwnValListPushBackAlpha")
+
+	listPushFront := list.New()
+	foreignstore.FillOwnListPushFront(listPushFront)
+	reportTypeField("caller container", "list own push front", listPushFront.Front().Value, "OwnValListPushFrontAlpha")
+
+	listInsertBefore := list.New()
+	foreignstore.FillOwnListInsertBefore(listInsertBefore)
+	reportTypeField("caller container", "list own insert before", listInsertBefore.Front().Value, "OwnValListInsertBeforeAlpha")
+
+	listInsertAfter := list.New()
+	foreignstore.FillOwnListInsertAfter(listInsertAfter)
+	reportTypeField("caller container", "list own insert after", listInsertAfter.Back().Value, "OwnValListInsertAfterAlpha")
+
+	listPushBackList := list.New()
+	foreignstore.FillOwnListPushBackList(listPushBackList)
+	reportTypeField("caller container", "list own push back list", listPushBackList.Front().Value, "OwnValListPushBackListAlpha")
+
+	listPushFrontList := list.New()
+	foreignstore.FillOwnListPushFrontList(listPushFrontList)
+	reportTypeField("caller container", "list own push front list", listPushFrontList.Front().Value, "OwnValListPushFrontListAlpha")
+
+	listCaller := list.New()
+	foreignstore.CallerListPushBack(listCaller, callerListPayload{CallerListAlpha: "cl", CallerListBeta: 14})
+	reportTypeField("caller container", "list caller push back", listCaller.Front().Value, "CallerListAlpha")
 
 	var unsafeIndirect any
 	foreignstore.StoreCallerUnsafeIndirect(&unsafeIndirect, callerUnsafeIndirectPayload{CallerUnsafeIndirectAlpha: "o", CallerUnsafeIndirectBeta: 15})
@@ -5807,6 +5883,13 @@ caller container pointer field foreign: type=pointerForeignPayload field=Pointer
 caller container pointer field foreign param: type=pointerForeignParamPayload field=PointerForeignParamAlpha ok=true
 caller container unsafe helper: type=callerUnsafeHelperPayload field=CallerUnsafeHelperAlpha ok=true
 caller container unsafe generic: type=callerUnsafeGenericPayload field=CallerUnsafeGenericAlpha ok=true
+caller container list own push back: type=OwnValListPushBack field=OwnValListPushBackAlpha ok=true
+caller container list own push front: type=OwnValListPushFront field=OwnValListPushFrontAlpha ok=true
+caller container list own insert before: type=OwnValListInsertBefore field=OwnValListInsertBeforeAlpha ok=true
+caller container list own insert after: type=OwnValListInsertAfter field=OwnValListInsertAfterAlpha ok=true
+caller container list own push back list: type=OwnValListPushBackList field=OwnValListPushBackListAlpha ok=true
+caller container list own push front list: type=OwnValListPushFrontList field=OwnValListPushFrontListAlpha ok=true
+caller container list caller push back: type=callerListPayload field=CallerListAlpha ok=true
 caller container unsafe indirect: type=callerUnsafeIndirectPayload field=CallerUnsafeIndirectAlpha ok=true
 caller container unsafe slice: type=callerUnsafeSlicePayload field=CallerUnsafeSliceAlpha ok=true
 caller container ring call: json={"OwnRingAlpha":"ring"} err=<nil> type=OwnRingPayload field=OwnRingAlpha ok=true
