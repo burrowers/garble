@@ -99,15 +99,7 @@ func fill(s []any) { s[0] = Own{OwnAlpha: "v"} }
 func (h *Holder) set() { h.Items[0] = Own{OwnAlpha: "h"} }
 type Holder struct{ Items []any }
 `)
-	ri := &reflectInspector{
-		pkg:                  pkg.Pkg,
-		lpkg:                 &listedPackage{ImportPath: pkg.Pkg.Path()},
-		walkedInstantiations: make(map[types.Type]bool),
-		result: pkgCache{
-			ReflectedObjects:   make(map[string]bool),
-			ReflectObjectNames: make(map[string]string),
-		},
-	}
+	ri := newTestReflectInspector(pkg, nil)
 	ri.indexParamSummaries()
 	ri.recordParamStores(pkg)
 	byFunc := make(map[string]reflectContainerStore)
