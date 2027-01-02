@@ -67,22 +67,26 @@ func setupReflectFlowCache(tb testing.TB) {
 	sharedCache = &sharedCacheType{BinaryContentID: []byte("reflect dataflow test"), ListedPackages: newListedPackages()}
 }
 
-func reflectFlowInspector(pkg *ssa.Package) *reflectInspector {
-	consume := pkg.Pkg.Scope().Lookup("Dispatch").Type().Underlying().(*types.Interface).Method(0)
+func newTestReflectInspector(pkg *ssa.Package, apis map[string]map[int]bool) *reflectInspector {
 	return &reflectInspector{
 		pkg:                  pkg.Pkg,
 		lpkg:                 &listedPackage{ImportPath: pkg.Pkg.Path()},
 		propagatedInstr:      make(map[ssa.Instruction]bool),
 		walkedInstantiations: make(map[types.Type]bool),
 		result: pkgCache{
-			ReflectAPIs: map[string]map[int]bool{
-				"reflect.TypeOf":         {0: true},
-				reflectFuncName(consume): {0: true},
-			},
+			ReflectAPIs:        apis,
 			ReflectedObjects:   make(map[string]bool),
 			ReflectObjectNames: make(map[string]string),
 		},
 	}
+}
+
+func reflectFlowInspector(pkg *ssa.Package) *reflectInspector {
+	consume := pkg.Pkg.Scope().Lookup("Dispatch").Type().Underlying().(*types.Interface).Method(0)
+	return newTestReflectInspector(pkg, map[string]map[int]bool{
+		"reflect.TypeOf":         {0: true},
+		reflectFuncName(consume): {0: true},
+	})
 }
 
 func TestReflectWorklistOrder(t *testing.T) {
@@ -293,17 +297,7 @@ func entry() {
 	reflect.TypeOf(<-out)
 }
 `)
-	ri := &reflectInspector{
-		pkg:                  pkg.Pkg,
-		lpkg:                 &listedPackage{ImportPath: pkg.Pkg.Path()},
-		propagatedInstr:      make(map[ssa.Instruction]bool),
-		walkedInstantiations: make(map[types.Type]bool),
-		result: pkgCache{
-			ReflectAPIs:        map[string]map[int]bool{"reflect.TypeOf": {0: true}},
-			ReflectedObjects:   make(map[string]bool),
-			ReflectObjectNames: make(map[string]string),
-		},
-	}
+	ri := newTestReflectInspector(pkg, map[string]map[int]bool{"reflect.TypeOf": {0: true}})
 	ri.recordReflection(pkg)
 	names := slices.Collect(maps.Values(ri.result.ReflectObjectNames))
 	for _, want := range []string{

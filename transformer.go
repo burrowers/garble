@@ -171,34 +171,15 @@ func typecheck(lpkg *listedPackage, files []*ast.File, origImporter importerWith
 // checked before obfuscation, where unqualified predeclared names such as int,
 // bool, new, nil or len must resolve in the universe. Such a package-level
 // declaration shadows every generated reference to that name, so it gets a
-// fresh package-scope spelling and its uses follow. A declaration named by a
-// linkname directive keeps its spelling because other packages may link to
-// that symbol by name. It returns the mapping from each fresh spelling to the
-// original declaration name.
+// fresh package-scope spelling and its uses follow. Obfuscation keeps hashing
+// the source spelling, so assembly symbol references and //go:linkname targets
+// still name the same symbol. It returns the mapping from each fresh spelling
+// to the original declaration name.
 func renameShadowedPredeclaredDecls(files []*ast.File, pkg *types.Package, info *types.Info) map[string]string {
 	scope := pkg.Scope()
-	protected := make(map[string]bool)
-	for _, file := range files {
-		for _, group := range file.Comments {
-			for _, comment := range group.List {
-				fields := ah.LinknameFields(comment.Text)
-				if len(fields) < 2 {
-					continue
-				}
-				protected[fields[1]] = true
-				if len(fields) == 3 {
-					target := fields[2]
-					if i := strings.LastIndexByte(target, '.'); i >= 0 {
-						target = target[i+1:]
-					}
-					protected[target] = true
-				}
-			}
-		}
-	}
 	var shadowing []string
 	for _, name := range scope.Names() {
-		if types.Universe.Lookup(name) != nil && !protected[name] {
+		if types.Universe.Lookup(name) != nil {
 			shadowing = append(shadowing, name)
 		}
 	}
@@ -737,9 +718,12 @@ func (tf *transformer) saveGoAsmNames() error {
 	nameMap := make(goAsmNames) // original -> obfuscated
 	scope := tf.pkg.Scope()
 	for _, name := range scope.Names() {
+		// go_asm.h names the declaration's source spelling, which assembly
+		// files use, even when a control-flow rename changed the AST name.
+		sourceName := tf.predeclaredSourceName(name)
 		obj := scope.Lookup(name)
 		if _, ok := obj.(*types.Const); ok {
-			nameMap["const_"+name] = "const_" + obfuscatedPackageObjectName(tf.curPkg, name)
+			nameMap["const_"+sourceName] = "const_" + obfuscatedPackageObjectName(tf.curPkg, sourceName)
 			continue
 		}
 		tn, ok := obj.(*types.TypeName)
@@ -750,11 +734,11 @@ func (tf *transformer) saveGoAsmNames() error {
 		if !ok {
 			continue
 		}
-		obfTypeName := hashWithPackage(tf.curPkg, name)
-		nameMap[name+"__size"] = obfTypeName + "__size"
+		obfTypeName := hashWithPackage(tf.curPkg, sourceName)
+		nameMap[sourceName+"__size"] = obfTypeName + "__size"
 		for field := range strct.Fields() {
 			obfFieldName := obfuscatedFieldName(tf.curPkg, strct, field)
-			nameMap[name+"_"+field.Name()] = obfTypeName + "_" + obfFieldName
+			nameMap[sourceName+"_"+field.Name()] = obfTypeName + "_" + obfFieldName
 		}
 	}
 	if len(nameMap) == 0 {
@@ -871,19 +855,59 @@ func obfuscatedPackageObjectName(lpkg *listedPackage, name string) string {
 
 // mainLinknamePredeclared reports whether a main package-level declaration
 // pinned by a dependency's //go:linkname is named like a predeclared identifier
-// that generated literal decoders reference. Its plaintext spelling would
-// capture those references in the transformed package.
-func mainLinknamePredeclared(lpkg *listedPackage, name string) bool {
-	return flagLiterals && lpkg.Name == "main" && lpkg.ForTest == "" &&
-		lpkg.isMainLinknameTarget(name) && literals.GeneratedPredeclared(name)
+// that generated literal or control-flow code references. Its plaintext
+// spelling would capture those references in the transformed package.
+func (tf *transformer) mainLinknamePredeclared(name string) bool {
+	lpkg := tf.curPkg
+	if lpkg.Name != "main" || lpkg.ForTest != "" || !lpkg.isMainLinknameTarget(name) {
+		return false
+	}
+	if flagLiterals && literals.GeneratedPredeclared(name) {
+		return true
+	}
+	// A package whose declarations were renamed for control-flow conversion
+	// spells many predeclared identifiers in the generated file.
+	return flagControlFlow && len(tf.renamedPredeclared) > 0 && types.Universe.Lookup(name) != nil
 }
 
 // mainLinknameShadowed reports whether obj is a package-level declaration of the
 // package being compiled whose plaintext main linkname target would shadow
-// generated literal decoder identifiers.
+// generated literal decoder or control-flow identifiers.
 func (tf *transformer) mainLinknameShadowed(obj types.Object) bool {
-	return obj != nil && obj.Pkg() == tf.pkg && obj.Parent() == tf.pkg.Scope() &&
-		mainLinknamePredeclared(tf.curPkg, obj.Name())
+	if obj == nil || obj.Pkg() != tf.pkg || obj.Parent() != tf.pkg.Scope() {
+		return false
+	}
+	if !tf.mainLinknamePredeclared(tf.predeclaredSourceName(obj.Name())) {
+		return false
+	}
+	// A pinned main type has no single symbol to alias in the generated
+	// linkname file, and another package rewriting a method target cannot
+	// observe this package's control-flow rename. Keep its literal-pass
+	// handling only, which already rewrites those receivers.
+	if _, isType := obj.(*types.TypeName); isType && !flagLiterals {
+		return false
+	}
+	return true
+}
+
+// predeclaredSourceName returns the source spelling of a package-level
+// declaration renamed for control-flow conversion.
+func (tf *transformer) predeclaredSourceName(name string) string {
+	if orig := tf.renamedPredeclared[name]; orig != "" {
+		return orig
+	}
+	return name
+}
+
+// predeclaredFreshName returns the package-scope spelling a control-flow
+// rename gave a package-level declaration, or name when it was not renamed.
+func (tf *transformer) predeclaredFreshName(name string) string {
+	for fresh, orig := range tf.renamedPredeclared {
+		if orig == name {
+			return fresh
+		}
+	}
+	return name
 }
 
 // mainLinknameTypeName gives a pinned main type a build-salted spelling, so a
@@ -1745,7 +1769,7 @@ func (tf *transformer) transformCompile(args []string) ([]string, error) {
 		requiredPkgs []string
 	)
 	if flagControlFlow {
-		if len(tf.curPkg.SFiles) == 0 && ctrlflow.HasDirective(files) {
+		if ctrlflow.HasDirective(files) {
 			if tf.renamedPredeclared = renameShadowedPredeclaredDecls(files, tf.pkg, tf.info); len(tf.renamedPredeclared) > 0 {
 				// The generated file is type checked before obfuscation with
 				// the user scope still in place. A package-level declaration
@@ -1994,7 +2018,8 @@ func (tf *transformer) transformDirectives(comments []*ast.CommentGroup) error {
 					continue
 				}
 				localName := fields[1]
-				if obj := tf.pkg.Scope().Lookup(localName); obj != nil {
+				scopeName := tf.predeclaredFreshName(localName)
+				if obj := tf.pkg.Scope().Lookup(scopeName); obj != nil {
 					if tf.linknamedGlobals == nil {
 						tf.linknamedGlobals = make(map[types.Object]bool)
 					}
@@ -2084,10 +2109,7 @@ func (tf *transformer) depLinknames() []byte {
 		default:
 			continue
 		}
-		sourceName := name
-		if orig := tf.renamedPredeclared[name]; orig != "" {
-			sourceName = orig
-		}
+		sourceName := tf.predeclaredSourceName(name)
 		if tf.linknamedGlobals[obj] || !tf.curPkg.linknamedByDep(sourceName) {
 			continue
 		}
@@ -2109,7 +2131,7 @@ func (tf *transformer) depLinknames() []byte {
 // alias names it as the main package's local declaration and targets the
 // original symbol other packages linkname.
 func (tf *transformer) mainLinknames() []byte {
-	if !flagLiterals || tf.curPkg.Name != "main" || tf.curPkg.ForTest != "" {
+	if !(flagLiterals || flagControlFlow) || tf.curPkg.Name != "main" || tf.curPkg.ForTest != "" {
 		return nil
 	}
 	var buf bytes.Buffer
@@ -2121,13 +2143,14 @@ func (tf *transformer) mainLinknames() []byte {
 		default:
 			continue
 		}
-		if tf.linknamedGlobals[obj] || !mainLinknamePredeclared(tf.curPkg, name) {
+		if tf.linknamedGlobals[obj] || !tf.mainLinknamePredeclared(tf.predeclaredSourceName(name)) {
 			continue
 		}
 		if buf.Len() == 0 {
 			fmt.Fprintf(&buf, "package %s\n\nimport _ \"unsafe\"\n", tf.curPkg.obfuscatedPackageName())
 		}
-		fmt.Fprintf(&buf, "\n//go:linkname %s main.%s\n", hashWithPackage(tf.curPkg, name), name)
+		sourceName := tf.predeclaredSourceName(name)
+		fmt.Fprintf(&buf, "\n//go:linkname %s main.%s\n", hashWithPackage(tf.curPkg, sourceName), sourceName)
 	}
 	return buf.Bytes()
 }
@@ -2541,7 +2564,7 @@ func listedTestVariant(path string) *listedPackage {
 func (tf *transformer) transformLinkname(localName, newName string) (string, string) {
 	originalLocal := localName
 	localName = obfuscatedPackageObjectName(tf.curPkg, localName)
-	if obj := tf.pkg.Scope().Lookup(originalLocal); obj != nil && tf.mainLinknameShadowed(obj) {
+	if obj := tf.pkg.Scope().Lookup(tf.predeclaredFreshName(originalLocal)); obj != nil && tf.mainLinknameShadowed(obj) {
 		switch obj.(type) {
 		case *types.Var, *types.Func:
 			localName = hashWithPackage(tf.curPkg, originalLocal)
@@ -2643,8 +2666,18 @@ func (tf *transformer) transformLinkname(localName, newName string) (string, str
 		if errors.Is(err, ErrNotDependency) {
 			// Importing a package which already imports us would be a cycle;
 			// it declares the symbol under its original name instead.
-			if importer, _ := sharedCache.ListedPackages.get(pkgPath); importer.linknamedByDep(newName[pkgSplit:]) {
+			importer, _ := sharedCache.ListedPackages.get(pkgPath)
+			if importer != nil && importer.linknamedByDep(newName[pkgSplit:]) {
 				return localName, newName
+			}
+			if importer != nil && importer.hasDep(tf.curPkg.baseImportPath()) &&
+				(token.IsIdentifier(newName[pkgSplit:]) || isLinknameMethodName(newName[pkgSplit:])) {
+				// An assembly-bearing target is excluded from linknamedByDep
+				// because its own assembly keeps using the obfuscated symbol.
+				// Rewrite the directive to that symbol as for a direct import.
+				lpkg = importer
+				foreignName = newName[pkgSplit:]
+				break
 			}
 			fmt.Fprintf(os.Stderr,
 				"//go:linkname refers to %s - add `import _ %q` for garble to find the package",
