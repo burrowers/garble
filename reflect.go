@@ -152,6 +152,9 @@ type reflectInspector struct {
 	containerStores map[string][]reflectContainerStore
 	// callbacks indexes callback invocations by helper or factory result.
 	callbacks map[string][]reflectCallback
+	// returnedClosures maps a function literal to the factory results which
+	// return it, so its container stores can name the factory parameter.
+	returnedClosures map[*ssa.Function][]returnedClosure
 	// paramStoresDone guards the summary scan, which only has to run once.
 	paramStoresDone bool
 	// seenParamStores, seenResultParams and
@@ -190,6 +193,7 @@ func (ri *reflectInspector) recordReflection(ssaPkg *ssa.Package) {
 
 	ri.indexGlobalStores(ssaPkg)
 	ri.indexClosureBindings(ssaPkg)
+	ri.indexReturnedClosures(ssaPkg)
 	ri.indexChannelPositions(ssaPkg)
 	ri.indexFieldStores(ssaPkg)
 	ri.indexCallSites(ssaPkg)
@@ -497,24 +501,22 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 	// A locally built container passed whole into a seeded container store
 	// carries the names of the values the function stored in it.
 	localContainers := make(map[ssa.Value]string)
-	var lastFun *ssa.Function
 	for first := true; ; first = false {
 		before := len(ri.result.ReflectContainerStores)
 		// The visitor sees a function's instructions together. Resolve its
 		// summary key once, even when it contains many stores.
 		var last *ssa.Function
 		var name string
+		var returned []returnedClosure
 		scanPackageInstrs(ssaPkg, func(fun *ssa.Function, inst ssa.Instruction) {
-			if fun != lastFun {
-				lastFun = fun
-				clear(localContainers)
-			}
 			// Only forwarding calls depend on earlier sends and stores.
 			if _, call := inst.(ssa.CallInstruction); !first && !call {
 				return
 			}
 			if fun != last {
 				last, name = fun, declaredFuncName(fun)
+				clear(localContainers)
+				returned = ri.returnedClosures[fun]
 			}
 			if fun.Signature.Params().Len() == 0 && fun.Signature.Recv() == nil {
 				return
@@ -522,9 +524,28 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 			if name == "" && fun.Parent() == nil {
 				return
 			}
+			// A named function's stores are keyed by its own name; a returned
+			// closure's stores are keyed by the factory that returns it, with
+			// the container position relative to the factory call.
+			addStore := func(container int, recv bool, owner *ssa.Function, store reflectContainerStore) {
+				if len(returned) == 0 {
+					store.Func = name
+					ri.addContainerStore(store)
+					return
+				}
+				if owner != fun.Parent() {
+					return
+				}
+				for _, closure := range returned {
+					store.Func = closure.Func
+					store.Result = closure.Result
+					store.Closure = true
+					ri.addContainerStore(store)
+				}
+			}
 			switch inst := inst.(type) {
 			case *ssa.Store:
-				if name == "" || !hasInterfaceData(inst.Val.Type()) {
+				if (name == "" && len(returned) == 0) || !hasInterfaceData(inst.Val.Type()) {
 					return
 				}
 				params := ri.paramSources(fun, inst.Val)
@@ -532,17 +553,17 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 				// source at the caller, so the summary carries the names
 				// recorded where its type is declared. A composite that
 				// also carries a parameter has both facts.
-				if container, recv, ok := containerParamSource(fun, inst.Addr); ok {
+				if container, recv, owner, ok := ri.containerParamSource(fun, inst.Addr); ok {
 					if data := ri.concreteValueNames(inst.Val, names); data != "" {
-						ri.addContainerStore(reflectContainerStore{
-							Func: name, Param: -1, Container: container, Recv: recv, Names: data,
+						addStore(container, recv, owner, reflectContainerStore{
+							Param: -1, Container: container, Recv: recv, Names: data,
 						})
 					}
 				}
 				if len(params) == 0 {
 					return
 				}
-				if field, ok := fieldPositionOfAddr(inst.Addr); ok {
+				if field, ok := fieldPositionOfAddr(inst.Addr); ok && name != "" {
 					for _, param := range params {
 						ri.addParamStore(reflectParamStore{
 							Func: name, Param: param, Type: field.typ, Field: field.field,
@@ -550,7 +571,7 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 					}
 					return
 				}
-				if global := globalOfAddr(inst.Addr); global != nil {
+				if global := globalOfAddr(inst.Addr); global != nil && name != "" {
 					for _, param := range params {
 						ri.addParamStore(reflectParamStore{
 							Func: name, Param: param, Field: -1, Global: globalPositionName(global),
@@ -558,19 +579,19 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 					}
 					return
 				}
-				if container, recv, ok := containerParamSource(fun, inst.Addr); ok {
+				if container, recv, owner, ok := ri.containerParamSource(fun, inst.Addr); ok {
 					for _, param := range params {
-						ri.addContainerStore(reflectContainerStore{
-							Func: name, Param: param, Container: container, Recv: recv,
+						addStore(container, recv, owner, reflectContainerStore{
+							Param: param, Container: container, Recv: recv,
 						})
 					}
 				}
 			case *ssa.MapUpdate:
-				if name == "" {
+				if name == "" && len(returned) == 0 {
 					return
 				}
 				global := globalOfAddr(inst.Map)
-				if global != nil {
+				if global != nil && name != "" {
 					for _, value := range []ssa.Value{inst.Value, inst.Key} {
 						if !hasInterfaceData(value.Type()) {
 							continue
@@ -583,7 +604,7 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 					}
 					return
 				}
-				container, recv, ok := containerParamSource(fun, inst.Map)
+				container, recv, owner, ok := ri.containerParamSource(fun, inst.Map)
 				if !ok {
 					return
 				}
@@ -592,13 +613,13 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 						continue
 					}
 					if data := ri.concreteValueNames(value, names); data != "" {
-						ri.addContainerStore(reflectContainerStore{
-							Func: name, Param: -1, Container: container, Recv: recv, Names: data,
+						addStore(container, recv, owner, reflectContainerStore{
+							Param: -1, Container: container, Recv: recv, Names: data,
 						})
 					}
 					for _, param := range ri.paramSources(fun, value) {
-						ri.addContainerStore(reflectContainerStore{
-							Func: name, Param: param, Container: container, Recv: recv,
+						addStore(container, recv, owner, reflectContainerStore{
+							Param: param, Container: container, Recv: recv,
 						})
 					}
 				}
@@ -616,7 +637,7 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 					}
 				}
 			case *ssa.Send, *ssa.Select:
-				if name == "" {
+				if name == "" && len(returned) == 0 {
 					return
 				}
 				channelSendStates(inst, func(ch, value ssa.Value) {
@@ -627,16 +648,16 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 					if len(params) == 0 {
 						return
 					}
-					chanParam, recv, ok := containerParamSource(fun, ch)
+					chanParam, recv, owner, ok := ri.containerParamSource(fun, ch)
 					if ok {
 						for _, param := range params {
-							ri.addContainerStore(reflectContainerStore{
-								Func: name, Param: param, Container: chanParam, Recv: recv, Channel: true,
+							addStore(chanParam, recv, owner, reflectContainerStore{
+								Param: param, Container: chanParam, Recv: recv, Channel: true,
 							})
 						}
 						return
 					}
-					if global := globalOfAddr(ch); global != nil {
+					if global := globalOfAddr(ch); global != nil && name != "" {
 						for _, param := range params {
 							ri.addParamStore(reflectParamStore{
 								Func: name, Param: param, Field: -1, Global: globalPositionName(global),
@@ -645,7 +666,7 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 					}
 				})
 			case ssa.CallInstruction:
-				if name == "" {
+				if name == "" && len(returned) == 0 {
 					return
 				}
 				call := inst.Common()
@@ -655,16 +676,16 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 				// only become visible through that summary.
 				if builtin, ok := call.Value.(*ssa.Builtin); ok && builtin.Name() == "copy" {
 					if args := call.Args; len(args) >= 2 {
-						if global := globalOfAddr(args[0]); global != nil {
+						if global := globalOfAddr(args[0]); global != nil && name != "" {
 							for _, param := range ri.paramSources(fun, args[1]) {
 								ri.addParamStore(reflectParamStore{
 									Func: name, Param: param, Field: -1, Global: globalPositionName(global),
 								})
 							}
-						} else if container, recv, ok := containerParamSource(fun, args[0]); ok {
+						} else if container, recv, owner, ok := ri.containerParamSource(fun, args[0]); ok {
 							for _, param := range ri.paramSources(fun, args[1]) {
-								ri.addContainerStore(reflectContainerStore{
-									Func: name, Param: param, Container: container, Recv: recv,
+								addStore(container, recv, owner, reflectContainerStore{
+									Param: param, Container: container, Recv: recv,
 								})
 							}
 						}
@@ -676,18 +697,21 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 					return
 				}
 				for _, store := range ri.containerStores[calleeName] {
+					if store.Closure {
+						continue
+					}
 					containerPos := callArgPos(call, store.Container, store.Recv)
 					if containerPos < 0 {
 						continue
 					}
 					containerArg := call.Args[containerPos]
-					container, recv, ok := containerParamSource(fun, containerArg)
+					container, recv, owner, ok := ri.containerParamSource(fun, containerArg)
 					if store.Param < 0 {
 						if !ok {
 							continue
 						}
-						ri.addContainerStore(reflectContainerStore{
-							Func: name, Param: -1, Container: container, Recv: recv, Channel: store.Channel, Names: store.Names,
+						addStore(container, recv, owner, reflectContainerStore{
+							Param: -1, Container: container, Recv: recv, Channel: store.Channel, Names: store.Names,
 						})
 						continue
 					}
@@ -703,18 +727,18 @@ func (ri *reflectInspector) recordParamStores(ssaPkg *ssa.Package) {
 						continue
 					}
 					if data := ri.concreteValueNames(valArg, names); data != "" {
-						ri.addContainerStore(reflectContainerStore{
-							Func: name, Param: -1, Container: container, Recv: recv, Channel: store.Channel, Names: data,
+						addStore(container, recv, owner, reflectContainerStore{
+							Param: -1, Container: container, Recv: recv, Channel: store.Channel, Names: data,
 						})
 					}
 					if data := localContainers[valArg]; data != "" {
-						ri.addContainerStore(reflectContainerStore{
-							Func: name, Param: -1, Container: container, Recv: recv, Channel: store.Channel, Names: data,
+						addStore(container, recv, owner, reflectContainerStore{
+							Param: -1, Container: container, Recv: recv, Channel: store.Channel, Names: data,
 						})
 					}
 					for _, param := range ri.paramSources(fun, valArg) {
-						ri.addContainerStore(reflectContainerStore{
-							Func: name, Param: param, Container: container, Recv: recv, Channel: store.Channel,
+						addStore(container, recv, owner, reflectContainerStore{
+							Param: param, Container: container, Recv: recv, Channel: store.Channel,
 						})
 					}
 				}
@@ -787,7 +811,7 @@ func (ri *reflectInspector) resolveInterfaceContainerStores(ssaPkg *ssa.Package)
 			stores = append(stores, list...)
 		}
 		for _, store := range stores {
-			if store.Recv {
+			if store.Recv || store.Closure {
 				continue
 			}
 			for _, containerEdge := range edges[reflectParam{store.Func, store.Container}] {
@@ -914,70 +938,97 @@ func localChannel(ch ssa.Value) bool {
 }
 
 // containerParamSource traces a channel or other container back to the
-// parameter or receiver through which the caller supplied it.
-func containerParamSource(fun *ssa.Function, container ssa.Value) (param int, recv bool, ok bool) {
-	offset := len(fun.Params) - fun.Signature.Params().Len()
-	seen := make(map[ssa.Value]bool)
-	var trace func(ssa.Value) (int, bool, bool)
-	trace = func(v ssa.Value) (int, bool, bool) {
-		if v == nil || seen[v] {
-			return 0, false, false
+// parameter or receiver through which the caller supplied it. A closure
+// reading a captured container through a free variable resolves the binding at
+// its construction site, so the reported position can belong to the enclosing
+// function, which returns the closure. owner names the function the parameter
+// belongs to.
+func (ri *reflectInspector) containerParamSource(fun *ssa.Function, container ssa.Value) (param int, recv bool, owner *ssa.Function, ok bool) {
+	type slot struct {
+		fn *ssa.Function
+		v  ssa.Value
+	}
+	seen := make(map[slot]bool)
+	var trace func(*ssa.Function, ssa.Value) (int, bool, *ssa.Function, bool)
+	trace = func(fn *ssa.Function, v ssa.Value) (int, bool, *ssa.Function, bool) {
+		if v == nil || seen[slot{fn, v}] {
+			return 0, false, nil, false
 		}
-		seen[v] = true
+		seen[slot{fn, v}] = true
+		offset := len(fn.Params) - fn.Signature.Params().Len()
 		switch v := v.(type) {
 		case *ssa.Parameter:
-			if v.Parent() != fun {
-				return 0, false, false
+			if v.Parent() != fn {
+				return 0, false, nil, false
 			}
-			idx := slices.Index(fun.Params, v)
+			idx := slices.Index(fn.Params, v)
 			if idx < 0 {
-				return 0, false, false
+				return 0, false, nil, false
 			}
 			decl := idx - offset
 			if decl >= 0 {
-				return decl, false, true
+				return decl, false, fn, true
 			}
-			if idx == 0 && fun.Signature.Recv() != nil {
-				return -1, true, true
+			if idx == 0 && fn.Signature.Recv() != nil {
+				return -1, true, fn, true
+			}
+		case *ssa.FreeVar:
+			// The closure reads what its construction site bound into the
+			// free variable, which can be a parameter of the enclosing
+			// function.
+			parent := fn.Parent()
+			if parent == nil {
+				return 0, false, nil, false
+			}
+			for i, freeVar := range fn.FreeVars {
+				if freeVar != v {
+					continue
+				}
+				for _, bindings := range ri.closureBindings[fn] {
+					if i < len(bindings) {
+						if param, recv, owner, ok := trace(parent, bindings[i]); ok {
+							return param, recv, owner, true
+						}
+					}
+				}
+				break
 			}
 		case *ssa.UnOp:
 			if v.Op == token.MUL {
-				return trace(v.X)
+				return trace(fn, v.X)
 			}
 		case *ssa.FieldAddr:
-			return trace(v.X)
+			return trace(fn, v.X)
 		case *ssa.IndexAddr:
-			return trace(v.X)
+			return trace(fn, v.X)
 		case *ssa.Lookup:
-			return trace(v.X)
+			return trace(fn, v.X)
 		case *ssa.Slice:
-			return trace(v.X)
+			return trace(fn, v.X)
 		case *ssa.ChangeType:
-			return trace(v.X)
+			return trace(fn, v.X)
 		case *ssa.ChangeInterface:
-			return trace(v.X)
+			return trace(fn, v.X)
 		case *ssa.Convert:
-			return trace(v.X)
+			return trace(fn, v.X)
 		case *ssa.Alloc:
 			// A value receiver is copied into a local allocation before its
 			// field is addressed.
 			if refs := v.Referrers(); refs != nil {
 				for _, ref := range *refs {
 					if store, ok := ref.(*ssa.Store); ok && store.Addr == v {
-						if param, recv, ok := trace(store.Val); ok {
-							return param, recv, true
+						if param, recv, owner, ok := trace(fn, store.Val); ok {
+							return param, recv, owner, true
 						}
 					}
 				}
 			}
 		}
-		return 0, false, false
+		return 0, false, nil, false
 	}
-	return trace(container)
+	return trace(fun, container)
 }
 
-// declaredFuncName returns the name the reflection records key a function by, or
-// the empty string for a function literal, which no caller can name.
 func declaredFuncName(fun *ssa.Function) string {
 	obj, _ := ssaFuncOrigin(fun).Object().(*types.Func)
 	if obj == nil {
@@ -1058,6 +1109,13 @@ func (ri *reflectInspector) paramSources(fun *ssa.Function, value ssa.Value) []i
 					if argPos := callArgPos(&value.Call, returned.Param, false); argPos >= 0 {
 						walk(value.Call.Args[argPos])
 					}
+				}
+			} else if value.Call.StaticCallee() == nil && !value.Call.IsInvoke() {
+				// A function value call has no callee summary to consult.
+				// An argument with the same interface-carrying type could be
+				// what the callee returns, as an identity function does.
+				for _, arg := range dynamicReturnedArgs(&value.Call, 0) {
+					walk(arg)
 				}
 			}
 		case *ssa.Extract:
@@ -1219,6 +1277,39 @@ func (ri *reflectInspector) recordReturnedParam(fun *ssa.Function, call *ssa.Cal
 		}
 		ri.markCallArgument(fun, call, returned.Param, visited)
 	}
+	if len(summaries) > 0 {
+		return
+	}
+	// A call through a function value has no resolved callee, so its
+	// parameter-return summaries are invisible here. Any argument with the
+	// result's interface-carrying type could be the value it returns, as an
+	// identity function does.
+	for _, arg := range dynamicReturnedArgs(call, result) {
+		if param := ri.recordArgReflected(fun, arg, visited); param != nil {
+			ri.markReflectedParam(param.Parent(), param)
+		}
+	}
+}
+
+func dynamicReturnedArgs(call *ssa.CallCommon, result int) []ssa.Value {
+	if call.StaticCallee() != nil || call.IsInvoke() {
+		return nil
+	}
+	sig := call.Signature()
+	if sig == nil || result < 0 || result >= sig.Results().Len() {
+		return nil
+	}
+	resultType := sig.Results().At(result).Type()
+	if !hasInterfaceData(resultType) {
+		return nil
+	}
+	var args []ssa.Value
+	for _, arg := range call.Args {
+		if types.Identical(arg.Type(), resultType) {
+			args = append(args, arg)
+		}
+	}
+	return args
 }
 
 // receiverPath names the storage a call receives: a root value and the field
@@ -2454,7 +2545,7 @@ func (ri *reflectInspector) recordChannelSends(fun *ssa.Function, ch ssa.Value, 
 					pkg = ssaFuncOrigin(callee).Pkg
 				}
 				if pkg == nil || pkg.Pkg != ri.pkg {
-					ri.markContainerStoreArguments(fun, call, ch, true, visited)
+					ri.markContainerStoreArguments(fun, call, callResultValue(ref), ch, true, visited)
 					continue
 				}
 				if callee.Blocks == nil {
@@ -2485,16 +2576,26 @@ func (ri *reflectInspector) recordContainerStoreCalls(fun *ssa.Function, contain
 	}
 	for _, ref := range *refs {
 		if call, ok := ref.(ssa.CallInstruction); ok {
-			ri.markContainerStoreArguments(fun, call.Common(), container, false, visited)
+			ri.markContainerStoreArguments(fun, call.Common(), callResultValue(call), container, false, visited)
 		}
 	}
+}
+
+// callResultValue returns the value a call instruction produces, or nil for a
+// deferred or go call, which has no result.
+func callResultValue(inst ssa.CallInstruction) ssa.Value {
+	if call, ok := inst.(*ssa.Call); ok {
+		return call
+	}
+	return nil
 }
 
 // markContainerStoreArguments marks the arguments this package passes to a
 // callee's value parameters when the callee stores them into a container
 // reached from one of its other parameters or its receiver, and the walked
-// value is that container at this call.
-func (ri *reflectInspector) markContainerStoreArguments(fun *ssa.Function, call *ssa.CallCommon, container ssa.Value, channel bool, visited map[ssa.Value]bool) {
+// value is that container at this call. result is the call instruction's own
+// value, which lets a returned closure's store reach the calls invoking it.
+func (ri *reflectInspector) markContainerStoreArguments(fun *ssa.Function, call *ssa.CallCommon, result, container ssa.Value, channel bool, visited map[ssa.Value]bool) {
 	name := staticCallName(call)
 	if name == "" {
 		return
@@ -2507,12 +2608,190 @@ func (ri *reflectInspector) markContainerStoreArguments(fun *ssa.Function, call 
 		if argPos < 0 || call.Args[argPos] != container {
 			continue
 		}
+		if store.Closure {
+			ri.markReturnedClosureStoreArguments(fun, result, store, visited)
+			continue
+		}
 		if store.Param < 0 {
 			ri.recordNamePairs(store.Names)
 			continue
 		}
 		ri.markCallArgument(fun, call, store.Param, visited)
 	}
+	if !channel {
+		ri.markReceiverClosureStoreArguments(fun, call, result, container, visited)
+	}
+}
+
+// markReceiverClosureStoreArguments handles a constructor which stores the
+// caller's reflected container into a field of the value it returns. A method
+// invoked on that returned value can return a closure which stores its own
+// argument into the receiver, and the constructor's field summary connects the
+// two calls without knowing the field path of the closure summary.
+func (ri *reflectInspector) markReceiverClosureStoreArguments(fun *ssa.Function, call *ssa.CallCommon, result ssa.Value, container ssa.Value, visited map[ssa.Value]bool) {
+	if result == nil {
+		return
+	}
+	name := staticCallName(call)
+	sig := call.Signature()
+	if name == "" || sig == nil {
+		return
+	}
+	first := len(call.Args) - sig.Params().Len()
+	if first < 0 {
+		return
+	}
+	for argPos, arg := range call.Args[first:] {
+		if arg != container {
+			continue
+		}
+		stored := false
+		for _, store := range ri.result.ReflectParamStores {
+			if store.Func == name && store.Param == argPos && store.Global == "" {
+				stored = true
+				break
+			}
+		}
+		if !stored {
+			continue
+		}
+		for _, method := range methodCallsOn(result) {
+			methodCall := method.Common()
+			methodName := staticCallName(methodCall)
+			if methodName == "" {
+				continue
+			}
+			for _, store := range ri.containerStores[methodName] {
+				if !store.Closure || !store.Recv {
+					continue
+				}
+				ri.markReturnedClosureStoreArguments(fun, callResultValue(method), store, visited)
+			}
+		}
+	}
+}
+
+// methodCallsOn collects calls whose receiver is the given value, following
+// the conversions, φ-nodes and local cells it can travel through.
+func methodCallsOn(value ssa.Value) []ssa.CallInstruction {
+	seen := make(map[ssa.Value]bool)
+	var calls []ssa.CallInstruction
+	var walk func(ssa.Value)
+	walk = func(v ssa.Value) {
+		if v == nil || seen[v] {
+			return
+		}
+		seen[v] = true
+		refs := v.Referrers()
+		if refs == nil {
+			return
+		}
+		for _, ref := range *refs {
+			switch ref := ref.(type) {
+			case ssa.CallInstruction:
+				call := ref.Common()
+				sig := call.Signature()
+				if sig == nil || sig.Recv() == nil || len(call.Args) == 0 {
+					continue
+				}
+				if callReceiver(call) == v {
+					calls = append(calls, ref)
+				}
+			case *ssa.ChangeType:
+				walk(ref)
+			case *ssa.ChangeInterface:
+				walk(ref)
+			case *ssa.Phi:
+				walk(ref)
+			case *ssa.UnOp:
+				if ref.Op == token.MUL {
+					walk(ref)
+				}
+			case *ssa.Store:
+				if ref.Val == v {
+					switch ref.Addr.(type) {
+					case *ssa.Alloc, *ssa.FreeVar:
+						walk(ref.Addr)
+					}
+				}
+			}
+		}
+	}
+	walk(value)
+	return calls
+}
+
+// markReturnedClosureStoreArguments marks the arguments passed to invocations
+// of a factory's returned closure when that closure stores its parameter into
+// a container the caller supplied to the factory.
+func (ri *reflectInspector) markReturnedClosureStoreArguments(fun *ssa.Function, result ssa.Value, store reflectContainerStore, visited map[ssa.Value]bool) {
+	if result == nil {
+		return
+	}
+	for _, invoke := range returnedClosureCalls(result, store.Result) {
+		if store.Param < 0 {
+			ri.recordNamePairs(store.Names)
+			continue
+		}
+		ri.markCallArgument(fun, invoke, store.Param, visited)
+	}
+}
+
+// returnedClosureCalls collects the calls which invoke the function value a
+// factory call returns at result index. The value can travel through a tuple
+// extract, conversions, φ-nodes, a local cell and a struct field before the
+// call.
+func returnedClosureCalls(result ssa.Value, index int) []*ssa.CallCommon {
+	seen := make(map[ssa.Value]bool)
+	var calls []*ssa.CallCommon
+	var walk func(ssa.Value)
+	walk = func(v ssa.Value) {
+		if v == nil || seen[v] {
+			return
+		}
+		seen[v] = true
+		refs := v.Referrers()
+		if refs == nil {
+			return
+		}
+		for _, ref := range *refs {
+			switch ref := ref.(type) {
+			case *ssa.Extract:
+				if ref.Tuple == v && ref.Index == index {
+					walk(ref)
+				}
+			case ssa.CallInstruction:
+				call := ref.Common()
+				if call.Value == v && !call.IsInvoke() && call.StaticCallee() == nil {
+					calls = append(calls, call)
+				}
+			case *ssa.ChangeType:
+				walk(ref)
+			case *ssa.ChangeInterface:
+				walk(ref)
+			case *ssa.Phi:
+				walk(ref)
+			case *ssa.UnOp:
+				if ref.Op == token.MUL {
+					walk(ref)
+				}
+			case *ssa.FieldAddr:
+				walk(ref)
+			case *ssa.Store:
+				if ref.Val == v {
+					switch ref.Addr.(type) {
+					case *ssa.Alloc, *ssa.FreeVar, *ssa.FieldAddr:
+						walk(ref.Addr)
+					}
+				}
+			}
+		}
+	}
+	if _, tuple := result.Type().(*types.Tuple); !tuple && index != 0 {
+		return nil
+	}
+	walk(result)
+	return calls
 }
 
 // markGlobalContainerStoreCalls marks the arguments this package passes to a
@@ -2525,7 +2804,7 @@ func (ri *reflectInspector) markGlobalContainerStoreCalls(fun *ssa.Function, glo
 			continue
 		}
 		for _, store := range ri.containerStores[name] {
-			if store.Channel {
+			if store.Channel || store.Closure {
 				continue
 			}
 			argPos := callArgPos(call, store.Container, store.Recv)
@@ -2628,7 +2907,7 @@ func (ri *reflectInspector) recordReferrersReflected(fun *ssa.Function, val ssa.
 			}
 			// A callee can write its parameters into the container this
 			// value is passed to, and its summary names which ones.
-			ri.markContainerStoreArguments(fun, ref.Common(), val, false, visited)
+			ri.markContainerStoreArguments(fun, ref.Common(), callResultValue(ref), val, false, visited)
 		}
 	}
 }
