@@ -2843,7 +2843,11 @@ func fmtErrorWraps(call *ssa.CallCommon) bool {
 	if !ok || format.Value == nil || format.Value.Kind() != constant.String {
 		return true
 	}
-	return strings.Contains(constant.StringVal(format.Value), "%w")
+	return wrapsErrorFormat(constant.StringVal(format.Value))
+}
+
+func wrapsErrorFormat(format string) bool {
+	return strings.Contains(format, "%w")
 }
 
 // recordReferrersReflected records the values derived from a reflected value,
