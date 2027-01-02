@@ -465,17 +465,17 @@ func (ri *reflectInspector) indexParamSummaries() {
 		}
 	}
 	for _, result := range []reflectResultParam{
+		// errors keeps wrapped errors in unexported wrapper structs, so
+		// reflecting on a recovered error reaches the caller's values only
+		// through these constructors and the single-value unwrapper.
+		{Func: "errors.Join", Param: 0, Result: 0},
+		{Func: "errors.Unwrap", Param: 0, Result: 0},
 		{Func: "maps.Clone", Param: 0, Result: 0},
 		{Func: "slices.Concat", Param: 0, Result: 0},
 		{Func: "slices.Insert", Param: 0, Result: 0},
 		{Func: "slices.Insert", Param: 2, Result: 0},
 		{Func: "slices.Replace", Param: 0, Result: 0},
 		{Func: "slices.Replace", Param: 3, Result: 0},
-		// errors keeps wrapped errors in unexported wrapper structs, so
-		// reflecting on a recovered error reaches the caller's values only
-		// through these constructors and the single-value unwrapper.
-		{Func: "errors.Join", Param: 0, Result: 0},
-		{Func: "errors.Unwrap", Param: 0, Result: 0},
 	} {
 		if !slices.Contains(ri.resultParams[result.Func], result) {
 			ri.resultParams[result.Func] = append(ri.resultParams[result.Func], result)
