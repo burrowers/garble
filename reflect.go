@@ -2847,7 +2847,22 @@ func fmtErrorWraps(call *ssa.CallCommon) bool {
 }
 
 func wrapsErrorFormat(format string) bool {
-	return strings.Contains(format, "%w")
+	for {
+		_, rest, found := strings.Cut(format, "%")
+		if !found {
+			return false
+		}
+		// Skip flags, width, precision and argument indexes. Consume one
+		// verb so the second percent in %% cannot start another directive.
+		rest = strings.TrimLeft(rest, "+-# 0.123456789*[]")
+		if rest == "" {
+			return false
+		}
+		if rest[0] == 'w' {
+			return true
+		}
+		format = rest[1:]
+	}
 }
 
 // recordReferrersReflected records the values derived from a reflected value,

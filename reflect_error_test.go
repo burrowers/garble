@@ -4,10 +4,13 @@ import "testing"
 
 func TestErrorWrappingFormats(t *testing.T) {
 	for format, want := range map[string]bool{
-		"%w":    true,
-		"%v":    false,
-		"%[1]w": false, // TODO: recognize indexed verbs.
-		"%%w":   true,  // TODO: skip escaped percent signs.
+		"%w":              true,
+		"%v":              false,
+		"%[1]w":           true,
+		"%+[2]*.[3]*[1]w": true,
+		"%%w":             false,
+		"%%%w":            true,
+		"%v with text":    false,
 	} {
 		if got := wrapsErrorFormat(format); got != want {
 			t.Errorf("wrapsErrorFormat(%q) = %t, want %t", format, got, want)
