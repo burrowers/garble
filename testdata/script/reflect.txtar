@@ -3369,14 +3369,12 @@ type RecursiveGenericArg struct{ RecursiveGenericArgName string }
 package foreignstore
 
 import (
-	"container/ring"
-)
-
-import (
 	"container/list"
 	"sync"
 	"sync/atomic"
 	"unsafe"
+
+	"container/ring"
 )
 
 // Box is this package's own struct type. Its Value field carries an interface
@@ -3780,11 +3778,6 @@ func NewCallerConcreteStore(s []any) func(ClosureConcrete) {
 package main
 
 import (
-	"container/ring"
-	"encoding/json"
-)
-
-import (
 	"container/list"
 	"fmt"
 	"maps"
@@ -3793,6 +3786,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"unsafe"
+
+	"container/ring"
+	"encoding/json"
 
 	"test/main/foreignstore"
 )
