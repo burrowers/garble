@@ -2,6 +2,7 @@ package main
 
 import (
 	_ "embed"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"iter"
@@ -466,6 +467,11 @@ func (ri *reflectInspector) indexParamSummaries() {
 		{Func: "slices.Insert", Param: 2, Result: 0},
 		{Func: "slices.Replace", Param: 0, Result: 0},
 		{Func: "slices.Replace", Param: 3, Result: 0},
+		// errors keeps wrapped errors in unexported wrapper structs, so
+		// reflecting on a recovered error reaches the caller's values only
+		// through these constructors and the single-value unwrapper.
+		{Func: "errors.Join", Param: 0, Result: 0},
+		{Func: "errors.Unwrap", Param: 0, Result: 0},
 	} {
 		if !slices.Contains(ri.resultParams[result.Func], result) {
 			ri.resultParams[result.Func] = append(ri.resultParams[result.Func], result)
@@ -1029,6 +1035,13 @@ func (ri *reflectInspector) paramSources(fun *ssa.Function, value ssa.Value) []i
 						walk(value.Call.Args[argPos])
 					}
 				}
+				// fmt.Errorf's unexported wrapper carries the arguments a %w
+				// verb formatted, and fmt is skipped by reflection analysis.
+				if name == "fmt.Errorf" && fmtErrorWraps(&value.Call) {
+					if argPos := callArgPos(&value.Call, 1, false); argPos >= 0 {
+						walk(value.Call.Args[argPos])
+					}
+				}
 			}
 		case *ssa.Extract:
 			// Range keys and values, and comma-ok results, arrive as extracts
@@ -1188,6 +1201,9 @@ func (ri *reflectInspector) recordReturnedParam(fun *ssa.Function, call *ssa.Cal
 			continue
 		}
 		ri.markCallArgument(fun, call, returned.Param, visited)
+	}
+	if result == 0 && staticCallName(call) == "fmt.Errorf" && fmtErrorWraps(call) {
+		ri.markCallArgument(fun, call, 1, visited)
 	}
 }
 
@@ -2529,6 +2545,22 @@ func callArgPos(call *ssa.CallCommon, param int, recv bool) int {
 		return -1
 	}
 	return argPos
+}
+
+// fmtErrorWraps reports whether a fmt.Errorf call's format may wrap one of its
+// arguments with %w. A non-constant format conservatively counts as wrapping;
+// a constant format without %w returns an error which holds none of the
+// arguments.
+func fmtErrorWraps(call *ssa.CallCommon) bool {
+	pos := callArgPos(call, 0, false)
+	if pos < 0 {
+		return false
+	}
+	format, ok := call.Args[pos].(*ssa.Const)
+	if !ok || format.Value == nil || format.Value.Kind() != constant.String {
+		return true
+	}
+	return strings.Contains(constant.StringVal(format.Value), "%w")
 }
 
 // recordReferrersReflected records the values derived from a reflected value,
